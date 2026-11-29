@@ -294,6 +294,58 @@ def test_meteobridge_daily_history_reaches_year_graph(tmp_path):
     assert graphs['daily'][0]['current_avg'] == 0.42
     assert graphs['daily'][1]['rain_mm'] == 0.0
 
+def test_graph_category_switch_and_meteobridge_monthly_data():
+    import shutil
+    if not shutil.which('node'):
+        pytest.skip('Node is required for the graph submenu regression')
+    template = (ROOT / 'weathercam_dashboard/templates/graphs.html').read_text(encoding='utf-8')
+    specs = template[template.index('const PERIODS='):template.index('const MINSPAN=')]
+    script = template[template.index("const year=document.getElementById('year')"):template.index('</script></body>')]
+    harness = r"""
+const assert=require('node:assert/strict');
+const G={daily:[
+ {date:'2024-01-02',cpu_load_avg:0,uptime_last:10,signal_min:5,signal_max:20},
+ {date:'2024-01-31',cpu_load_avg:20,uptime_last:30,signal_min:3,signal_max:25},
+ {date:'2025-08-01',rain_mm:4}
+], '24h':{t:['2024-01-01T00:00:00Z'],cpu_load_percent:[10]}};
+const has=v=>v!==null&&v!==undefined&&isFinite(Number(v));
+class Element {
+ constructor(){this.children=[];this.dataset={};this.classList={toggle(){}};this.value='';this.hidden=false;this.listeners={};this.text=''}
+ set textContent(v){this.text=v;if(v===''){this.children=[];this.value=''}}
+ get textContent(){return this.text}
+ get options(){return this.children}
+ append(child){this.children.push(child);if(this===yearNode&&!this.value)this.value=child.value}
+ setAttribute(){}
+ addEventListener(event,fn){this.listeners[event]=fn}
+ click(){this.listeners.click()}
+}
+const yearNode=new Element(),gridNode=new Element(),noteNode=new Element(),tabsNode=new Element(),categoriesNode=new Element();
+const elements={year:yearNode,grid:gridNode,note:noteNode,tabs:tabsNode,categories:categoriesNode};
+const document={getElementById:id=>elements[id],createElement:()=>new Element(),
+ querySelectorAll:s=>s==='#tabs button'?tabsNode.children:s==='#categories button'?categoriesNode.children:[]};
+const location={hash:'#meteobridge-year',protocol:'https:'},history={replaceState(a,b,h){location.hash=h}};
+let drawn=[],csv;
+const chart=(title,unit,series,digits,times,data)=>{drawn.push({title,series,times,data});return new Element()};
+const HWS={csvButton(parent,label,name,fn){csv=fn}};
+""" + specs + script + r"""
+assert.equal(categories.children.length,2);
+assert.equal(year.value,'2024');
+let cpu=drawn.find(c=>c.title==='Monthly CPU load');
+assert.equal(cpu.data.cpu_load_avg[0],10);
+assert.equal(cpu.data.uptime_last[0],30);
+assert.equal(cpu.data.signal_min[0],3);
+assert.equal(cpu.data.signal_max[0],25);
+assert.equal(cpu.data.cpu_load_avg[1],null);
+assert(csv().header.includes('cpu_load_avg'));
+categories.children[0].click();
+assert.equal(location.hash,'#year');
+assert(drawn.some(c=>c.title==='Monthly rainfall'));
+categories.children[1].click();tabs.children[0].click();
+assert.equal(location.hash,'#meteobridge-24h');
+assert.deepEqual(csv().rows[0].slice(0,2),['2024-01-01T00:00:00Z',10]);
+"""
+    subprocess.run(['node', '-e', harness], check=True)
+
 def test_meteobridge_health_history_year_selection_and_monthly_aggregation():
     import shutil
     if not shutil.which('node'):
@@ -314,28 +366,70 @@ const has=v=>v!==null&&v!==undefined&&v!==''&&isFinite(Number(v));
 const specs=[['CPU load','cpu_load_percent','%','#f00'],['Uptime','bridge_uptime_hours','h','#00f']];
 const year={children:[],value:'',hidden:true},note={textContent:''},chart={children:[],set textContent(v){this.children=[]}};
 const tabs={children:[],querySelectorAll(){return this.children}};
-let drawn=[];
+let drawn=[],markup=[];
 const HWS={chart(box,o){drawn.push(o)}};
 function el(tag,cls,text,parent){
- const e={tag,textContent:text,children:[],classList:{add(){},remove(){}},insertAdjacentHTML(){}};
+ const e={tag,textContent:text,children:[],classList:{add(){},remove(){}},insertAdjacentHTML(where,html){markup.push(html)}};
  if(parent){parent.children.push(e);if(parent===year&&!year.value)year.value=text;}
  return e;
 }
 """ + script + r"""
 assert.deepStrictEqual(year.children.map(o=>o.value),['2026','2024']);
 year.value='2024';drawn=[];renderPeriod('daily');
-assert.equal(drawn[0].series[0].pts.length,3);
-assert.deepStrictEqual(drawn[0].series[0].pts.map(p=>p[1]),[0,20,30]);
+assert.deepStrictEqual(drawn[0].series[0].pts.filter(Boolean).map(p=>p[1]),[0,20,30]);
+assert(drawn[0].series[0].pts.some(p=>p===null));
 assert(note.textContent.includes('3 recorded days'));
-drawn=[];renderPeriod('monthly');
-assert.deepStrictEqual(drawn[0].series[0].pts.map(p=>p[1]),[10,30]);
-assert.deepStrictEqual(drawn[1].series[0].pts.map(p=>p[1]),[30,40]);
-assert.deepStrictEqual(drawn[2].series.map(s=>s.pts.map(p=>p[1])),[[3],[25]]);
+drawn=[];markup=[];renderPeriod('monthly');
+assert.deepStrictEqual(drawn[0].series[0].pts.filter(Boolean).map(p=>p[1]),[10,30]);
+assert.deepStrictEqual(drawn[1].series[0].pts.filter(Boolean).map(p=>p[1]),[30,40]);
+assert.deepStrictEqual(drawn[2].series.map(s=>s.pts.filter(Boolean).map(p=>p[1])),[[3],[25]]);
+assert.equal((markup[0].match(/<circle /g)||[]).length,2);
+assert(!markup[0].includes('<polyline'));
 year.value='2026';drawn=[];year.onchange();
-assert.deepStrictEqual(drawn[0].series[0].pts.map(p=>p[1]),[50]);
+assert.deepStrictEqual(drawn[0].series[0].pts.filter(Boolean).map(p=>p[1]),[50]);
 renderPeriod('24h');assert(year.hidden);
 """
     subprocess.run(['node', '-e', harness], check=True, capture_output=True, text=True)
+
+def test_health_page_marks_missing_statuses_unknown():
+    import shutil
+    if not shutil.which('node'):
+        pytest.skip('Node is required for the health page regression')
+    template = (ROOT / 'weathercam_dashboard/templates/health.html').read_text(encoding='utf-8')
+    script = template[template.index('const {D,$,has,el,tile}'):template.index('</script></div>')]
+    harness = r"""
+const assert=require('node:assert/strict');
+const grid={children:[]};
+function makeElement(tag,cls,text,parent){
+ const e={tag,cls,text,children:[],style:{},appendChild(child){this.children.push(child)}};
+ if(parent)parent.children.push(e);
+ return e;
+}
+const data={metrics:{},system:{},station_status:{},generated:new Date().toISOString()};
+const hasValue=v=>v!==null&&v!==undefined&&v!=='';
+const HWS={page:()=>({D:data,$:()=>grid,has:hasValue,el:makeElement,tile(){}}),fmt:v=>String(v)};
+const document={createElement:tag=>makeElement(tag)};
+const setInterval=()=>{},setTimeout=()=>{};
+""" + script + r"""
+const banner=grid.children[0];
+assert(banner.children.some(e=>e.text==='Weather station status unavailable'));
+assert(banner.children.some(e=>e.text==='Pi power status unavailable'));
+assert(banner.children.some(e=>e.text==='FTP status unavailable'));
+assert(!banner.children.some(e=>e.text==='No known problems'));
+const uploads=grid.children.find(e=>e.children[0]?.text==='Uploads (FTP)');
+const lastUpload=uploads.children.find(e=>e.children[0]?.text==='Last upload');
+assert.equal(lastUpload.children[1].cls,'s-warn');
+"""
+    subprocess.run(['node', '-e', harness], check=True)
+
+def test_station_details_defaults_and_overrides(tmp_path, monkeypatch):
+    dash = _dash(tmp_path)
+    monkeypatch.delenv('DASHBOARD_SITE_CONTENT', raising=False)
+    assert any('sensors' in section['text'] for section in dash.site_content()['station_details'])
+    config = tmp_path / 'site.json'
+    config.write_text(json.dumps({'station_details': [{'title': 'Custom station', 'text': 'Custom details'}]}))
+    monkeypatch.setenv('DASHBOARD_SITE_CONTENT', str(config))
+    assert dash.site_content()['station_details'] == [{'title': 'Custom station', 'text': 'Custom details'}]
 
 def test_board_temperatures_reach_all_graph_periods(tmp_path):
     dash = _dash(tmp_path)

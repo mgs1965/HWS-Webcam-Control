@@ -52,6 +52,11 @@ SITE_DEFAULTS={
  'site_name':'Harpenden Weather Station','tagline':'Live weather, forecast and camera for Harpenden, Hertfordshire',
  'about':['This is a personal weather station in Harpenden, Hertfordshire, run as a hobby and publishing live conditions around the clock.','The pages show live readings, graphs, a forecast and a camera view of the sky. Readings are measured on site and are for information only; they are not an official forecast or warning.'],
  'station':{'Location':'Harpenden, Hertfordshire, UK','Weather station':'Davis Vantage Pro 2 Plus with UV and Solar sensors','Data logger':'Meteobridge Pro2','Camera':'Raspberry Pi weather camera','Dashboard':'HWS-Webcam-Control'},
+ 'station_details':[
+  {'title':'What the station measures','text':'The station reports temperature, humidity, pressure, wind and rainfall, with UV and solar radiation sensors. Indoor, ground, soil and greenhouse readings are shown when their sensors are available.'},
+  {'title':'How readings reach this site','text':'A Meteobridge collects the station readings and the weather service publishes them to the site. Live pages refresh more frequently than the five-minute dashboard publication; missing or stale readings are identified rather than estimated.'},
+  {'title':'History and camera','text':'Graphs and reports use locally recorded samples and available imported Meteobridge history. The Raspberry Pi camera captures the sky, with a live image, keograms and timelapse videos on the Webcam page.'},
+ ],
  'links':[],
  'news':[],'donate':'','radar_rain':'','radar_satellite':'',
 }

@@ -17,6 +17,7 @@ const vr=t.insertRow(),vh=document.createElement('th');vh.textContent='Project v
 main.append(t)}
 for(const p of S.about||[]){const e=document.createElement('p');e.textContent=p;main.append(e)}
 const tag=document.createElement('p');tag.className='muted';tag.textContent=S.tagline||'';main.append(tag);station();
+for(const section of S.station_details||[]){if(!section||typeof section.title!=='string'||typeof section.text!=='string')continue;const h=document.createElement('h2'),p=document.createElement('p');h.textContent=section.title;p.textContent=section.text;main.append(h,p)}
 if(S.donate){const h=document.createElement('h2');h.textContent='Support The Station';const e=document.createElement('p');e.textContent=S.donate;main.append(h,e)}
 if((S.links||[]).length){document.getElementById('links').hidden=false;for(const l of S.links){if(!l||typeof l.url!=='string'||!/^https?:\/\//.test(l.url))continue;const li=document.createElement('li'),a=document.createElement('a');a.href=l.url;a.rel='noopener';a.textContent=l.title||l.url;li.append(a);document.getElementById('list').append(li)}}
 </script></div></body></html>

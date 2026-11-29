@@ -14,26 +14,34 @@ const lvl=(ms,warn,bad)=>!isFinite(ms)?'s-warn':ms>bad*60000?'s-bad':ms>warn*600
 const when=t=>isFinite(t)&&t>1e12?new Date(t).toLocaleString()+' ('+ago(Date.now()-t)+')':'–';
 function card(title,rows){const c=el('section','s-card',undefined,$('grid'));el('h2','',title,c);for(const[k,v,cls]of rows){const r=el('div','',undefined,c);r.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 8px;padding:3px 0';el('span','muted',k,r);el('b',cls||'',v,r)}}
 const wAge=Date.parse(W.updated||''),gen=Date.parse(D.generated||''),cap=Date.parse(D.capture_time||'');
-const wCls=S.known===false?'s-warn':S.stale?'s-bad':'s-good';
-const sCls=/CRIT|ERR|FAIL|BAD/i.test(D.state||'')?'s-bad':/WARN|UNKNOWN/i.test(D.state||'')?'s-warn':/GOOD|OK/i.test(D.state||'')?'s-good':'';
+const wCls=S.known!==true?'s-warn':S.stale?'s-bad':'s-good';
+const sCls=/CRIT|ERR|FAIL|BAD/i.test(D.state||'')?'s-bad':/WARN|UNKNOWN/i.test(D.state||'')?'s-warn':/HEALTHY|GOOD|OK/i.test(D.state||'')?'s-good':'';
 const bk=O.backup&&Date.parse(O.backup.time||''),up=O.update&&Date.parse(O.update.time||'');
 const issues=[...(D.problems||[]),...(D.reasons||[])];
 (D.sensors||[]).forEach(m=>issues.push(m));
 if(S.stale)issues.push('Weather station data is stale');
+if(S.known!==true)issues.push('Weather station status unavailable');
+if(!Number.isFinite(cap))issues.push('Camera capture time unavailable');
+if(Y.under_voltage==null||Y.throttled==null)issues.push('Pi power status unavailable');
+if(!M.ftp_health||M.ftp_health==='UNKNOWN')issues.push('FTP status unavailable');
+if(/OUTAGE|FAIL|DEGRAD|RECOVER/i.test(M.ftp_health||''))issues.push('FTP status: '+M.ftp_health);
+if(M.ftp_worker_alive===false)issues.push('FTP worker stopped');
 if(O.backup_failed)issues.push('Last backup failed: '+O.backup_failed);
 if(O.update_failed)issues.push('Last update check failed: '+O.update_failed);
 if(Y.under_voltage)issues.push('Pi reported under-voltage');
+if(Y.throttled)issues.push('Pi is throttled');
+if(Y.read_only)issues.push('Filesystem is read-only');
 if(Y.sd_errors_1h>0)issues.push(Y.sd_errors_1h+' SD card errors in the last hour');
 if(sCls==='s-bad')issues.push('Camera state: '+D.state);
 const uniq=[...new Set(issues)];
 const ban=el('section','s-card',undefined,$('grid'));ban.style.gridColumn='1/-1';
-el('h2',uniq.length?'s-warn':'s-good',uniq.length?uniq.length+' thing'+(uniq.length>1?'s':'')+' need attention':'All systems OK',ban);
+el('h2',uniq.length?'s-warn':'s-good',uniq.length?uniq.length+' thing'+(uniq.length>1?'s':'')+' need attention':'No known problems',ban);
 uniq.forEach(u=>el('div','',u,ban));
 const mt=(s,l)=>[s,has(l)?'limit '+l+' min':''].filter(Boolean).join(' · ');
-const lastCls=(t,limitDays)=>!isFinite(t)?'s-warn':Date.now()-t>limitDays*864e5?'s-warn':'s-good';
-card('Weather station',[['Status',S.known===false?'Unknown':S.stale?'Stale':'OK',wCls],[mt('Last reading',30),when(wAge),lvl(Date.now()-wAge,15,30)],['Source',W.source||'–'],['Bridge data age',has(W.bridge_data_age_s)?Math.round(W.bridge_data_age_s)+' s':'–'],['Message',S.message||'No problems']]);
+const lastCls=(t,limitDays)=>!Number.isFinite(t)?'s-warn':Date.now()-t>limitDays*864e5?'s-warn':'s-good';
+card('Weather station',[['Status',S.known!==true?'Unknown':S.stale?'Stale':'OK',wCls],[mt('Last reading',30),when(wAge),lvl(Date.now()-wAge,15,30)],['Source',W.source||'–'],['Bridge data age',has(W.bridge_data_age_s)?Math.round(W.bridge_data_age_s)+' s':'–'],['Message',S.message||(S.known===true?'No problems':'Status unavailable')]]);
 card('Camera and dashboard',[['Camera state',D.state||'–',sCls],['Mode',D.mode||'–'],[mt('Last capture',10),when(cap),lvl(Date.now()-cap,5,10)],[mt('Dashboard built',30),when(gen),lvl(Date.now()-gen,10,30)],['Host',D.hostname||'–'],['Version',D.version||'–']]);
-const power=Y.under_voltage?'Under-voltage':Y.throttled?'Throttled':Y.under_voltage===false||Y.throttled===false?'OK':'–';
+const power=Y.under_voltage===true?'Under-voltage':Y.throttled===true?'Throttled':Y.under_voltage===false&&Y.throttled===false?'OK':'–';
 card('Pi and backups',[['Power',power,power==='OK'?'s-good':power==='–'?'':'s-bad'],['SD errors (1h)',has(Y.sd_errors_1h)?String(Y.sd_errors_1h):'–',Y.sd_errors_1h>0?'s-bad':has(Y.sd_errors_1h)?'s-good':''],['Uptime (host / process)',has(M.host_uptime_seconds)||has(M.process_uptime_seconds)?dur(M.host_uptime_seconds)+' / '+dur(M.process_uptime_seconds):'–'],['Disk free',has(M.disk_free_gb)?F(M.disk_free_gb,1,' GB'):'–',M.disk_percent>90?'s-bad':M.disk_percent>80?'s-warn':''],['CPU temp',has(Y.cpu_temp_c)?F(Y.cpu_temp_c,0,' °C'):'–',Y.cpu_temp_c>80?'s-bad':Y.cpu_temp_c>70?'s-warn':''],['Last backup',O.backup_failed?'Failed':when(bk),O.backup_failed?'s-bad':lastCls(bk,2)],['Last update check',O.update_failed?'Failed':when(up),O.update_failed?'s-bad':lastCls(up,2)]]);
 const L=[['Brightness quality',M.quality,v=>F(v,0,'%'),v=>v<50?'s-bad':v<70?'s-warn':'s-good'],['Exposure',M.exposure_ms,v=>F(v,1,' ms')],['Gain',M.gain,v=>F(v,1)],['Capture completeness',M.capture_completeness_percent,v=>F(v,0,'%'),v=>v<90?'s-warn':'s-good'],['Memory used',M.memory_percent,v=>F(v,0,'%'),v=>v>90?'s-warn':''],['CPU load',M.cpu_load_percent,v=>F(v,0,'%')],['Camera restarts',M.restart_count,v=>String(v)]];
 const rows=L.filter(r=>has(r[1])).map(r=>[r[0],r[2](r[1]),r[3]?r[3](r[1]):'']);
@@ -46,7 +54,7 @@ const cam=el('section','s-card',undefined,$('grid'));el('h2','','Live camera',ca
 const im=document.createElement('img');im.src='latest.jpg';im.alt='Latest camera image';im.style.cssText='width:100%;border-radius:8px;display:block';cam.appendChild(im);
 el('div','muted','Image '+ago(Date.now()-cap),cam);
 // upload card
-card('Uploads (FTP)',[['Status',M.ftp_health||'–',/OUTAGE|FAIL/i.test(M.ftp_health||'')?'s-bad':/DEGRAD|WARN/i.test(M.ftp_health||'')?'s-warn':M.ftp_health?'s-good':''],['Last upload',has(M.upload_age_seconds)?ago(M.upload_age_seconds*1000):'–',M.upload_age_seconds>600?'s-bad':M.upload_age_seconds>120?'s-warn':'s-good'],['Consecutive failures',has(M.ftp_consecutive_failures)?String(M.ftp_consecutive_failures):'–',M.ftp_consecutive_failures>0?'s-warn':''],['Outages / recoveries',(M.ftp_outage_count||0)+' / '+(M.ftp_recovery_count||0)],['Worker',M.ftp_worker_alive===false?'Stopped':M.ftp_worker_alive?'Running':'–',M.ftp_worker_alive===false?'s-bad':'']]);
+card('Uploads (FTP)',[['Status',M.ftp_health||'–',/OUTAGE|FAIL/i.test(M.ftp_health||'')?'s-bad':/DEGRAD|WARN|UNKNOWN|RECOVER/i.test(M.ftp_health||'')?'s-warn':M.ftp_health==='HEALTHY'?'s-good':'s-warn'],['Last upload',has(M.upload_age_seconds)?ago(M.upload_age_seconds*1000):'–',!has(M.upload_age_seconds)?'s-warn':M.upload_age_seconds>600?'s-bad':M.upload_age_seconds>120?'s-warn':'s-good'],['Consecutive failures',has(M.ftp_consecutive_failures)?String(M.ftp_consecutive_failures):'–',M.ftp_consecutive_failures>0?'s-warn':''],['Outages / recoveries',(M.ftp_outage_count||0)+' / '+(M.ftp_recovery_count||0)],['Worker',M.ftp_worker_alive===false?'Stopped':M.ftp_worker_alive?'Running':'–',M.ftp_worker_alive===false?'s-bad':'']]);
 // 24-hour history
 const H=D.history||{};
 if(Object.keys(H).length){const c=el('section','s-card',undefined,$('grid'));c.style.gridColumn='1/-1';el('h2','','Last 24 hours',c);
@@ -68,7 +76,7 @@ E.forEach(e=>{const r=el('div','',undefined,c);r.style.cssText='padding:3px 0;di
 const act=el('section','s-card',undefined,$('grid'));el('h2','','Quick actions',act);
 const links=[['dashboard-data.json','Raw status data (JSON)'],['latest.jpg','Latest camera image'],['pihealth.html','Raspberry Pi health'],['mbhealth.html','Meteobridge health']];
 links.forEach(([h,n])=>{const d=el('div','',undefined,act);d.style.padding='3px 0';const a=document.createElement('a');a.href=h;a.textContent=n;d.appendChild(a)});
-const summary=()=>['HWS health '+new Date().toLocaleString(),uniq.length?'Attention: '+uniq.join('; '):'All systems OK','Camera: '+(D.state||'–')+', last capture '+ago(Date.now()-cap),'Weather: '+(S.stale?'stale':'OK')+', last reading '+ago(Date.now()-wAge),'Version: '+(D.version||'–')+' on '+(D.hostname||'–')].join('\n');
+const summary=()=>['HWS health '+new Date().toLocaleString(),uniq.length?'Attention: '+uniq.join('; '):'No known problems','Camera: '+(D.state||'–')+', last capture '+ago(Date.now()-cap),'Weather: '+(S.known!==true?'unknown':S.stale?'stale':'OK')+', last reading '+ago(Date.now()-wAge),'Version: '+(D.version||'–')+' on '+(D.hostname||'–')].join('\n');
 const btn=el('button','',undefined,act);btn.textContent='Copy status summary';btn.style.cssText='margin-top:6px;padding:6px 12px;cursor:pointer';
 btn.onclick=()=>{const t=summary();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}a.remove()}).finally(()=>{btn.textContent='Copied';setTimeout(()=>btn.textContent='Copy status summary',2000)})};
 // refresh countdown

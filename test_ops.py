@@ -134,7 +134,7 @@ def test_health_alert_helpers(tmp_path):
     mounts.write_text('/dev/root / ext4 rw 0 0\n/dev/sda1 /mnt/data ext4 ro,relatime 0 0\n', encoding='utf-8')
     assert alerts.read_only_mount('/mnt/data/logs', str(mounts)) and not alerts.read_only_mount('/home', str(mounts))
     assert alerts.throttled_flags('throttled=0x50005') == (True, True) and alerts.throttled_flags('throttled=0x0') == (False, False)
-    assert alerts.throttled_flags('garbage') == (False, False)
+    assert alerts.throttled_flags('garbage') == (None, None)
     log = 'mmc0: error -110 whilst initialising SD card\nusb 1-1: new device\nEXT4-fs error (device mmcblk0p2): bad block'
     assert len(alerts.storage_errors(log)) == 2 and alerts.storage_errors('usb 1-1: new device') == []
     (tmp_path / 'update_failed').write_text('update to V9 failed (exit 1)', encoding='utf-8')
@@ -227,3 +227,15 @@ def test_system_status_reports_storage_and_power(monkeypatch):
     assert status['sd_errors_1h'] == 1 and status['under_voltage'] is True
     monkeypatch.setattr(alerts, 'kernel_log', lambda: None)
     assert alerts.system_status()['sd_errors_1h'] is None
+
+def test_system_status_keeps_unavailable_power_and_storage_unknown(tmp_path, monkeypatch):
+    import alerts
+    monkeypatch.setattr(alerts, 'ROOT', str(tmp_path / 'missing'))
+    monkeypatch.setattr(alerts, 'kernel_log', lambda: None)
+    monkeypatch.setattr(alerts.subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=''))
+    assert alerts.board_health() == (None, None)
+    assert alerts.read_only_mount(str(tmp_path), str(tmp_path / 'missing-mounts')) is None
+    monkeypatch.setattr(alerts, 'read_only_mount', lambda path: None)
+    state = alerts.system_status()
+    assert state['under_voltage'] is None and state['throttled'] is None
+    assert state['read_only'] is None and state['inode_percent'] is None

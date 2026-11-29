@@ -73,17 +73,17 @@ def read_only_mount(path, mounts='/proc/mounts'):
             parts = line.split()
             if len(parts) >= 4 and (target == parts[1] or target.startswith(parts[1].rstrip('/') + '/')) and len(parts[1]) >= len(best):
                 best, flags = parts[1], parts[3]
-        return 'ro' in flags.split(',')
+        return 'ro' in flags.split(',') if best else None
     except OSError:
-        return False
+        return None
 
 
 def inode_percent(path):
     try:
         st = os.statvfs(path)
-        return (st.f_files - st.f_ffree) * 100 / st.f_files if st.f_files else 0
+        return (st.f_files - st.f_ffree) * 100 / st.f_files if st.f_files else None
     except OSError:
-        return 0
+        return None
 
 
 def storage_errors(text):
@@ -105,17 +105,17 @@ def throttled_flags(raw):
     """Decode `vcgencmd get_throttled` output; returns (under_voltage_now, throttled_now)."""
     try:
         value = int(raw.strip().split('=')[-1], 16)
-    except ValueError:
-        return False, False
+    except (AttributeError, ValueError):
+        return None, None
     return bool(value & 0x1), bool(value & 0x4)
 
 
 def board_health():
     try:
-        out = subprocess.run(['vcgencmd', 'get_throttled'], capture_output=True, text=True, timeout=10).stdout
+        result = subprocess.run(['vcgencmd', 'get_throttled'], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
-        return False, False
-    return throttled_flags(out)
+        return None, None
+    return throttled_flags(result.stdout) if result.returncode == 0 else (None, None)
 
 
 def cpu_temp_c(path='/sys/class/thermal/thermal_zone0/temp'):
@@ -129,9 +129,10 @@ def system_status():
     """Storage and power facts for the Pi health page. None means 'could not tell'."""
     log = kernel_log()
     under, throttled = board_health()
+    inodes = inode_percent(ROOT)
     return {
         'read_only': read_only_mount(ROOT),
-        'inode_percent': round(inode_percent(ROOT), 1),
+        'inode_percent': round(inodes, 1) if inodes is not None else None,
         'under_voltage': under,
         'throttled': throttled,
         'sd_errors_1h': None if log is None else len(storage_errors(log)),
@@ -172,7 +173,7 @@ def find_problems(now=None):
     if read_only_mount(ROOT):
         problems['readonly'] = 'Storage is mounted read-only (SD card or filesystem errors)'
     inodes = inode_percent(ROOT)
-    if inodes > env_number('HWS_ALERT_INODE_PERCENT', 90):
+    if inodes is not None and inodes > env_number('HWS_ALERT_INODE_PERCENT', 90):
         problems['inodes'] = 'Filesystem is %.0f%% out of inodes' % inodes
     errors = storage_errors(kernel_log() or '')
     if errors:

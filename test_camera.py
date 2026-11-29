@@ -294,7 +294,8 @@ def test_dashboard_hour_falls_back_to_local_minutes(tmp_path):
 
 def test_overlay_station_extras(tmp_path):
     format_weather_overlay = load_v52_namespace(tmp_path, 'scene_analysis.py')['format_weather_overlay']
-    text = format_weather_overlay({'temperature_c': 5, 'wind_gust_mph': 20, 'solar_radiation_wm2': 300, 'uv_index': 1.5})
+    text = format_weather_overlay({'temperature_c': 5, 'pressure_hpa': 1012, 'wind_gust_mph': 20, 'solar_radiation_wm2': 300, 'uv_index': 1.5})
+    assert '1012mb' in text
     assert 'Gust 20mph' in text and 'Solar 300W/m2' in text and 'UV 1.5' in text
     assert 'Solar' not in format_weather_overlay({'temperature_c': 5, 'solar_radiation_wm2': 0})
 
@@ -589,6 +590,10 @@ const context={console,Date,Intl,Number,Error,URL,location:{href:'https://exampl
  window:{setInterval(fn,delay){timers.push({fn,delay})}},fetch:null};
 vm.createContext(context);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),context);
 const H=context.window.HWS;
+assert.equal(H.fmt(1012,1,' mb'),'1012.0 mb');
+const us={...context,localStorage:{getItem(k){return k==='hws-units'?'us':null}},window:{setInterval(){}}};
+vm.createContext(us);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),us);
+assert.equal(us.window.HWS.fmt(1012,1,' mb'),'29.88 inHg');
 assert.equal(timers[0].delay,10000);timers[0].fn();assert.match(images[0].url,/newcam\.jpg\?ts=/);images[0].onerror();assert.match(images[0].url,/latest\.jpg\?ts=/);assert.equal(images[1].url,'banner.jpg');
 assert.equal(H.date('20261122'),'22 Nov 2026');
 assert.equal(H.date('2026-11-22'),'22 Nov 2026');

@@ -300,7 +300,7 @@ def format_weather_overlay(weather):
     if 'humidity_percent' in weather:
         parts.append(f"{weather['humidity_percent']:.0f}%")
     if 'pressure_hpa' in weather:
-        parts.append(f"{weather['pressure_hpa']:.0f}hPa")
+        parts.append(f"{weather['pressure_hpa']:.0f}mb")
     if 'wind_speed_mph' in weather:
         parts.append(f"Wind {weather['wind_speed_mph']:.0f}mph")
     if weather.get('rain_rate_mm_h', 0) > 0:

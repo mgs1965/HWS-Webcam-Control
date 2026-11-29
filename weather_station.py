@@ -476,7 +476,7 @@ def diagnose(base):
     print(f"{'field':26} {'raw reply':>12}  {'converted value':>16}")
     for key, expr in METEOBRIDGE_FIELDS:
         print(f"{key:26} {raw.get(key, '-').strip():>12}  {data.get(key, '-')!s:>16}  [{expr}]")
-    print('Compare these with the console. Units: wind mph, rain mm, pressure hPa, temperature C.')
+    print('Compare these with the console. Units: wind mph, rain mm, pressure mb, temperature C.')
     return 0
 
 

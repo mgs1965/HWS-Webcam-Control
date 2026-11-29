@@ -5,7 +5,7 @@ const theme=get('hws-theme','green'),units=get('hws-units','uk'),root=document.d
 const resolved=theme==='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):theme;root.dataset.theme=resolved;
 const has=v=>v!==null&&v!==undefined&&v!==''&&isFinite(Number(v));
 // Each rule: unit text -> [unit system -> [factor, offset, new label, minimum digits]]
-const RULES={'°C':{us:[1.8,32,'°F']},'°':{us:[1.8,32,'°']},'mph':{metric:[1.609344,0,'km/h']},'hPa':{us:[0.02953,0,'inHg',2]},'mm':{us:[0.0393701,0,'in',2]},'mm/h':{us:[0.0393701,0,'in/h',2]}};
+const RULES={'°C':{us:[1.8,32,'°F']},'°':{us:[1.8,32,'°']},'mph':{metric:[1.609344,0,'km/h']},'mb':{us:[0.02953,0,'inHg',2]},'mm':{us:[0.0393701,0,'in',2]},'mm/h':{us:[0.0393701,0,'in/h',2]}};
 function rule(unit){const r=RULES[String(unit||'').trim()];return r&&r[units]}
 const HWS={units,theme,
  conv(v,unit,delta){const r=rule(unit);return r&&has(v)?Number(v)*r[0]+(delta?0:r[1]):v},

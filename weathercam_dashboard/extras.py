@@ -99,8 +99,8 @@ def meteobridge_health(now,weather,station,daily,archive):
 LEGACY_RECORDS=[
  {'label':'Lowest temperature','value':-11.9,'unit':'°C','date':'2012-02-11'},
  {'label':'Wettest day','value':68.1,'unit':'mm','date':'2021-06-18'},
- {'label':'Highest pressure','value':1048.1,'unit':'hPa','date':'2020-01-20'},
- {'label':'Lowest pressure','value':957.3,'unit':'hPa','date':'2023-11-02'}]
+ {'label':'Highest pressure','value':1048.1,'unit':'mb','date':'2020-01-20'},
+ {'label':'Lowest pressure','value':957.3,'unit':'mb','date':'2023-11-02'}]
 
 def alert_limits():
  """Alert thresholds, overridable with DASHBOARD_ALERT_FROST_C, _GUST_MPH and _RAIN_RATE_MM_H."""
@@ -171,7 +171,7 @@ def share_card(weather,now,path,logo=None):
   v=num(w.get(k));return '–' if v is None else fmt.format(v)+unit
  d.text((x,60),'Harpenden Weather Station',font=font(46),fill=(255,209,102));d.text((x,125),now.strftime('%A %d %B %Y, %H:%M'),font=font(28),fill=(168,201,182))
  d.text((60,240),val('temperature_c','{:.1f}','°C'),font=font(130),fill=(238,247,240))
- rows=(('Humidity',val('humidity_percent','{:.0f}','%')),('Wind',val('wind_speed_mph','{:.0f}',' mph')+' '+compass_name(w.get('wind_direction_deg'))),('Gust',val('wind_gust_mph','{:.0f}',' mph')),('Pressure',val('pressure_hpa','{:.1f}',' hPa')),('Rain today',val('rain_today_mm','{:.1f}',' mm')))
+ rows=(('Humidity',val('humidity_percent','{:.0f}','%')),('Wind',val('wind_speed_mph','{:.0f}',' mph')+' '+compass_name(w.get('wind_direction_deg'))),('Gust',val('wind_gust_mph','{:.0f}',' mph')),('Pressure',val('pressure_hpa','{:.1f}',' mb')),('Rain today',val('rain_today_mm','{:.1f}',' mm')))
  y=250
  for label,v in rows:
   d.text((560,y),label,font=font(30),fill=(168,201,182));d.text((800,y),v,font=font(34),fill=(238,247,240));y+=68

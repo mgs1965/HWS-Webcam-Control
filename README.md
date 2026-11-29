@@ -14,6 +14,7 @@ Raspberry Pi weather camera and the Harpenden Weather Station site generator. Re
 - **Live:** latest image, capture age, camera/FTP/control health, Raspberry Pi status, recommended checks, and timelapse/capture report.
 - **Trends:** 24-hour, 7-day and current-calendar-month image and Pi-health graphs. Warning/error events are marked on the timeline; each graph shows its source sample count and time span.
 - Weather and Meteobridge trend charts use detailed samples where available and fall back to matching daily summaries for missing series; the page identifies when it does so. Wind roses and Pi-health trends require their own source readings and do not substitute unrelated weather data.
+- Indoor temperature uses Meteobridge `thb0temp` and appears on the current weather pages, graphs and graph CSV exports. Daily averages accumulate from the time this version is installed, or can be supplied by Meteobridge backfill.
 - **Reports:** daily capture completeness, health and timelapse summaries, with CSV export.
 - **Archive:** browse the latest 48 available camera frames.
 - **Events and Advanced:** recent incidents, camera diagnostics, publishing status and system details.

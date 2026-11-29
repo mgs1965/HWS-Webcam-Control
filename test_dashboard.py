@@ -359,6 +359,28 @@ def test_board_temperatures_reach_all_graph_periods(tmp_path):
     assert graphs['daily'][0]['rf_board_temp_avg_c'] == 32
     assert graphs['daily'][0]['soil_wetness_avg_cbar'] == 80
 
+def test_indoor_temperature_reaches_graphs_and_daily_fallback(tmp_path):
+    dash = _dash(tmp_path)
+    now = datetime(2026, 11, 23, 12, 4, tzinfo=timezone.utc)
+    (tmp_path / 'weather_station_series.json').write_text(json.dumps({'samples': [
+        {'t': now.isoformat(), 'indoor_temperature_c': 20.5},
+    ]}))
+    scene_path = tmp_path / 'scene'
+    scene_path.mkdir()
+    (scene_path / 'scene_20261123.jsonl').write_text(json.dumps({
+        'timestamp': now.isoformat(), 'indoor_temperature_c': 21,
+    }) + '\n')
+    graphs = dash.graph_data(now, dash.weather_series(now), dash.scene_records(now), {}, local_daily={
+        '2026-11-22': {'indoor_temp_avg_c': 19},
+    })
+    assert graphs['24h']['indoor_temperature_c'] == [20.5]
+    assert graphs['7d']['indoor_temperature_c'] == [21]
+    assert graphs['month']['indoor_temperature_c'] == [21]
+    assert graphs['daily'][0]['indoor_temp_avg_c'] == 19
+    fallback = dash.graph_data(now, [], [], {}, local_daily={'2026-11-22': {'indoor_temp_avg_c': 19}})
+    assert fallback['7d']['indoor_temperature_c'] == [19]
+    assert 'indoor_temperature_c' in fallback['7d']['daily_fallback_fields']
+
 def test_signal_graph_extrema_and_legacy_units(tmp_path):
     dash = _dash(tmp_path)
     now = datetime(2026, 11, 23, 12, 4, tzinfo=timezone.utc)

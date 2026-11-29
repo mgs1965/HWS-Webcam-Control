@@ -33,7 +33,7 @@ METEOBRIDGE_RETRY_DELAY = 2.0
 HISTORY_INTERVAL_SECONDS = 1800
 SERIES_INTERVAL_SECONDS = 300
 SERIES_HOURS = 24
-SERIES_KEYS = ('temperature_c', 'humidity_percent', 'pressure_hpa', 'wind_speed_mph', 'wind_gust_mph', 'wind_direction_deg', 'dew_point_c', 'rain_today_mm',
+SERIES_KEYS = ('temperature_c', 'indoor_temperature_c', 'humidity_percent', 'pressure_hpa', 'wind_speed_mph', 'wind_gust_mph', 'wind_direction_deg', 'dew_point_c', 'rain_today_mm',
                'lightning_strikes_today', 'lightning_distance', 'solar_radiation_wm2', 'uv_index',
                'ground_temperature_c', 'soil_wetness_cbar', 'soil_temperature_c', 'greenhouse_temperature_c',
                'cpu_load_percent', 'bridge_uptime_hours', 'storage_usage_percent', 'ram_usage_percent',
@@ -43,6 +43,7 @@ DAILY_DAYS = 30
 
 LIMITS = {
     'temperature_c': (-60.0, 60.0),
+    'indoor_temperature_c': (-60.0, 60.0),
     'humidity_percent': (0.0, 100.0),
     'pressure_hpa': (850.0, 1100.0),
     'wind_speed_mph': (0.0, 250.0),
@@ -105,7 +106,7 @@ def _bounded(key, value):
 
 # Meteobridge live-data template: (output key, template expression).
 METEOBRIDGE_FIELDS = (
-    ('temperature_c', 'th0temp-act'), ('humidity_percent', 'th0hum-act'), ('dew_point_c', 'th0dew-act'),
+    ('temperature_c', 'th0temp-act'), ('indoor_temperature_c', 'thb0temp-act'), ('humidity_percent', 'th0hum-act'), ('dew_point_c', 'th0dew-act'),
     ('pressure_hpa', 'thb0seapress-act'), ('wind_speed_mph', 'wind0avgwind-act=mph'), ('wind_gust_mph', 'wind0wind-act=mph'),
     ('wind_direction_deg', 'wind0dir-act'), ('wind_gust_max_today_mph', 'wind0wind-dmax=mph'),
     ('rain_rate_mm_h', 'rain0rate-act'), ('rain_today_mm', 'rain0total-sum@D0'),
@@ -247,7 +248,7 @@ MINUTE_PATH = None
 DAILY_LOG_PATH = None
 MINUTE_INTERVAL_SECONDS = 55
 MINUTE_KEEP_MINUTES = 90
-MINUTE_KEYS = ('temperature_c', 'humidity_percent', 'pressure_hpa', 'wind_speed_mph', 'wind_gust_mph', 'wind_direction_deg', 'solar_radiation_wm2',
+MINUTE_KEYS = ('temperature_c', 'indoor_temperature_c', 'humidity_percent', 'pressure_hpa', 'wind_speed_mph', 'wind_gust_mph', 'wind_direction_deg', 'solar_radiation_wm2',
                'ground_temperature_c', 'soil_wetness_cbar', 'soil_temperature_c', 'greenhouse_temperature_c',
                'cpu_load_percent', 'bridge_uptime_hours', 'storage_usage_percent', 'ram_usage_percent',
                'power_consumption_w', 'process_count', 'bridge_data_age_s', 'voltage_v', 'current_a',
@@ -340,7 +341,7 @@ def record_daily(data, path=None):
         value = data.get(field)
         if value is not None:
             today[key] = pick(today.get(key, value), value)
-    for key, field in (('cpu_load_avg', 'cpu_load_percent'), ('storage_usage_avg', 'storage_usage_percent'),
+    for key, field in (('indoor_temp_avg_c', 'indoor_temperature_c'), ('cpu_load_avg', 'cpu_load_percent'), ('storage_usage_avg', 'storage_usage_percent'),
                        ('ram_usage_avg', 'ram_usage_percent'), ('power_consumption_avg', 'power_consumption_w'),
                        ('process_count_avg', 'process_count'), ('data_age_avg', 'bridge_data_age_s'),
                        ('voltage_avg', 'voltage_v'), ('current_avg', 'current_a'),
@@ -400,7 +401,7 @@ def update_history(history_path, now=None):
 LIVE_PATH = None
 LIVE_UPLOAD_SECONDS = 30
 LIVE_RETRY_SECONDS = 300
-LIVE_KEYS = ('updated', 'source', 'temperature_c', 'humidity_percent', 'pressure_hpa', 'wind_speed_mph', 'wind_gust_mph', 'wind_direction_deg', 'dew_point_c',
+LIVE_KEYS = ('updated', 'source', 'temperature_c', 'indoor_temperature_c', 'humidity_percent', 'pressure_hpa', 'wind_speed_mph', 'wind_gust_mph', 'wind_direction_deg', 'dew_point_c',
              'rain_rate_mm_h', 'rain_today_mm', 'solar_radiation_wm2', 'uv_index', 'heat_index_c', 'wet_bulb_c', 'wind_chill_c', 'lightning_strikes_today',
              'lightning_distance', 'bridge_data_age_s', 'temp_change_1h_c', 'humidity_change_1h', 'pressure_change_1h_hpa', 'wind_gust_max_1h_mph', 'wind_gust_max_today_mph', 'sunshine_hours_today', 'lightning_energy',
              'ground_temperature_c', 'soil_wetness_cbar', 'soil_temperature_c', 'greenhouse_temperature_c',
@@ -496,6 +497,7 @@ BACKFILL_FIELDS = (('temp_max_c', 'th0temp-max', -60.0, 60.0), ('temp_min_c', 't
                    ('signal_min', 'th0signal-min', -200.0, 1000.0), ('signal_max', 'th0signal-max', -200.0, 1000.0),
                    ('base_board_temp_avg_c', 'thb9temp-avg', -60.0, 125.0),
                    ('rf_board_temp_avg_c', 'thb0temp-avg', -60.0, 125.0),
+                   ('indoor_temp_avg_c', 'thb0temp-avg', -60.0, 60.0),
                    ('ground_temp_avg_c', 't3temp-avg', -60.0, 60.0),
                    ('soil_wetness_avg_cbar', 'soil0hum-avg', 0.0, 200.0),
                    ('soil_temp_avg_c', 'soil0temp-avg', -60.0, 60.0),

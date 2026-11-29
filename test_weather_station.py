@@ -9,6 +9,25 @@ import weather_station as ws
 NOW = datetime(2026, 11, 20, 17, 59, 40, tzinfo=timezone.utc)
 
 
+def test_indoor_temperature_is_requested_validated_and_recorded(tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    template = parse_qs(urlsplit(ws.meteobridge_url('bridge')).query)['template'][0]
+    assert 'indoor_temperature_c=[thb0temp-act]' in template
+    data = ws.parse_meteobridge('temperature_c=5;indoor_temperature_c=20.5', NOW)
+    assert data['indoor_temperature_c'] == 20.5
+    assert 'indoor_temperature_c' not in ws.parse_meteobridge('temperature_c=5;indoor_temperature_c=999', NOW)
+    series = str(tmp_path / 'series.json')
+    daily = str(tmp_path / 'daily.json')
+    ws.append_series(series, data)
+    ws.record_daily(data, daily)
+    ws.record_daily({**data, 'indoor_temperature_c': 21.5}, daily)
+    assert json.loads((tmp_path / 'series.json').read_text())['samples'][0]['indoor_temperature_c'] == 20.5
+    assert json.loads((tmp_path / 'daily.json').read_text())['days']['2026-11-20']['indoor_temp_avg_c'] == 21
+    monkeypatch.setattr(ws, 'LIVE_PATH', str(tmp_path / 'live.json'))
+    monkeypatch.setattr(ws, 'LIVE_UPLOAD_SECONDS', 0)
+    assert ws.publish_live(data)
+    assert json.loads((tmp_path / 'live.json').read_text())['indoor_temperature_c'] == 20.5
+
 
 def test_append_series_rolls_and_throttles(tmp_path):
     path = str(tmp_path / 'series.json')

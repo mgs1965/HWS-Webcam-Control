@@ -1,3 +1,8 @@
+#### V2026.11.29.01
+- Display pressure in millibars, remove the Yesterday webcam card, and add indoor temperature to current readings and graphs.
+- Sample week-, month- and year-to-date timelapses every minute, five minutes and hour respectively. Retain completed weekly videos for five weeks, monthly videos for twelve months, and annual videos indefinitely, with FTP cleanup.
+- Add Meteobridge graphs and station details, and consolidate health pages with clearer missing-data states and redirects from previous addresses.
+
 #### V2026.11.26.01
 - Record Pi health snapshots every 15 minutes
 

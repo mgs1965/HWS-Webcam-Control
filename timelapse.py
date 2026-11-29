@@ -199,7 +199,7 @@ def remove_obsolete_partial(segment_directory, hour_start):
 
 def _create_timelapse_from_frames_unlocked(frames, output_filename, label, minimum_file_size=TIMELAPSE_MIN_FILE_SIZE_BYTES):
     """Encode ordered JPEGs into one profile-consistent H.264 segment."""
-    if len(frames) < 2:
+    if not frames:
         return None
     concat_filename = unique_temporary_filename(output_filename, 'concat.txt')
     temporary_output = unique_temporary_filename(output_filename, 'tmp.mp4')
@@ -209,7 +209,7 @@ def _create_timelapse_from_frames_unlocked(frames, output_filename, label, minim
     command = [
         'ffmpeg', '-y', '-loglevel', 'error', '-progress', 'pipe:1', '-nostats',
         '-r', str(TIMELAPSE_FPS), '-f', 'concat', '-safe', '0', '-i', concat_filename,
-        '-vf', f'scale={WEB_WIDTH}:{WEB_HEIGHT}', '-an', '-c:v', 'libx264',
+        '-vf', f'scale={WEB_WIDTH}:{WEB_HEIGHT}:out_range=tv', '-an', '-c:v', 'libx264',
         '-preset', TIMELAPSE_PRESET, '-crf', str(TIMELAPSE_CRF), '-pix_fmt', 'yuv420p',
         '-profile:v', TIMELAPSE_VIDEO_PROFILE, '-level:v', TIMELAPSE_VIDEO_LEVEL,
         '-r', str(TIMELAPSE_FPS), '-g', str(TIMELAPSE_GOP_FRAMES),
@@ -877,3 +877,137 @@ def schedule_periodic_timelapses():
         return
     periodic_timelapse_thread = threading.Thread(target=process_periodic_timelapses, args=(now.date(),), daemon=True, name='periodic-timelapse')
     periodic_timelapse_thread.start()
+
+PERIOD_SAMPLES_PATH = os.path.join(TIMELAPSE_PATH, 'period_samples')
+PERIOD_SAMPLE_SECONDS = {'weekly': 60, 'monthly': 300, 'annual': 3600}
+PERIOD_LATEST_REMOTE = {
+    'weekly': 'latest_weekly_timelapse.mp4',
+    'monthly': 'latest_monthly_timelapse.mp4',
+    'annual': 'annual_so_far.mp4',
+}
+period_so_far_thread = None
+period_so_far_last_slot = None
+period_so_far_retry = None
+
+def period_sample_key(kind, day):
+    if kind == 'weekly':
+        return (day - timedelta(days=day.weekday())).strftime('%Y%m%d')
+    if kind == 'monthly':
+        return day.strftime('%Y%m')
+    if kind == 'annual':
+        return day.strftime('%Y')
+    raise ValueError(f'Unknown timelapse period: {kind}')
+
+def record_period_samples(filename, captured):
+    """Keep the first actual capture in each UTC-aligned sampling interval."""
+    for kind, seconds in PERIOD_SAMPLE_SECONDS.items():
+        key = period_sample_key(kind, captured.date())
+        day_dir = os.path.join(PERIOD_SAMPLES_PATH, kind, key, captured.strftime('%Y%m%d'))
+        os.makedirs(day_dir, exist_ok=True)
+        bucket = int(captured.timestamp()) // seconds
+        target = os.path.join(day_dir, f'{bucket:012d}.jpg')
+        try:
+            os.link(filename, target)
+        except FileExistsError:
+            pass
+
+def period_sample_output(kind, key):
+    return os.path.join(TIMELAPSE_PATH, f'{kind}_timelapse_{key}.mp4')
+
+def period_segment_matches(segment, frames):
+    try:
+        with open(segment + '.json', encoding='utf-8') as source:
+            manifest = json.load(source)
+        return (manifest['fingerprint'] == frame_list_fingerprint(frames)
+                and manifest['size'] == os.path.getsize(segment))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+def build_period_so_far(kind, key, today):
+    """Build a period from timestamped daily samples and publish it atomically."""
+    directory = os.path.join(PERIOD_SAMPLES_PATH, kind, key)
+    current = key == period_sample_key(kind, today)
+    marker = os.path.join(directory, '.complete')
+    if not current and os.path.exists(marker):
+        shutil.rmtree(directory)
+        return True
+    segments, total = [], 0
+    for day_dir in sorted(glob.glob(os.path.join(directory, '[0-9]' * 8))):
+        if not os.path.isdir(day_dir):
+            continue
+        day = datetime.strptime(os.path.basename(day_dir), '%Y%m%d').date()
+        frames = sorted(glob.glob(os.path.join(day_dir, '[0-9]' * 12 + '.jpg')))
+        if not frames:
+            continue
+        segment = os.path.join(day_dir, 'sampled.mp4')
+        if not period_segment_matches(segment, frames):
+            if not create_timelapse_from_frames(frames, segment, f'{kind}-{day}', minimum_file_size=1):
+                return False
+            temporary = unique_temporary_filename(segment, 'manifest.tmp')
+            try:
+                with open(temporary, 'w', encoding='utf-8') as target:
+                    json.dump({'fingerprint': frame_list_fingerprint(frames), 'size': os.path.getsize(segment)}, target)
+                os.replace(temporary, segment + '.json')
+            finally:
+                if os.path.exists(temporary):
+                    os.remove(temporary)
+        segments.append(segment)
+        total += len(frames)
+    if not segments:
+        return True
+    output = period_sample_output(kind, key)
+    if not concatenate_video_segments(segments, output, total, f'{kind}-{key}', minimum_file_size=1):
+        return False
+    upload = UPLOAD_TIMELAPSE and (kind == 'annual' or (UPLOAD_WEEKLY_TIMELAPSE if kind == 'weekly' else UPLOAD_MONTHLY_TIMELAPSE))
+    if upload:
+        if not upload_to_ftp(output, os.path.basename(output)):
+            return False
+        if current and not upload_to_ftp(output, PERIOD_LATEST_REMOTE[kind]):
+            return False
+    if not current:
+        with open(marker, 'w', encoding='utf-8') as done:
+            done.write(local_now().isoformat())
+        shutil.rmtree(directory)
+    logger.info('[PERIOD TIMELAPSE] COMPLETE | Kind=%s | Period=%s | Samples=%d | Current=%s', kind, key, total, current)
+    return True
+
+def process_period_so_far_timelapses(slot):
+    global period_so_far_last_slot, period_so_far_retry
+    ok = True
+    for kind in PERIOD_SAMPLE_SECONDS:
+        root = os.path.join(PERIOD_SAMPLES_PATH, kind)
+        for directory in sorted(glob.glob(os.path.join(root, '*'))):
+            key = os.path.basename(directory)
+            if not os.path.isdir(directory):
+                continue
+            try:
+                date_format = '%Y%m%d' if kind == 'weekly' else '%Y%m' if kind == 'monthly' else '%Y'
+                parsed = datetime.strptime(key, date_format).date()
+                if key != period_sample_key(kind, parsed) or key > period_sample_key(kind, slot.date()):
+                    logger.warning('[PERIOD TIMELAPSE] Ignoring invalid or future period | Kind=%s | Period=%s', kind, key)
+                    continue
+                set_periodic_status(kind, 'building', parsed, 'timestamped samples')
+                if not build_period_so_far(kind, key, slot.date()):
+                    ok = False
+                    set_periodic_status(kind, 'failed', parsed, 'build or upload failed')
+                else:
+                    set_periodic_status(kind, 'complete', parsed, os.path.basename(period_sample_output(kind, key)))
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+                logger.exception('[PERIOD TIMELAPSE] Failed | Kind=%s | Period=%s', kind, key)
+                ok = False
+    if ok:
+        period_so_far_last_slot = int(slot.timestamp() // 3600)
+        period_so_far_retry = None
+    else:
+        period_so_far_retry = local_now() + timedelta(minutes=30)
+
+def schedule_period_so_far_timelapses():
+    global period_so_far_thread
+    now = local_now()
+    slot = now.replace(minute=0, second=0, microsecond=0)
+    if now.minute < 15 or period_so_far_last_slot == int(slot.timestamp() // 3600) or (period_so_far_thread and period_so_far_thread.is_alive()):
+        return
+    if period_so_far_retry and now < period_so_far_retry:
+        return
+    period_so_far_thread = threading.Thread(target=process_period_so_far_timelapses, args=(slot,), daemon=True, name='period-so-far')
+    period_so_far_thread.start()

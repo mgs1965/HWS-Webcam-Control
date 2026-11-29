@@ -110,7 +110,7 @@ for guard in ("update_scene_analysis(image_array, measurement)", "record_keogram
     assert guard in camera
 loader = (root / 'loader.py').read_text(encoding='utf-8')
 assert "'scene_analysis.py'" in loader and "'keogram.py'" in loader
-assert 'schedule_periodic_timelapses()' in (root / 'runtime.py').read_text(encoding='utf-8')
+assert 'schedule_period_so_far_timelapses()' in (root / 'runtime.py').read_text(encoding='utf-8')
 assert 'renderScene' in template and 'id="sceneStats"' in template
 print('PASS: scene analysis, keogram and periodic timelapse wiring')
 print('PASS: dashboard views, trends, reports, archive and data coverage')

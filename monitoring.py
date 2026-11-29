@@ -127,9 +127,17 @@ def emergency_storage_cleanup():
     if get_free_space_gb() < DISK_CRITICAL_GB:
         for filename in sorted(glob.glob(os.path.join(TIMELAPSE_PATH, 'timelapse_*.mp4')), key=os.path.getmtime):
             try:
+                if not valid_daily_archive(os.path.basename(filename)):
+                    logger.warning('[STORAGE] Skipping unrecognised archive %s', filename)
+                    continue
+                marker = remote_delete_marker(os.path.basename(filename))
+                with open(marker, 'w', encoding='utf-8') as pending:
+                    pending.write(os.path.basename(filename))
+                    pending.flush()
+                    os.fsync(pending.fileno())
                 os.remove(filename)
             except OSError:
-                pass
+                logger.exception('[STORAGE] Could not queue or remove %s', filename)
             if get_free_space_gb() >= DISK_CRITICAL_GB:
                 break
 
@@ -317,19 +325,94 @@ def log_anomaly_summary(force=False):
         audit_event('anomaly_summary', severity='WARNING', window_minutes=round(elapsed.total_seconds()/60.0, 1), total=total, slow_captures=anomaly_window['capture_slow'], max_capture_ms=round(anomaly_window['max_capture_ms'], 1), hot_cpu=anomaly_window['cpu_hot'], max_cpu_c=max_cpu, quality_warning=anomaly_window['quality_warning'], quality_critical=anomaly_window['quality_critical'], lens_degraded=anomaly_window['lens_degraded'], exposure_limit=anomaly_window['exposure_limit'], failures=deltas, timelapse_gaps=anomaly_window['timelapse_gaps'])
     initialise_anomaly_window()
 
+def expired_webcam_archive(name, today):
+    """Only dated camera-owned archive names are eligible for remote deletion."""
+    for prefix, fmt, suffix in (
+        ('timelapse_', '%Y%m%d', '.mp4'),
+        ('sunrise_', '%Y%m%d', '.mp4'),
+        ('sunset_', '%Y%m%d', '.mp4'),
+        ('weekly_timelapse_', '%Y%m%d', '.mp4'),
+        ('monthly_timelapse_', '%Y%m', '.mp4'),
+        ('keogram_', '%Y%m%d', '.png'),
+    ):
+        if not name.startswith(prefix) or not name.endswith(suffix):
+            continue
+        text = name[len(prefix):-len(suffix)]
+        try:
+            day = datetime.strptime(text, fmt).date()
+        except ValueError:
+            return False
+        if day.strftime(fmt) != text:
+            return False
+        if prefix == 'weekly_timelapse_':
+            return day.weekday() == 0 and day + timedelta(days=7 + PERIODIC_WEEKLY_RETENTION_DAYS) <= today
+        if prefix == 'monthly_timelapse_':
+            return day.year * 12 + day.month < today.year * 12 + today.month - PERIODIC_MONTHLY_RETENTION_MONTHS
+        keep = KEOGRAM_RETENTION_DAYS if prefix == 'keogram_' else VIDEO_RETENTION_DAYS
+        return day < today - timedelta(days=keep)
+    return False
+
+remote_webcam_cleanup_thread = None
+
+def valid_daily_archive(name):
+    if not name.startswith('timelapse_') or not name.endswith('.mp4'):
+        return False
+    text = name[len('timelapse_'):-len('.mp4')]
+    try:
+        return datetime.strptime(text, '%Y%m%d').strftime('%Y%m%d') == text
+    except ValueError:
+        return False
+
+def remote_delete_marker(name):
+    return os.path.join(LOGS_PATH, '.remote-delete-' + name)
+
+def cleanup_remote_webcam_archives(today):
+    try:
+        with connect_to_ftp() as ftp:
+            entries = ftp.nlst()
+            for entry in entries:
+                name = os.path.basename(entry)
+                marker = remote_delete_marker(name)
+                pending = valid_daily_archive(name) and os.path.exists(marker) and not os.path.exists(os.path.join(TIMELAPSE_PATH, name))
+                if expired_webcam_archive(name, today) or pending:
+                    try:
+                        ftp.delete(name)
+                        if pending:
+                            os.remove(marker)
+                        logger.info('[FTP CLEANUP] Removed %s', name)
+                    except (OSError,) + ftplib.all_errors:
+                        logger.exception('[FTP CLEANUP] Could not remove %s', name)
+    except (OSError,) + ftplib.all_errors:
+        logger.exception('[FTP CLEANUP] Could not list remote webcam archives')
+
+def schedule_remote_webcam_cleanup(today):
+    global remote_webcam_cleanup_thread
+    if remote_webcam_cleanup_thread and remote_webcam_cleanup_thread.is_alive():
+        return
+    remote_webcam_cleanup_thread = threading.Thread(target=cleanup_remote_webcam_archives, args=(today,), daemon=True, name='ftp-cleanup')
+    remote_webcam_cleanup_thread.start()
+
 def cleanup_old_files():
     frame_cutoff = (local_now() - timedelta(days=WEB_FRAME_RETENTION_DAYS)).timestamp()
-    video_cutoff = (local_now() - timedelta(days=VIDEO_RETENTION_DAYS)).timestamp()
     summary_cutoff = (local_now() - timedelta(days=DAILY_SUMMARY_RETENTION_DAYS)).timestamp()
-    weekly_cutoff = (local_now() - timedelta(days=PERIODIC_WEEKLY_RETENTION_DAYS)).timestamp()
-    monthly_cutoff = (local_now() - timedelta(days=PERIODIC_MONTHLY_RETENTION_DAYS)).timestamp()
-    for pattern, cutoff in ((os.path.join(FRAMES_PATH, 'frame_*.jpg'), frame_cutoff), (os.path.join(TIMELAPSE_PATH, 'timelapse_*.mp4'), video_cutoff), (os.path.join(TIMELAPSE_PATH, 'weekly_timelapse_*.mp4*'), weekly_cutoff), (os.path.join(TIMELAPSE_PATH, 'monthly_timelapse_*.mp4*'), monthly_cutoff), (os.path.join(LOGS_PATH, 'daily_summary_*.json'), summary_cutoff), (os.path.join(LOGS_PATH, 'daily_health_*.json'), summary_cutoff)):
+    for pattern, cutoff in ((os.path.join(FRAMES_PATH, 'frame_*.jpg'), frame_cutoff), (os.path.join(LOGS_PATH, 'daily_summary_*.json'), summary_cutoff), (os.path.join(LOGS_PATH, 'daily_health_*.json'), summary_cutoff)):
         for filename in glob.glob(pattern):
             try:
                 if os.path.getmtime(filename) < cutoff:
                     os.remove(filename)
             except OSError:
                 logger.warning('[STORAGE] Could not process %s', filename)
+    today = local_now().date()
+    for pattern in ('timelapse_*.mp4', 'sunrise_*.mp4', 'sunset_*.mp4', 'weekly_timelapse_*.mp4', 'monthly_timelapse_*.mp4'):
+        for filename in glob.glob(os.path.join(TIMELAPSE_PATH, pattern)):
+            if expired_webcam_archive(os.path.basename(filename), today):
+                try:
+                    os.remove(filename)
+                    marker = filename + '.uploaded'
+                    if os.path.exists(marker):
+                        os.remove(marker)
+                except OSError:
+                    logger.exception('[STORAGE] Could not remove %s', filename)
     compress_previous_month_telemetry()
     cleanup_expired_telemetry()
     cleanup_old_audit_logs()
@@ -339,6 +422,7 @@ def cleanup_old_files():
     cleanup_incomplete_timelapse_files()
     cleanup_old_hourly_segments()
     emergency_storage_cleanup()
+    schedule_remote_webcam_cleanup(today)
     logger.info('[STORAGE] %.2f GB free', get_free_space_gb())
 
 # V47.3 expanded system-health snapshot and persistent health history -----------

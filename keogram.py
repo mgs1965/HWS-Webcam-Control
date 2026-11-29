@@ -160,7 +160,10 @@ def cleanup_old_keograms():
     for pattern in ('keogram_*.png', 'keogram_*.uploaded', 'keogram_*.raw'):
         for filename in glob.glob(os.path.join(KEOGRAM_PATH, pattern)):
             try:
-                if os.path.getmtime(filename) < cutoff:
+                basename = os.path.basename(filename)
+                dated = basename[:-len('.uploaded')] + '.png' if basename.endswith('.uploaded') else basename
+                expired = expired_webcam_archive(dated, local_now().date()) if not basename.endswith('.raw') else os.path.getmtime(filename) < cutoff
+                if expired:
                     os.remove(filename)
             except OSError:
                 logger.warning('[STORAGE] Could not process %s', filename)

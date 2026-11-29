@@ -113,6 +113,10 @@ def capture_frame():
     if get_free_space_gb() >= DISK_LIVE_ONLY_GB:
         save_jpeg_atomic(web_image, filename)
         replace_latest_image(filename)
+        try:
+            record_period_samples(filename, capture_time)
+        except OSError:
+            logger.exception('[PERIOD TIMELAPSE] Could not retain samples for %s', timestamp)
     else:
         filename = LOCAL_LATEST_IMAGE_FILENAME
         save_jpeg_atomic(web_image, filename)

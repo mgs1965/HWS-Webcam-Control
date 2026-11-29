@@ -257,6 +257,196 @@ def test_periodic_timelapse_period_selection():
     assert (first.isoformat(), last.isoformat()) == ('2026-10-01', '2026-10-31')
     assert name.endswith('monthly_timelapse_202610.mp4')
 
+def test_period_samples_use_real_time_buckets_and_preserve_dst_repeated_hour(tmp_path):
+    from zoneinfo import ZoneInfo
+    ns = load_timelapse_functions(
+        'period_sample_key', 'record_period_samples', PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'),
+        PERIOD_SAMPLE_SECONDS={'weekly': 60, 'monthly': 300, 'annual': 3600},
+    )
+    image = tmp_path / 'image.jpg'
+    image.write_bytes(b'frame')
+    zone = ZoneInfo('Europe/London')
+    first = datetime(2026, 10, 25, 1, 0, 0, tzinfo=zone, fold=0)
+    for stamp in (first, first + timedelta(seconds=10), first + timedelta(minutes=1),
+                  first + timedelta(minutes=5), first.replace(fold=1)):
+        ns['record_period_samples'](str(image), stamp)
+    assert len(list((tmp_path / 'samples' / 'weekly').rglob('*.jpg'))) == 4
+    assert len(list((tmp_path / 'samples' / 'monthly').rglob('*.jpg'))) == 3
+    assert len(list((tmp_path / 'samples' / 'annual').rglob('*.jpg'))) == 2
+
+def test_period_scheduler_runs_in_both_repeated_dst_hours():
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo('Europe/London')
+    first = datetime(2026, 10, 25, 1, 15, tzinfo=zone, fold=0)
+    second = first.replace(fold=1)
+    started = []
+    class Thread:
+        def __init__(self, **kwargs): started.append(kwargs)
+        def start(self): pass
+    ns = load_timelapse_functions(
+        'schedule_period_so_far_timelapses', local_now=lambda: second,
+        period_so_far_last_slot=int(first.timestamp() // 3600),
+        period_so_far_thread=None, period_so_far_retry=None,
+        process_period_so_far_timelapses=lambda slot: None,
+        threading=SimpleNamespace(Thread=Thread),
+    )
+    ns['schedule_period_so_far_timelapses']()
+    assert len(started) == 1
+
+def test_period_video_retries_upload_without_losing_samples(tmp_path):
+    import glob, shutil
+    sample_root = tmp_path / 'samples'
+    day_dir = sample_root / 'weekly' / '20261116' / '20261122'
+    day_dir.mkdir(parents=True)
+    (day_dir / '000000000001.jpg').write_bytes(b'image')
+    uploads = []
+    def encode(frames, output, label, minimum_file_size):
+        assert len(frames) == 1
+        Path(output).write_bytes(b'segment')
+        return output
+    def join(segments, output, expected, label, minimum_file_size):
+        assert expected == 1
+        Path(output).write_bytes(b'video')
+        return output
+    ns = load_timelapse_functions(
+        'frame_list_fingerprint', 'unique_temporary_filename', 'period_segment_matches',
+        'period_sample_key', 'period_sample_output', 'build_period_so_far',
+        PERIOD_SAMPLES_PATH=str(sample_root), TIMELAPSE_PATH=str(tmp_path), glob=glob,
+        shutil=shutil, datetime=datetime, json=json, local_now=lambda: datetime(2026, 11, 23),
+        create_timelapse_from_frames=encode, concatenate_video_segments=join,
+        UPLOAD_TIMELAPSE=True, UPLOAD_WEEKLY_TIMELAPSE=True, UPLOAD_MONTHLY_TIMELAPSE=True,
+        PERIOD_LATEST_REMOTE={'weekly': 'weekly_so_far.mp4'},
+        upload_to_ftp=lambda path, name: uploads.append(name) or False,
+    )
+    assert not ns['build_period_so_far']('weekly', '20261116', datetime(2026, 11, 23).date())
+    assert day_dir.exists()
+    ns['upload_to_ftp'] = lambda path, name: uploads.append(name) or True
+    assert ns['build_period_so_far']('weekly', '20261116', datetime(2026, 11, 23).date())
+    assert not day_dir.exists()
+    assert uploads == ['weekly_timelapse_20261116.mp4'] * 2
+
+def test_period_video_encodes_single_sample_and_joins_days(tmp_path):
+    import glob, shutil, threading
+    from PIL import Image
+    if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
+        pytest.skip('FFmpeg and FFprobe are required')
+    root = tmp_path / 'samples' / 'annual' / '2026'
+    for day, count in (('20261122', 1), ('20261123', 2)):
+        directory = root / day
+        directory.mkdir(parents=True)
+        for i in range(count):
+            Image.new('RGB', (64, 64), (i * 50, 40, 90)).save(directory / f'{i:012d}.jpg')
+    ns = load_timelapse_functions(
+        'unique_temporary_filename', 'probe_video', 'validate_timelapse',
+        '_create_timelapse_from_frames_unlocked', 'create_timelapse_from_frames',
+        '_concatenate_video_segments_unlocked', 'concatenate_video_segments',
+        'frame_list_fingerprint', 'period_segment_matches',
+        'period_sample_key', 'period_sample_output', 'build_period_so_far',
+        PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
+        glob=glob, shutil=shutil, datetime=datetime, subprocess=subprocess, json=json, time=time,
+        ffmpeg_lock=threading.Lock(), local_now=lambda: datetime(2026, 11, 23),
+        TIMELAPSE_MIN_FILE_SIZE_BYTES=1, TIMELAPSE_MIN_FRAME_COMPLETENESS=.95,
+        WEB_WIDTH=64, WEB_HEIGHT=64, TIMELAPSE_FPS=30, TIMELAPSE_FPS_TOLERANCE=.05,
+        TIMELAPSE_FFPROBE_TIMEOUT_SECONDS=30, TIMELAPSE_FFMPEG_TIMEOUT_SECONDS=60,
+        TIMELAPSE_CONCAT_TIMEOUT_SECONDS=60, FFMPEG_PROGRESS_LOG_INTERVAL_SECONDS=60,
+        TIMELAPSE_PRESET='ultrafast', TIMELAPSE_CRF=23, TIMELAPSE_VIDEO_PROFILE='high',
+        TIMELAPSE_VIDEO_LEVEL='5.1', TIMELAPSE_GOP_FRAMES=60, TIMELAPSE_TRACK_TIMESCALE=90000,
+        UPLOAD_TIMELAPSE=False, UPLOAD_WEEKLY_TIMELAPSE=True, UPLOAD_MONTHLY_TIMELAPSE=True,
+    )
+    assert ns['build_period_so_far']('annual', '2026', datetime(2026, 11, 23).date())
+    assert ns['probe_video'](str(tmp_path / 'annual_timelapse_2026.mp4'))['frames'] == 3
+
+def test_period_finalisation_rebuilds_day_after_late_samples(tmp_path):
+    import glob, shutil
+    directory = tmp_path / 'samples' / 'monthly' / '202611' / '20261130'
+    directory.mkdir(parents=True)
+    (directory / '000000000001.jpg').write_bytes(b'first')
+    encoded = []
+    def encode(frames, output, label, minimum_file_size):
+        encoded.append(len(frames))
+        Path(output).write_bytes(b'segment')
+        return output
+    def join(segments, output, expected, label, minimum_file_size):
+        Path(output).write_bytes(b'video')
+        return output
+    ns = load_timelapse_functions(
+        'frame_list_fingerprint', 'unique_temporary_filename', 'period_segment_matches',
+        'period_sample_key', 'period_sample_output', 'build_period_so_far',
+        PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
+        glob=glob, shutil=shutil, datetime=datetime, json=json,
+        local_now=lambda: datetime(2026, 12, 1),
+        create_timelapse_from_frames=encode, concatenate_video_segments=join,
+        UPLOAD_TIMELAPSE=False, UPLOAD_WEEKLY_TIMELAPSE=True, UPLOAD_MONTHLY_TIMELAPSE=True,
+    )
+    assert ns['build_period_so_far']('monthly', '202611', datetime(2026, 11, 30).date())
+    (directory / '000000000002.jpg').write_bytes(b'late')
+    assert ns['build_period_so_far']('monthly', '202611', datetime(2026, 12, 1).date())
+    assert encoded == [1, 2]
+    assert not directory.exists()
+
+def test_remote_webcam_cleanup_respects_period_boundaries_and_owned_names(tmp_path):
+    import ftplib
+    monitoring = load_source_module('cleanup_source', ROOT / 'monitoring.py')
+    monitoring.datetime, monitoring.timedelta = datetime, timedelta
+    monitoring.os, monitoring.ftplib = os, ftplib
+    monitoring.LOGS_PATH = monitoring.TIMELAPSE_PATH = str(tmp_path)
+    monitoring.logger = logging.getLogger('cleanup-test')
+    monitoring.PERIODIC_WEEKLY_RETENTION_DAYS = 35
+    monitoring.PERIODIC_MONTHLY_RETENTION_MONTHS = 12
+    monitoring.VIDEO_RETENTION_DAYS = 37
+    monitoring.KEOGRAM_RETENTION_DAYS = 90
+    today = datetime(2026, 11, 23).date()
+    names = ['weekly_timelapse_20261012.mp4', 'weekly_timelapse_20261019.mp4',
+             'monthly_timelapse_202510.mp4', 'monthly_timelapse_202511.mp4',
+             'annual_timelapse_2020.mp4', 'latest_timelapse.mp4',
+             'keogram_20260801.png', 'timelapse_20261001.mp4',
+             'weekly_timelapse_20261012.mp4.uploading', 'unrelated.mp4']
+    class FTP:
+        deleted = []
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def nlst(self): return names
+        def delete(self, name): self.deleted.append(name)
+    ftp = FTP()
+    monitoring.connect_to_ftp = lambda: ftp
+    monitoring.cleanup_remote_webcam_archives(today)
+    assert ftp.deleted == ['weekly_timelapse_20261012.mp4', 'monthly_timelapse_202510.mp4',
+                           'keogram_20260801.png', 'timelapse_20261001.mp4']
+
+def test_emergency_ftp_cleanup_retries_without_deleting_live_local_video(tmp_path):
+    import ftplib
+    monitoring = load_source_module('cleanup_retry_source', ROOT / 'monitoring.py')
+    monitoring.datetime, monitoring.timedelta = datetime, timedelta
+    monitoring.os, monitoring.ftplib = os, ftplib
+    monitoring.LOGS_PATH = monitoring.TIMELAPSE_PATH = str(tmp_path)
+    monitoring.logger = logging.getLogger('cleanup-test')
+    monitoring.PERIODIC_WEEKLY_RETENTION_DAYS, monitoring.PERIODIC_MONTHLY_RETENTION_MONTHS = 35, 12
+    monitoring.VIDEO_RETENTION_DAYS, monitoring.KEOGRAM_RETENTION_DAYS = 37, 90
+    name = 'timelapse_20261122.mp4'
+    marker = tmp_path / ('.remote-delete-' + name)
+    marker.write_text(name)
+    class FTP:
+        fail = True
+        deleted = []
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def nlst(self): return [name]
+        def delete(self, value):
+            if self.fail: raise ftplib.error_temp('temporary failure')
+            self.deleted.append(value)
+    ftp = FTP()
+    monitoring.connect_to_ftp = lambda: ftp
+    today = datetime(2026, 11, 23).date()
+    (tmp_path / name).write_bytes(b'local')
+    monitoring.cleanup_remote_webcam_archives(today)
+    assert marker.exists() and not ftp.deleted
+    (tmp_path / name).unlink()
+    monitoring.cleanup_remote_webcam_archives(today)
+    assert marker.exists()
+    ftp.fail = False
+    monitoring.cleanup_remote_webcam_archives(today)
+    assert not marker.exists() and ftp.deleted == [name]
+
 def test_periodic_join_requires_compatible_inputs():
     namespace = load_timelapse_functions('periodic_inputs_compatible')
     check = namespace['periodic_inputs_compatible']

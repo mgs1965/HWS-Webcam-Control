@@ -422,6 +422,35 @@ def test_publication_removes_only_retired_data_page(tmp_path):
     assert dash.publish_with(ftp, 'host', 'user', 'password', '/', set())['remote_verified']
     assert ftp.deleted == ['data.html']
 
+def test_publication_removes_obsolete_remote_keograms_only(tmp_path):
+    dash = _dash(tmp_path)
+    dash.OUT = tmp_path
+    archive = tmp_path / 'keograms'
+    archive.mkdir()
+    (archive / 'keogram_20261122.png').write_bytes(b'current')
+    class FTP:
+        directory = '/'
+        files = {'gallery': set(), 'keograms': {'keogram_20261121.png', 'other.png'}, '/': set()}
+        def connect(self, *args, **kwargs): pass
+        def login(self, *args): pass
+        def cwd(self, directory): self.directory = directory
+        def mkd(self, directory): pass
+        def nlst(self): return list(self.files[self.directory])
+        def voidcmd(self, command): pass
+        def size(self, name): return None
+        def storbinary(self, command, handle): self.files[self.directory].add(command[5:])
+        def delete(self, name):
+            if name not in self.files[self.directory]: raise ftplib.error_perm('550 missing')
+            self.files[self.directory].remove(name)
+        def rename(self, old, new):
+            self.files[self.directory].remove(old)
+            self.files[self.directory].add(new)
+        def quit(self): pass
+    import ftplib
+    ftp = FTP()
+    dash.publish_with(ftp, 'host', 'user', 'password', '/', set())
+    assert ftp.files['keograms'] == {'keogram_20261122.png', 'other.png'}
+
 def test_calendar_month_filters_include_31st_and_exclude_previous_month(tmp_path):
     dash = _dash(tmp_path)
     now = datetime(2026, 7, 31, 12, tzinfo=timezone.utc)

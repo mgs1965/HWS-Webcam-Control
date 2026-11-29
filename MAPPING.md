@@ -93,7 +93,7 @@ Current release: V2026.11.26.01. The dashboard template is rendered by `weatherc
 - `process_timelapse`
 - `schedule_timelapse`
 
-- Weekly/monthly summary videos: `periodic_period`, `build_periodic_timelapse`, `process_periodic_timelapses`, `schedule_periodic_timelapses`.
+- Week/month/year-to-date sampled videos: `record_period_samples`, `build_period_so_far`, `process_period_so_far_timelapses`, `schedule_period_so_far_timelapses`.
 
 ## monitoring.py
 - `validate_storage_paths`

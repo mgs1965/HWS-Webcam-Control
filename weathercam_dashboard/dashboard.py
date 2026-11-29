@@ -282,6 +282,10 @@ def publish_with(ftp,host,user,pw,remote,desired):
    try:ftp.voidcmd('TYPE I');remote_size=ftp.size(local.name)
    except (ftplib.error_perm,ftplib.error_reply,AttributeError):remote_size=None
    if remote_size!=local.stat().st_size:atomic_send(local,local.name)
+  desired_keograms={p.name for p in archive.glob('keogram_*.png')}
+  remote_keograms={Path(n).name for n in remote_names() if re.fullmatch(r'keogram_\d{8}\.png',Path(n).name)}
+  if desired_keograms-remote_keograms:raise RuntimeError('Remote keogram verification failed')
+  for name in sorted(remote_keograms-desired_keograms):ftp.delete(name)
   ftp.cwd(remote)
  # Commit top-level assets in safe order; HTML is always last.
  ftp.cwd(remote)
@@ -304,8 +308,9 @@ def publish_with(ftp,host,user,pw,remote,desired):
 
 def timelapse_library(limit=14):
  out=[]
- for kind,pattern,keep in (('daily','timelapse_*.mp4',limit),('weekly','weekly_timelapse_*.mp4',8),('monthly','monthly_timelapse_*.mp4',12)):
-  for p in sorted((ROOT/'timelapse').glob(pattern),key=lambda p:p.name)[-keep:]:
+ for kind,pattern,keep in (('daily','timelapse_*.mp4',limit),('weekly','weekly_timelapse_*.mp4',6),('monthly','monthly_timelapse_*.mp4',13),('annual','annual_timelapse_*.mp4',None)):
+  files=sorted((ROOT/'timelapse').glob(pattern),key=lambda p:p.name)
+  for p in (files[-keep:] if keep else files):
    try:stat=p.stat()
    except OSError:continue
    out.append({'kind':kind,'name':p.name,'size_mb':round(stat.st_size/1048576,1),'modified':datetime.fromtimestamp(stat.st_mtime,timezone.utc).isoformat(),'uploaded':p.with_suffix('.uploaded').exists() or Path(str(p)+'.uploaded').exists()})

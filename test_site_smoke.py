@@ -38,6 +38,11 @@ class SiteSmoke(unittest.TestCase):
             html = page.read_text()
             if 'site.js' not in html:
                 continue
+            redirect = re.search(r'<meta http-equiv="refresh" content="0;url=([^"#]+)#([^"]+)">', html)
+            if redirect:
+                self.assertTrue((self.out / redirect.group(1)).is_file(), page.name + ' redirects to a missing page')
+                self.assertIn('href="' + redirect.group(1) + '#' + redirect.group(2) + '"', html)
+                continue
             probe = self.out / ('probe-' + page.name)
             probe.write_text(re.sub(r'<head>', '<head>' + HOOK, html, count=1))
             res = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--no-sandbox', '--virtual-time-budget=4000',

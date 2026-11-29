@@ -11,15 +11,15 @@ Raspberry Pi weather camera and the Harpenden Weather Station site generator. Re
 
 ## Dashboard
 
-- **Live:** latest image, capture age, camera/FTP/control health, Raspberry Pi status, recommended checks, and timelapse/capture report.
-- **Trends:** 24-hour, 7-day and current-calendar-month image and Pi-health graphs. Warning/error events are marked on the timeline; each graph shows its source sample count and time span.
+- The hidden Health dashboard is reached from the site logo. Its Overview, Webcam, Meteobridge and Raspberry Pi tabs show current status and outstanding issues. The Advanced tab retains diagnostics, trends, events, reports, archive, weather and insights.
+- Advanced **Trends** provides 24-hour, 7-day and current-calendar-month image and Pi-health graphs. Warning/error events are marked on the timeline; each graph shows its source sample count and time span.
 - Weather and Meteobridge trend charts use detailed samples where available and fall back to matching daily summaries for missing series; the page identifies when it does so. Wind roses and Pi-health trends require their own source readings and do not substitute unrelated weather data.
 - The Graphs page has Weather and Meteobridge menus, with period and year selectors and CSV export for the selected category.
 - Indoor temperature uses Meteobridge `thb0temp` and appears on the current weather pages, graphs and graph CSV exports. Daily averages accumulate from the time this version is installed, or can be supplied by Meteobridge backfill.
 - **Reports:** daily capture completeness, health and timelapse summaries, with CSV export.
 - **Archive:** browse the latest 48 available camera frames.
 - **Events and Advanced:** recent incidents, camera diagnostics, publishing status and system details.
-- **Meteobridge health:** daily and monthly trends for each year with stored or imported health readings.
+- **Meteobridge health:** use the Meteobridge tab for connection and sensor checks; its graph link opens the Meteobridge category on the Graphs page.
 - **About:** station, sensor and camera information; set `DASHBOARD_SITE_CONTENT` to a JSON file to override the `station`, `about` and `station_details` content.
 - Export the selected trend period as CSV. The dashboard refreshes automatically on the existing five-minute publication cycle.
 
@@ -33,6 +33,7 @@ All settings live in `/etc/weathercam/dashboard.env` (see `dashboard.env.example
 - **Health alerts:** `alerts.py` (every 5 minutes) reports a stale camera or weather feed, a full or read-only disk, SD-card errors, under-voltage, heat and failed services or jobs by ntfy, webhook or email.
 - **Pi health page:** CPU, memory and disk trends, plus power/throttling, SD-card errors, filesystem state, last backup and last update check.
 - Health pages identify unavailable station, power, storage and upload readings instead of treating them as healthy. Meteobridge charts leave gaps for missing sample values and days without health records.
+- Existing `webcamhealth.html`, `mbhealth.html` and `pihealth.html` addresses redirect to the corresponding Health dashboard tab. Hiding the dashboard from the main menu does not restrict access.
 - **Backups:** `backup.sh` (daily) archives the logs folder to `/mnt/weathercam/backups` and copies it to up to two destinations (FTP, ssh/rsync or a folder). `HWS_BACKUP_REMOTE_KEEP_DAYS=N` deletes this script's archives older than N days from the destinations.
 - **Restore:** `bash restore.sh --list`, then `sudo bash restore.sh --latest` (or an archive path; `--dry-run` previews, `--with-env` also restores `dashboard.env`).
 - **Weekly digest:** `HWS_DIGEST=1` sends a Monday summary of the previous seven days (rain, extremes, strongest gust, open problems); preview with `python3 digest.py --print`.

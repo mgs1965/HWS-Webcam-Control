@@ -741,23 +741,25 @@ def test_shared_site_layout_keogram_and_live_snapshot(tmp_path, monkeypatch):
     assert 'id="piStats"' in health and 'id="bridgeChecks"' in health
     assert json.loads((dash.OUT / 'weather-live.json').read_text()) == {'updated': 'existing'}
     assert json.loads((dash.OUT / 'dashboard-data.json').read_text())['weather']['temperature_c'] == 8.5
-    for name in ('health.html', 'webcamhealth.html', 'mbhealth.html', 'pihealth.html'):
+    for name in ('health.html', 'dashboard.html'):
         page = (dash.OUT / name).read_text()
         main_nav = re.search(r'<nav class="hws-nav".*?</nav>', page).group()
         assert main_nav.replace(' aria-current="page"', '') == dash.SITE_NAV
         assert 'aria-current' not in main_nav  # HWS Health is reached from the logo
         nav = re.search(r'<nav id="viewNav".*?</nav>', page).group()
-        assert re.findall(r'>([^<>]+)</(?:label|a)>', nav) == [
-            'Current', 'Trends', 'Events', 'Advanced', 'Reports', 'Archive', 'Weather', 'Insights',
-            'Webcam Health', 'Meteobridge', 'Pi Health',
+        assert re.findall(r'>([^<>]+)</label>', nav) == [
+            'Overview', 'Webcam', 'Meteobridge', 'Raspberry Pi', 'Advanced',
         ]
         assert 'HWS Health' not in nav
         for key, label in dash.HEALTH_VIEWS:
-            assert (f'for="view-{key}"' if name == 'health.html' else f'href="health.html#{key}"') in nav
-        for href, _ in dash.HEALTH_PAGES:
-            assert f'href="{href}"' in nav
-        if name != 'health.html':
-            assert f'href="{name}" aria-current="page"' in nav
+            assert f'for="view-{key}"' in nav
+        advanced = re.search(r'<nav id="diagnosticNav".*?</nav>', page).group()
+        for key, label in dash.HEALTH_DIAGNOSTICS:
+            assert f'for="view-{key}"' in advanced
+    for name, section in dash.HEALTH_REDIRECTS.items():
+        page = (dash.OUT / name).read_text()
+        assert f'http-equiv="refresh" content="0;url=health.html#{section}"' in page
+        assert f'href="health.html#{section}"' in page
     assert 'src="/Weather34/index.php"' in (dash.OUT / 'weather34.html').read_text()
     radar = (dash.OUT / 'radar.html').read_text()
     assert radar.count('>Rain Radar</a>') == radar.count('>Satellite</a>') == 1

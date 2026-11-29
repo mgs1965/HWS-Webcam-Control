@@ -20,10 +20,17 @@ body.night{--bg:#120000;--card:#1c0505;--line:#5a1a1a;--text:#ff9a8a;--muted:#c0
 .strip{position:relative;height:26px;border-radius:6px;overflow:hidden;background:rgba(0,0,0,.2);border:1px solid var(--line)}.strip i{position:absolute;top:0;bottom:0}.strip .now{width:2px;background:#fff;z-index:2}.strip .mark{top:4px;bottom:4px;width:3px;border-radius:2px;z-index:1}.strip-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin:2px 0 10px}
 .heat-head,.heat{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.heat-head span{text-align:center;font-size:11px;color:var(--muted)}.heat button{border:1px solid var(--line);border-radius:6px;min-height:42px;background:rgba(0,0,0,.2);color:var(--text);font:inherit;font-size:12px;cursor:pointer}.heat button.good{background:#1d6b35}.heat button.warn{background:#8a6a14}.heat button.bad{background:#8a2535}.heat button.sel{outline:2px solid var(--blue)}.heat span.pad{min-height:42px}
 .png-button{float:right;margin:-4px 0 0 8px;padding:2px 8px;font-size:12px}.keogram-stack img{width:100%;display:block;border-radius:6px;border:1px solid var(--line)}.keogram-stack figure{margin:0 0 10px}.keogram-stack figcaption{font-size:12px;color:var(--muted);margin-bottom:3px}
+#view-overview:checked~.page #overview,#view-webcam:checked~.page #webcam,#view-meteobridge:checked~.page #meteobridge,#view-pi:checked~.page #pi{display:block}
+#view-overview:focus-visible~.page label[for=view-overview],#view-webcam:focus-visible~.page label[for=view-webcam],#view-meteobridge:focus-visible~.page label[for=view-meteobridge],#view-pi:focus-visible~.page label[for=view-pi]{outline:2px solid #fff;outline-offset:2px}
+#diagnosticNav[hidden]{display:none}.health-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.health-summary .card{min-width:0}.health-summary a{color:var(--blue)}.health-summary ul{padding-left:20px}
 </style>
 </head>
 <body>
-<input class="view-select" type="radio" name="dashboard-view" id="view-live" value="live" checked aria-label="Current dashboard view">
+<input class="view-select" type="radio" name="dashboard-view" id="view-overview" value="overview" checked aria-label="Health overview">
+<input class="view-select" type="radio" name="dashboard-view" id="view-webcam" value="webcam" aria-label="Webcam health">
+<input class="view-select" type="radio" name="dashboard-view" id="view-meteobridge" value="meteobridge" aria-label="Meteobridge health">
+<input class="view-select" type="radio" name="dashboard-view" id="view-pi" value="pi" aria-label="Raspberry Pi health">
+<input class="view-select" type="radio" name="dashboard-view" id="view-live" value="live" aria-label="Current dashboard view">
 <input class="view-select" type="radio" name="dashboard-view" id="view-trends" value="trends" aria-label="Trends dashboard view">
 <input class="view-select" type="radio" name="dashboard-view" id="view-events" value="events" aria-label="Events dashboard view">
 <input class="view-select" type="radio" name="dashboard-view" id="view-advanced" value="advanced" aria-label="Advanced dashboard view">
@@ -39,6 +46,34 @@ body.night{--bg:#120000;--card:#1c0505;--line:#5a1a1a;--text:#ff9a8a;--muted:#c0
 __HEALTH_NAV__
 <div id="staleBanner" class="banner" role="alert" aria-live="assertive"></div>
 <div id="banner" class="banner" role="status" aria-live="polite"></div>
+<section id="overview" class="view">
+  <div class="health-summary">
+    <section class="card"><h2>Overall status</h2><div id="overviewStatus"></div><div id="overviewComponents"></div></section>
+    <section class="card"><h2>Attention</h2><ul id="overviewIssues"></ul></section>
+    <section class="card"><h2>Last updates</h2><div id="overviewUpdates"></div></section>
+  </div>
+</section>
+<section id="webcam" class="view">
+  <div class="health-summary">
+    <section class="card camera"><img src="latest.jpg" alt="Latest weather camera image"></section>
+    <section class="card"><h2>Capture and uploads</h2><div id="webcamDetails"></div></section>
+    <section class="card"><h2>Recent events</h2><div id="webcamEvents"></div><p><a href="#events">All events and filters</a></p></section>
+    <section class="card"><h2>Activity in the last 24 hours</h2><div id="healthActivity"></div></section>
+  </div>
+</section>
+<section id="meteobridge" class="view">
+  <div class="health-summary">
+    <section class="card"><h2>Station connection</h2><div id="bridgeStatus"></div></section>
+    <section class="card"><h2>Sensor checks</h2><div id="bridgeSensors"></div></section>
+    <section class="card"><h2>Current readings</h2><div id="bridgeReadings"></div><p><a href="graphs.html#meteobridge-24h">Meteobridge graphs</a></p></section>
+  </div>
+</section>
+<section id="pi" class="view">
+  <div class="health-summary">
+    <section class="card"><h2>Power and system</h2><div id="piHealthDetails"></div><p><a href="#trends">Camera and Pi trends</a></p></section>
+    <section class="card"><h2>Storage and maintenance</h2><div id="piMaintenance"></div></section>
+  </div>
+</section>
 <section id="live" class="view">
   <main class="live-grid">
     <section class="camera card"><img src="latest.jpg" alt="Latest weather camera image"></section>
@@ -256,6 +291,41 @@ $('exportTrendCsv').addEventListener('click',exportTrendCsv);$('exportReportCsv'
 function renderModePerformance(){const data=D.mode_performance||{},modes=data.modes||{},body=$('modePerformanceRows');$('modePerformanceNote').textContent=safe(data.note,'No mode-performance data available.');for(const mode of ['DAY','TWILIGHT','LOW LIGHT','NIGHT']){const values=modes[mode]||{},row=document.createElement('tr'),count=Number(values.samples)||0,status=String(values.sample_status||'NO DATA');const cells=[mode,count?duration(values.duration_seconds):'Not available',String(count),fmt(values.quality),fmt(values.sharpness),fmt(values.brightness),fmt(values.exposure_ms,' ms'),fmt(values.analogue_gain,'x',2),fmt(values.digital_gain,'x',2)];for(const value of cells){const cell=document.createElement('td');cell.textContent=value;row.append(cell);}const evidence=document.createElement('td'),badge=document.createElement('span');badge.className=`mode-sample ${status==='SAMPLED'?'sampled':status==='LIMITED'?'limited':''}`;badge.textContent=status==='NO DATA'?'No data':status==='LIMITED'?`${count} samples · limited`:`${count} samples`;evidence.append(badge);row.append(evidence);body.append(row);}const list=$('modeTransitions'),transitions=Array.isArray(data.transitions)?data.transitions.slice(-8).reverse():[];if(!transitions.length){const empty=document.createElement('li');empty.textContent='No mode changes recorded in this period';list.append(empty);}else for(const item of transitions){const entry=document.createElement('li');entry.textContent=`${when(item.timestamp)} · ${safe(item.mode,'Unknown mode')}`;list.append(entry);}}
 renderModePerformance();
 const allEvents=(D.events||[]).map(e=>({time:e.time,severity:String(e.severity||e.level||'INFO').toUpperCase(),message:e.message||e.event||'Operational event'})).sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
+function renderHealthSummary(){
+ const S=D.station_status||{},W=D.weather||{},Y=D.system||{},O=D.ops||{},B=D.meteobridge_health||{};
+ const power=Y.under_voltage===true?'Under-voltage':Y.throttled===true?'Throttled':Y.under_voltage===false&&Y.throttled===false?'OK':'Unknown';
+ const filesystem=Y.read_only===true?'Read-only':Y.read_only===false?'OK':'Unknown';
+ const station=S.known!==true?'Unknown':S.stale?'Stale':'OK';
+ const issues=[...(D.problems||[]),...(D.reasons||[]),...(D.sensors||[])];
+ if(S.known!==true)issues.push('Weather station status unavailable');else if(S.stale)issues.push(S.message||'Weather station data is stale');
+ if(!D.capture_time||!Number.isFinite(Date.parse(D.capture_time)))issues.push('Camera capture time unavailable');
+ if(Y.under_voltage==null||Y.throttled==null)issues.push('Pi power status unavailable');
+ if(Y.read_only==null)issues.push('Filesystem status unavailable');
+ if(Y.under_voltage===true)issues.push('Pi reported under-voltage');if(Y.throttled===true)issues.push('Pi is throttled');
+ if(Y.read_only===true)issues.push('Filesystem is read-only');
+ if(!M.ftp_health||M.ftp_health==='UNKNOWN')issues.push('FTP status unavailable');
+ if(!D.state||/NO.?DATA|UNKNOWN/i.test(D.state))issues.push('Camera health status unavailable');
+ else if(/CRIT|ERR|FAIL|WARN/i.test(D.state))issues.push('Camera state: '+D.state);
+ if(/OUTAGE|FAIL|DEGRAD|RECOVER/i.test(M.ftp_health||''))issues.push('FTP status: '+M.ftp_health);
+ if(M.ftp_worker_alive===false)issues.push('FTP worker stopped');
+ if(O.backup_failed)issues.push('Last backup failed: '+O.backup_failed);if(O.update_failed)issues.push('Last update check failed: '+O.update_failed);
+ if(Y.sd_errors_1h>0)issues.push(Y.sd_errors_1h+' SD card errors in the last hour');
+ const unique=[...new Set(issues)],list=$('overviewIssues');for(const issue of unique){const li=document.createElement('li');li.textContent=issue;list.append(li)}if(!unique.length){const li=document.createElement('li');li.textContent='No known problems';list.append(li)}
+ $('overviewStatus').textContent=unique.length?'Attention required':'No known problems';
+ details('overviewComponents',[['Camera',D.state],['Weather station',station],['FTP upload',M.ftp_health],['Pi power',power]]);
+ details('overviewUpdates',[['Dashboard built',when(D.generated)],['Last capture',when(D.capture_time)],['Last upload',age(M.upload_age_seconds)],['Weather reading',when(W.updated)]]);
+ details('webcamDetails',[['Camera',M.capture_state],['Last capture',age(M.capture_age_seconds)],['Mode',D.mode],['Image quality',fmt(M.quality,'%')],['Exposure',fmt(M.exposure_ms,' ms')],['Gain',fmt(M.gain,'x',2)],['FTP status',M.ftp_health],['Last upload',age(M.upload_age_seconds)],['Consecutive failures',M.ftp_consecutive_failures],['Outages / recoveries',M.ftp_outage_count==null||M.ftp_recovery_count==null?null:M.ftp_outage_count+' / '+M.ftp_recovery_count],['FTP worker',M.ftp_worker_alive===true?'Running':M.ftp_worker_alive===false?'Stopped':'Unknown']]);
+ const events=$('webcamEvents');if(!allEvents.length)events.textContent='No recent events';for(const event of allEvents.slice(0,5))appendDetail(events,when(event.time),event.severity+': '+event.message);
+ const activity=$('healthActivity'),history=D.history||{};for(const [name,flags] of Object.entries(history)){const recorded=flags.filter(Boolean).length;appendDetail(activity,name,recorded+' / '+flags.length+' half-hour periods with data')}if(!Object.keys(history).length)activity.textContent='Activity history unavailable';
+ details('bridgeStatus',[['Station status',station],['Last reading',when(W.updated)],['Source',W.source],['Data age',W.bridge_data_age_s==null?null:fmt(W.bridge_data_age_s,' s',0)],['Message',S.message]]);
+ for(const check of B.checks||[])appendDetail($('bridgeSensors'),check.name,check.detail+' ('+check.status+')');
+ for(const sensor of D.sensors||[])appendDetail($('bridgeSensors'),'Sensor warning',sensor);
+ details('bridgeReadings',[['Temperature',fmt(W.temperature_c,' °C')],['Indoor temperature',fmt(W.indoor_temperature_c,' °C')],['Humidity',fmt(W.humidity_percent,'%',0)],['Pressure',fmt(W.pressure_hpa,' mb')],['Wind',fmt(W.wind_speed_mph,' mph')],['Rain rate',fmt(W.rain_rate_mm_h,' mm/h')],['CPU load',fmt(W.cpu_load_percent,'%')],['Uptime',fmt(W.bridge_uptime_hours,' h')],['Storage usage',fmt(W.storage_usage_percent,'%')],['RAM usage',fmt(W.ram_usage_percent,'%')],['Power',fmt(W.power_consumption_w,' W',2)],['Processes',fmt(W.process_count,'',0)],['Voltage',fmt(W.voltage_v,' V',2)],['Current',fmt(W.current_a,' A',3)],['Signal minimum',fmt(W.signal_min,' dB',0)],['Signal maximum',fmt(W.signal_max,' dB',0)],['Base board temperature',fmt(W.base_board_temperature_c,' °C')],['RF board temperature',fmt(W.rf_board_temperature_c,' °C')]]);
+ details('piHealthDetails',[['Power',power],['CPU temperature',fmt(M.cpu_temp_c,' °C')],['CPU load',fmt(M.cpu_load_percent,'%')],['Memory used',fmt(M.memory_percent,'%')],['Host uptime',duration(M.host_uptime_seconds)],['SD errors (1h)',Y.sd_errors_1h]]);
+ const DF=D.disk_forecast,forecast=!DF||DF.used_percent==null?'Not enough history':DF.days_to_full==null?'Stable; no fill-up predicted':'Full in about '+DF.days_to_full+' days';
+ details('piMaintenance',[['Filesystem',filesystem],['Inodes used',fmt(Y.inode_percent,'%')],['Disk free',fmt(M.disk_free_gb,' GB')],['Disk used',fmt(M.disk_percent,'%')],['Disk forecast',forecast],['Last backup',O.backup_failed?'Failed: '+O.backup_failed:when(O.backup?.time)],['Backup file',O.backup?.name],['Backup destination',O.backup?.destinations],['Last update check',O.update_failed?'Failed: '+O.update_failed:when(O.update?.time)],['Installed release',O.update?.version]]);
+}
+renderHealthSummary();
 const localDate=v=>{const d=new Date(v);if(Number.isNaN(d.getTime()))return null;return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 function renderEvents(){const level=$('eventSeverity').value,from=$('eventFrom').value,to=$('eventTo').value,query=$('eventSearch').value.trim().toLowerCase(),list=$('eventList');list.replaceChildren();const shown=allEvents.filter(e=>{if(level==='CRITICAL'&&!['CRITICAL','ERROR'].includes(e.severity))return false;if(level&&level!=='CRITICAL'&&e.severity!==level)return false;if(from||to){const day=localDate(e.time);if(!day||(from&&day<from)||(to&&day>to))return false;}return !query||String(e.message).toLowerCase().includes(query);});$('eventCount').textContent=shown.length===allEvents.length?`${allEvents.length} recent`:`${shown.length} of ${allEvents.length} recent`;if(!shown.length){const empty=document.createElement('p');empty.className='empty';empty.textContent=allEvents.length?'No events match the current filters':'No recent events';list.append(empty);return;}for(const item of shown){const row=document.createElement('div'),time=document.createElement('time'),levelEl=document.createElement('span'),message=document.createElement('span');row.className='event';time.textContent=when(item.time);levelEl.className=`severity ${item.severity}`;levelEl.textContent=item.severity;message.textContent=safe(item.message,'Operational event');row.append(time,levelEl,message);list.append(row);}}
 ['eventSeverity','eventFrom','eventTo'].forEach(id=>$(id).addEventListener('change',renderEvents));$('eventSearch').addEventListener('input',renderEvents);$('eventReset').addEventListener('click',()=>{$('eventSeverity').value='';$('eventFrom').value='';$('eventTo').value='';$('eventSearch').value='';renderEvents();});renderEvents();
@@ -275,9 +345,10 @@ const cb=$('insCorr');cb.textContent='';for(const c of(I.correlations||{}).items
 const dl=$('insDaily');dl.textContent='';for(const d of I.daily_summaries||[]){const box=document.createElement('div');box.className='metric';insEl(box,'b',d.title);const pre=insEl(box,'pre',d.lines.map(x=>x.label+': '+x.value).join('\n'));dl.append(box)}if(!(I.daily_summaries||[]).length)insEl(dl,'p','No daily data yet.','muted');
 const lt=$('insLong'),T=I.long_term||{};lt.textContent='';insEl(lt,'p',(T.days_tracked||0)+' days tracked'+(T.first_day?' since '+T.first_day:'')+'.','muted');const names={best_day:'Best day',worst_day:'Worst day',foggiest_day:'Foggiest day',clearest_day:'Clearest day',highest_quality_day:'Highest quality day',most_reliable_day:'Most reliable day',warmest_day:'Warmest day',coldest_day:'Coldest day'};const block=(title,o)=>{insEl(lt,'h3',title);const g=document.createElement('div');g.className='pi-stats';for(const k in names)if(o[k])addMetric(g,names[k],o[k].date+' ('+o[k].value+')');if(o.average_quality!==undefined)addMetric(g,'Average quality',String(o.average_quality));if(o.foggy_days!==undefined)addMetric(g,'Foggy days',String(o.foggy_days));if(o.rainy_days!==undefined)addMetric(g,'Rainy days',String(o.rainy_days));lt.append(g)};if(T.year)block('Year '+T.year.year+' ('+T.year.days+' days)',T.year);for(const m of T.months||[])block(m.month+' ('+m.days+' days)',m)}
 window.setInterval(pollLive,60000);pollLive();if(location.protocol!=='file:')window.setTimeout(()=>{if(document.hidden)document.addEventListener('visibilitychange',()=>{if(!document.hidden)location.reload()},{once:true});else location.reload()},Math.max(2,Number(C.dashboard_refresh_minutes)||5)*60000);
-function selectView(view,updateLocation=true){if(!['live','trends','events','advanced','reports','archive','weather','insights'].includes(view))return;const input=$(`view-${view}`);if(!input)return;input.checked=true;if(view==='trends')drawCharts();if(view==='reports')drawReportChart();if(updateLocation&&location.protocol!=='file:')history.replaceState(null,'',`#${view}`);}
+const primaryViews=['overview','webcam','meteobridge','pi'],diagnosticViews=['live','trends','events','advanced','reports','archive','weather','insights'];
+function selectView(view,updateLocation=true){if(!primaryViews.includes(view)&&!diagnosticViews.includes(view))return;const input=$(`view-${view}`);if(!input)return;input.checked=true;const primary=diagnosticViews.includes(view)?'advanced':view;$('diagnosticNav').hidden=primary!=='advanced';document.querySelectorAll('#viewNav label').forEach(label=>{if(label.htmlFor==='view-'+primary)label.setAttribute('aria-current','page');else label.removeAttribute('aria-current')});document.querySelectorAll('#diagnosticNav label').forEach(label=>{if(label.htmlFor==='view-'+view)label.setAttribute('aria-current','page');else label.removeAttribute('aria-current')});if(view==='trends')drawCharts();if(view==='reports')drawReportChart();if(updateLocation&&location.protocol!=='file:')history.replaceState(null,'',`#${view}`);}
 document.querySelectorAll('.view-select').forEach(input=>input.addEventListener('change',()=>{if(input.checked)selectView(input.value);}));
-const requested=location.hash.slice(1);if(['live','trends','events','advanced','reports','archive','weather','insights'].includes(requested))selectView(requested,false);window.addEventListener('resize',()=>{if($('view-trends').checked)drawCharts();if($('view-reports').checked)drawReportChart();});window.setInterval(()=>{if(!document.hidden)window.location.reload();},Math.max(1,Number(C.dashboard_refresh_minutes)||5)*60000);
+const requested=location.hash.slice(1);selectView(primaryViews.includes(requested)||diagnosticViews.includes(requested)?requested:'overview',false);window.addEventListener('hashchange',()=>selectView(location.hash.slice(1),false));window.addEventListener('resize',()=>{if($('view-trends').checked)drawCharts();if($('view-reports').checked)drawReportChart();});window.setInterval(()=>{if(!document.hidden)window.location.reload();},Math.max(1,Number(C.dashboard_refresh_minutes)||5)*60000);
 const stripTime=value=>new Date(value).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
 const modeColours={'NIGHT':'#0a143c','LOW LIGHT':'#4ea9ff','TWILIGHT':'#aa8cff','DAY':'#ffd166'};
 function stripBlock(strip,startMs,endMs,windowStart,windowEnd,css){const left=Math.max(0,(startMs-windowStart)/(windowEnd-windowStart)*100),right=Math.min(100,(endMs-windowStart)/(windowEnd-windowStart)*100);if(right<=left)return;const el=document.createElement('i');el.style.left=`${left}%`;el.style.width=`${right-left}%`;el.style.background=css;strip.append(el);}

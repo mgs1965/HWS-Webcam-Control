@@ -335,13 +335,13 @@ for _part in ('astronomy.py','analytics.py','station.py','insights.py','recommen
 SITE_PAGES=(('indexnew.html','Home'),('console.html','Live'),('weather34.html','Console'),('graphs.html','Graphs'),('rainfall.html','Rainfall'),('wind.html','Wind'),('forecast.html','Forecast'),('webcam.html','Webcam'),('radar.html','Radar'),('records.html','Records'),('compare.html','Compare'),('almanac.html','Almanac'),('reports.html','Reports'),('news.html','News'),('donate.html','Donate'),('about.html','About'),('mobile.html','Mobile'),('health.html','HWS Health'))
 SITE_DETAILS={'index.html':('Site Chooser','indexnew.html'),'station.html':('About','about.html'),'dashboard.html':('HWS Health','health.html'),'webcamhealth.html':('Webcam Health','health.html'),'mbhealth.html':('Meteobridge','health.html'),'pihealth.html':('Pi Health','health.html'),'satellite.html':('Satellite','radar.html')}
 SITE_NAV='<nav class="hws-nav" aria-label="Main menu">'+''.join(f'<a class="s-btn" href="{h}">{t}</a>' for h,t in SITE_PAGES if h!='health.html')+'</nav>'
-HEALTH_VIEWS=(('live','Current'),('trends','Trends'),('events','Events'),('advanced','Advanced'),('reports','Reports'),('archive','Archive'),('weather','Weather'),('insights','Insights'))
-HEALTH_PAGES=(('webcamhealth.html','Webcam Health'),('mbhealth.html','Meteobridge'),('pihealth.html','Pi Health'))
+HEALTH_VIEWS=(('overview','Overview'),('webcam','Webcam'),('meteobridge','Meteobridge'),('pi','Raspberry Pi'),('advanced','Advanced'))
+HEALTH_DIAGNOSTICS=(('advanced','Diagnostics'),('live','Current details'),('trends','Trends'),('events','Events'),('reports','Reports'),('archive','Archive'),('weather','Weather'),('insights','Insights'))
+HEALTH_REDIRECTS={'webcamhealth.html':'webcam','mbhealth.html':'meteobridge','pihealth.html':'pi'}
 def health_navigation(name):
- dashboard=name in ('dashboard.html','health.html')
- views=''.join(f'<label class="health-tab" for="view-{key}">{label}</label>' if dashboard else f'<a class="health-tab" href="health.html#{key}">{label}</a>' for key,label in HEALTH_VIEWS)
- pages=''.join(f'<a class="health-tab" href="{href}"'+(' aria-current="page"' if href==name else '')+f'>{label}</a>' for href,label in HEALTH_PAGES)
- return '<nav id="viewNav" class="health-nav" aria-label="Dashboard views">'+views+pages+'</nav>'
+ views=''.join(f'<label class="health-tab" for="view-{key}">{label}</label>' for key,label in HEALTH_VIEWS)
+ diagnostics=''.join(f'<label class="health-tab" for="view-{key}">{label}</label>' for key,label in HEALTH_DIAGNOSTICS)
+ return '<nav id="viewNav" class="health-nav" aria-label="Health sections">'+views+'</nav><nav id="diagnosticNav" class="health-nav" aria-label="Advanced diagnostics" hidden>'+diagnostics+'</nav>'
 SITE_EXTRAS=('share.png',)
 SITE_ASSETS=('site.css','site.js','favicon.svg','favicon.png','logo.svg','logo.png','banner.jpg')
 SITE_HEAD='<link rel="icon" href="favicon.png" type="image/png"><link rel="apple-touch-icon" href="logo.png"><link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
@@ -354,7 +354,7 @@ def site_document(name,text):
  text=re.sub(r'<title>.*?</title>','<title>'+escape(title)+'</title>',text,count=1,flags=re.S)
  text=re.sub(r'(<h1\b[^>]*>).*?(</h1>)',lambda m:m[1]+'<span class="hws-brand"><a href="health.html" title="HWS Health" aria-label="HWS Health"><img class="hws-logo" src="logo.png" alt=""></a><small class="hws-tag">Keeping an eye on the weather!</small></span><span class="hws-title">'+escape(title)+'</span>'+m[2],text,count=1,flags=re.S)
  if name=='index.html':text=text.replace('</header>',nav+'</header>',1)
- if name in ('dashboard.html','health.html','webcamhealth.html','mbhealth.html','pihealth.html'):
+ if name in ('dashboard.html','health.html'):
   sub=health_navigation(name)
   if '__HEALTH_NAV__' in text:text=text.replace('__HEALTH_NAV__',sub,1)
   else:text=text.replace('</header>','</header>'+sub,1)
@@ -579,6 +579,7 @@ def generate(upload=False):
  }
  template=(Path(__file__).resolve().parent/'templates/dashboard.html').read_text()
  payload['meteobridge_health']=meteobridge_health(now,weather,station,graphs.get('daily') or [],weather_archive())
+ payload.update({'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
  if template.count('__DATA__') != 1:raise RuntimeError('Dashboard template must contain exactly one data placeholder')
  template=site_document('dashboard.html',template)
  template=template.replace('__DATA__',json.dumps(payload,separators=(',',':')).replace('</','<\\/'),1)
@@ -614,12 +615,13 @@ def generate(upload=False):
  page('wind.html',{'rose':rose,'weather':weather,'generated':now.isoformat()})
  page('news.html',{'news':news})
  page('donate.html',{'paypal_button':os.environ.get('DASHBOARD_PAYPAL_BUTTON_ID','EX92D2ZBL7V3Y')})
- page('mbhealth.html',{'health':meteobridge_health(now,weather,station,daily,weather_archive()),'weather':weather,'weather_series':wseries,'graphs':graphs,'station_status':station,'generated':now.isoformat()})
- page('pihealth.html',{k:payload.get(k) for k in ('metrics','series','disk_forecast','hostname','version','generated','state')}|{'system':system_status(),'ops':ops_status()})
+ for old_name,section in HEALTH_REDIRECTS.items():
+  target='health.html#'+section
+  redirect='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url='+target+'"><title>Health</title></head><body class="s-base"><div class="s-page"><header class="s-head"><h1>Health</h1><div class="s-nav muted">__NAV__</div></header><p>Health information has moved to <a href="'+target+'">the Health dashboard</a>.</p></div></body></html>'
+  atomic(OUT/old_name,site_document(old_name,redirect))
  page('records.html',{'legacy':LEGACY_RECORDS,'records':records_data(daily,now),'year_records':(whistory or {}).get('year_records')})
  page('reports.html',{'daily':daily})
  page('almanac.html',{'sun_moon':payload['sun_moon'],'almanac':almanac_data(now),'weather':weather,'scene':scene})
- page('health.html',{k:payload.get(k) for k in ('station_status','state','reasons','metrics','mode','capture_time','counts','generated','hostname','version')}|{'weather':weather,'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all),'events':events_payload[:10],'disk_forecast':payload.get('disk_forecast')},'webcamhealth.html')
  (OUT/'data.html').unlink(missing_ok=True)
  if os.environ.get('DASHBOARD_WRITE_REDIRECTS','').lower() in ('1','true','yes','on'):atomic(OUT/'redirects.htaccess',redirects_htaccess())
  atomic(OUT/'dashboard-data.json',json.dumps(payload,indent=2))

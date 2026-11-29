@@ -89,9 +89,9 @@ assert 'ExecStart=/usr/bin/python3 /mnt/weathercam/app/current/weather_camera.py
 station_service = (root / 'systemd/weathercam-weather-station.service').read_text(encoding='utf-8')
 assert 'weather_station.py --interval 30' in station_service and 'Restart=on-failure' in station_service
 assert (root / 'weather_station.py').is_file()
-mbhealth = (root / 'weathercam_dashboard/templates/mbhealth.html').read_text(encoding='utf-8')
-assert 'Daily by year' in mbhealth and 'Monthly by year' in mbhealth
-assert "year.onchange=()=>renderPeriod(activePeriod)" in mbhealth
+graphs = (root / 'weathercam_dashboard/templates/graphs.html').read_text(encoding='utf-8')
+assert 'Daily by year' in graphs and 'Monthly by year' in graphs
+assert "year.onchange=()=>show(active)" in graphs and 'BRIDGE_YEAR' in graphs
 installer = (root / 'install.sh').read_text(encoding='utf-8')
 rollback = (root / 'rollback.sh').read_text(encoding='utf-8')
 assert 'HarpendenWeatherCamera-$VERSION' in installer

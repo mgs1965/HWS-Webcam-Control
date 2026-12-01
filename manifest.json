@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.01.02",
+  "release": "V2026.12.01.03",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.01.02.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.01.02",
+  "package": "HWS-Webcam-Control-2026.12.01.03.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.01.03",
   "built": "2026-12-01",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Reports tab: daily capture completeness graph now has a month selector to view history",
     "Fix dashboard losing camera telemetry after the monthly file is compressed (reads .csv.gz); fixes red Activity bar and gaps in camera graphs at month start",
     "Health pages restructured: diagnostics on Overview; webcam page with full-width image, 48-period activity bars, image-quality graphs and mode performance; Pi graphs tab on Graphs; Advanced, Trends and Archive tabs removed with Current details, Events, Reports, Weather and Insights promoted; Pi and FTP storage tile; FTP inventory and orphan marker cleanup (annual timelapses kept)",
     "Millibar labels, indoor temperature, sampled webcam timelapses with FTP cleanup, Meteobridge graphs and simplified health dashboard",

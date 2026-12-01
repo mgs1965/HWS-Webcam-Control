@@ -1,3 +1,6 @@
+#### V2026.12.01.03
+- Reports tab: daily capture completeness graph now has a month selector to view history
+
 #### V2026.12.01.02
 - Fix dashboard losing camera telemetry after the monthly file is compressed (reads .csv.gz); fixes red Activity bar and gaps in camera graphs at month start
 

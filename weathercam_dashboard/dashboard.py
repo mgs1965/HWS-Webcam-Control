@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import argparse,csv,ftplib,json,math,os,re,shutil,socket,sys,tempfile
+import argparse,csv,ftplib,gzip,json,math,os,re,shutil,socket,sys,tempfile
 from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.12.01.01'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.01.02'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -111,17 +111,17 @@ def latest_timelapse():
  return {'filename':path.name,'modified':datetime.fromtimestamp(modified,timezone.utc).isoformat(),'size_bytes':size}
 def telemetry(hours=720):
  now=datetime.now(timezone.utc); cut=now-timedelta(hours=hours); recent_cut=now-timedelta(hours=min(hours,24)); out=[];older_index=0
- files=sorted(TD.glob('camera_telemetry_v4_*.csv'),key=lambda p:p.name)[-3:]
+ files=sorted(set(TD.glob('camera_telemetry_v4_*.csv'))|set(TD.glob('camera_telemetry_v4_*.csv.gz')),key=lambda p:p.name.replace('.gz',''))[-3:]
  for p in files:
   try:
-   with p.open(newline='',encoding='utf-8-sig',errors='replace') as f:
+   with (gzip.open(p,'rt',newline='',encoding='utf-8-sig',errors='replace') if p.suffix=='.gz' else p.open(newline='',encoding='utf-8-sig',errors='replace')) as f:
     for r in csv.DictReader(f):
      t=dt(r.get('capture_time') or r.get('timestamp'))
      if not t or t<cut:continue
      r['_ts']=t
      if t>=recent_cut or older_index%5==0:out.append(r)
      if t<recent_cut:older_index+=1
-  except OSError:pass
+  except (OSError,EOFError):pass
  return sorted(out,key=lambda r:r['_ts'])[-70000:]
 def series(rows,path,maxp=144,scale=1):
  a=[]
@@ -616,7 +616,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.12.01.01','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.01.02','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),

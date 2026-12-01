@@ -731,3 +731,13 @@ def test_health_activity_history_and_sensor_checks(tmp_path, monkeypatch):
     stuck = [{'t': (now - timedelta(minutes=15 * i)).isoformat(), 'temperature_c': 9.0, 'pressure_hpa': 1000 + i, 'humidity_percent': 120} for i in reversed(range(16))]
     messages = ' '.join(dash.sensor_checks(stuck))
     assert 'Temperature has not changed' in messages and 'Humidity reading' in messages and 'Pressure' not in messages
+
+def test_telemetry_reads_compressed_previous_month(tmp_path):
+    import gzip
+    dashboard = load_source_module('dashboard_gz_source', ROOT / 'weathercam_dashboard/dashboard.py')
+    dashboard.TD = tmp_path
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    with gzip.open(tmp_path / 'camera_telemetry_v4_202611.csv.gz', 'wt', encoding='utf-8') as handle:
+        handle.write('capture_time,brightness_raw\n%s,10\n' % stamp)
+    (tmp_path / 'camera_telemetry_v4_202612.csv').write_text('capture_time,brightness_raw\n%s,11\n' % datetime.now(timezone.utc).isoformat())
+    assert [row['brightness_raw'] for row in dashboard.telemetry()] == ['10', '11']

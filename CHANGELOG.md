@@ -1,3 +1,6 @@
+#### V2026.12.01.02
+- Fix dashboard losing camera telemetry after the monthly file is compressed (reads .csv.gz); fixes red Activity bar and gaps in camera graphs at month start
+
 #### V2026.12.01.01
 - Health pages restructured: diagnostics on Overview; webcam page with full-width image, 48-period activity bars, image-quality graphs and mode performance; Pi graphs tab on Graphs; Advanced, Trends and Archive tabs removed with Current details, Events, Reports, Weather and Insights promoted; Pi and FTP storage tile; FTP inventory and orphan marker cleanup (annual timelapses kept)
 

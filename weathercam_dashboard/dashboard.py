@@ -5,7 +5,7 @@ from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.11.29.01'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.01.01'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -306,6 +306,65 @@ def publish_with(ftp,host,user,pw,remote,desired):
  ftp.quit()
  return {'state':'published','gallery_files':len(desired),'obsolete_deleted':deleted,'remote_verified':True}
 
+STORAGE_ROWS=(('frames','Daily frames'),('daily','Daily timelapses'),('weekly','Weekly timelapses'),('monthly','Monthly timelapses'),('annual','Annual timelapses'))
+def storage_scan():
+ """Bytes and file counts held on the Pi for each webcam content type."""
+ out={key:{'files':0,'bytes':0} for key,_ in STORAGE_ROWS}
+ def add(key,paths):
+  for p in paths:
+   try:out[key]['bytes']+=p.stat().st_size;out[key]['files']+=1
+   except OSError:pass
+ add('frames',(ROOT/'frames').glob('frame_*.jpg'))
+ for key,pattern in (('daily','timelapse_*.mp4'),('daily','sunrise_*.mp4'),('daily','sunset_*.mp4'),('weekly','weekly_timelapse_*.mp4'),('monthly','monthly_timelapse_*.mp4'),('annual','annual_timelapse_*.mp4')):
+  add(key,(ROOT/'timelapse').glob(pattern))
+ return out
+def storage_change(history,today,key,side,value):
+ """Percentage change against the most recent earlier day with a reading."""
+ for day in sorted((d for d in history if d<today),reverse=True):
+  before=(history[day].get(side) or {}).get(key)
+  if before is None:continue
+  if before<=0:return None
+  return round((value-before)/before*100,1)
+ return None
+def storage_usage(now):
+ """Storage tile data: Pi and FTP usage per content type, total and change since yesterday."""
+ today=now.date().isoformat();path=LD/'storage_history.json'
+ try:history=json.loads(path.read_text(encoding='utf-8'))
+ except (OSError,ValueError):history={}
+ if not isinstance(history,dict):history={}
+ pi=storage_scan();ftp_raw={};ftp_updated=None
+ try:
+  data=json.loads((LD/'ftp_storage.json').read_text(encoding='utf-8'))
+  ftp_raw=data.get('categories') or {};ftp_updated=data.get('updated')
+ except (OSError,ValueError,AttributeError):pass
+ ftp={k:v for k,v in ftp_raw.items() if isinstance(v,dict)}
+ pib={k:v['bytes'] for k,v in pi.items()};ftpb={k:int(v.get('bytes') or 0) for k,v in ftp.items()}
+ pib['total']=sum(pib.values())
+ if ftp:ftpb['total']=sum(ftpb.values())
+ history[today]={'pi':pib,'ftp':ftpb}
+ for day in sorted(history)[:-14]:history.pop(day,None)
+ try:
+  path.write_text(json.dumps(history),encoding='utf-8')
+ except OSError:pass
+ rows=[]
+ for key,label in STORAGE_ROWS+(('total','Total'),):
+  fb=ftpb.get(key) if ftp else None
+  if key=='total':files=sum(v['files'] for v in pi.values())
+  else:files=pi[key]['files']
+  rows.append({'key':key,'label':label,'total':key=='total','pi_files':files,'pi_bytes':pib[key],'pi_change_percent':storage_change(history,today,key,'pi',pib[key]),'ftp_bytes':fb,'ftp_change_percent':storage_change(history,today,key,'ftp',fb) if fb is not None else None})
+ return {'rows':rows,'ftp_updated':ftp_updated}
+PI_GRAPH_KEYS=('process_memory','cpu_temperature','cpu_load','system_memory','disk_used','throttling')
+def pi_graphs(chart_series):
+ """Pi health series reshaped to the graphs page layout: shared time axis plus one list per metric."""
+ out={}
+ for period in ('24h','7d','month'):
+  src=chart_series.get(period) or {}
+  stamps=sorted({p[0] for k in PI_GRAPH_KEYS for p in src.get(k,[])})
+  entry={'t':[datetime.fromtimestamp(ms/1000,timezone.utc).isoformat() for ms in stamps]}
+  for k in PI_GRAPH_KEYS:
+   lookup={p[0]:p[1] for p in src.get(k,[])};entry[k]=[lookup.get(ms) for ms in stamps]
+  out[period]=entry
+ return out
 def timelapse_library(limit=14):
  out=[]
  for kind,pattern,keep in (('daily','timelapse_*.mp4',limit),('weekly','weekly_timelapse_*.mp4',6),('monthly','monthly_timelapse_*.mp4',13),('annual','annual_timelapse_*.mp4',None)):
@@ -335,13 +394,11 @@ for _part in ('astronomy.py','analytics.py','station.py','insights.py','recommen
 SITE_PAGES=(('indexnew.html','Home'),('console.html','Live'),('weather34.html','Console'),('graphs.html','Graphs'),('rainfall.html','Rainfall'),('wind.html','Wind'),('forecast.html','Forecast'),('webcam.html','Webcam'),('radar.html','Radar'),('records.html','Records'),('compare.html','Compare'),('almanac.html','Almanac'),('reports.html','Reports'),('news.html','News'),('donate.html','Donate'),('about.html','About'),('mobile.html','Mobile'),('health.html','HWS Health'))
 SITE_DETAILS={'index.html':('Site Chooser','indexnew.html'),'station.html':('About','about.html'),'dashboard.html':('HWS Health','health.html'),'webcamhealth.html':('Webcam Health','health.html'),'mbhealth.html':('Meteobridge','health.html'),'pihealth.html':('Pi Health','health.html'),'satellite.html':('Satellite','radar.html')}
 SITE_NAV='<nav class="hws-nav" aria-label="Main menu">'+''.join(f'<a class="s-btn" href="{h}">{t}</a>' for h,t in SITE_PAGES if h!='health.html')+'</nav>'
-HEALTH_VIEWS=(('overview','Overview'),('webcam','Webcam'),('meteobridge','Meteobridge'),('pi','Raspberry Pi'),('advanced','Advanced'))
-HEALTH_DIAGNOSTICS=(('advanced','Diagnostics'),('live','Current details'),('trends','Trends'),('events','Events'),('reports','Reports'),('archive','Archive'),('weather','Weather'),('insights','Insights'))
+HEALTH_VIEWS=(('overview','Overview'),('webcam','Webcam'),('meteobridge','Meteobridge'),('pi','Raspberry Pi'),('live','Current details'),('events','Events'),('reports','Reports'),('weather','Weather'),('insights','Insights'))
 HEALTH_REDIRECTS={'webcamhealth.html':'webcam','mbhealth.html':'meteobridge','pihealth.html':'pi'}
 def health_navigation(name):
  views=''.join(f'<label class="health-tab" for="view-{key}">{label}</label>' for key,label in HEALTH_VIEWS)
- diagnostics=''.join(f'<label class="health-tab" for="view-{key}">{label}</label>' for key,label in HEALTH_DIAGNOSTICS)
- return '<nav id="viewNav" class="health-nav" aria-label="Health sections">'+views+'</nav><nav id="diagnosticNav" class="health-nav" aria-label="Advanced diagnostics" hidden>'+diagnostics+'</nav>'
+ return '<nav id="viewNav" class="health-nav" aria-label="Health sections">'+views+'</nav>'
 SITE_EXTRAS=('share.png',)
 SITE_ASSETS=('site.css','site.js','favicon.svg','favicon.png','logo.svg','logo.png','banner.jpg')
 SITE_HEAD='<link rel="icon" href="favicon.png" type="image/png"><link rel="apple-touch-icon" href="logo.png"><link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
@@ -559,7 +616,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.11.29.01','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.01.01','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),
@@ -569,7 +626,7 @@ def generate(upload=False):
   'state':state,'reasons':reasons[:2],'mode':mode,'metrics':metrics,
   'series':chart_series,'coverage':chart_coverage,'modes':chart_modes,'sun':sun_events(now),'quality_summary':quality_summary(telemetry_rows,now),'timeline_events':timeline_events,
   'mode_performance':mode_effectiveness(telemetry_rows,now),
-  'sun_moon':sun_moon(now),'mode_schedule':schedule,'next_mode':next_mode_change(now,schedule),'calendar':day_calendar(report_rows),'timelapse_library':timelapse_library(),'keogram_archive':sync_keogram_archive(),'disk_forecast':disk_forecast(health_rows,now),
+  'sun_moon':sun_moon(now),'mode_schedule':schedule,'next_mode':next_mode_change(now,schedule),'calendar':day_calendar(report_rows),'timelapse_library':timelapse_library(),'storage':storage_usage(now),'keogram_archive':sync_keogram_archive(),'disk_forecast':disk_forecast(health_rows,now),
   'timelapse':timelapse,'recommendations':actions,'scene':scene,'periodic':status_data.get('periodic_timelapses') if isinstance(status_data.get('periodic_timelapses'),dict) else {},'weather':weather,'weather_history':whistory,'forecast':forecast,'weather_series':wseries,'weather_hour':whour,'wind_rose':wind_rose(wseries,whour),'weather_summary':weather_summary(wseries),'solar_check':solar_check(weather,scene,now),'scene_history':scene_history(now),'weather_insight':winsight,'keogram':sync_keogram(),
   'reports':{'latest':daily_history[-1] if daily_history else None,'history':daily_history},
   'gallery':gallery_items,
@@ -595,7 +652,7 @@ def generate(upload=False):
  media=os.getenv('DASHBOARD_MEDIA_BASE','').strip();media=media+('/' if media and not media.endswith('/') else '')
  page('console.html',{k:payload.get(k) for k in ('weather','weather_series','weather_history','wind_rose','sun_moon','config')})
  page('weather34.html',{})
- page('graphs.html',{'graphs':graphs,'generated':now.isoformat()})
+ page('graphs.html',{'graphs':graphs,'pi':pi_graphs(chart_series),'generated':now.isoformat()})
  page('forecast.html',{'forecast':forecast})
  page('mobile.html',{'weather':weather,'forecast':forecast})
  for kind in ('about','station'):page('info.html',{'kind':kind,'site':site,'weather':weather},kind+'.html')

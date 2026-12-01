@@ -406,12 +406,20 @@ def test_remote_webcam_cleanup_respects_period_boundaries_and_owned_names(tmp_pa
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def nlst(self): return names
+        def voidcmd(self, command): return '200'
+        def size(self, name): return 1000
         def delete(self, name): self.deleted.append(name)
     ftp = FTP()
     monitoring.connect_to_ftp = lambda: ftp
+    monitoring.local_now = lambda: datetime(2026, 11, 23)
+    monitoring.json = json
     monitoring.cleanup_remote_webcam_archives(today)
     assert ftp.deleted == ['weekly_timelapse_20261012.mp4', 'monthly_timelapse_202510.mp4',
                            'keogram_20260801.png', 'timelapse_20261001.mp4']
+    inventory = json.loads((tmp_path / 'ftp_storage.json').read_text())['categories']
+    assert inventory['weekly'] == {'files': 1, 'bytes': 1000}
+    assert inventory['annual'] == {'files': 1, 'bytes': 1000}
+    assert inventory['daily'] == {'files': 0, 'bytes': 0}
 
 def test_emergency_ftp_cleanup_retries_without_deleting_live_local_video(tmp_path):
     import ftplib
@@ -431,11 +439,15 @@ def test_emergency_ftp_cleanup_retries_without_deleting_live_local_video(tmp_pat
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def nlst(self): return [name]
+        def voidcmd(self, command): return '200'
+        def size(self, value): return 10
         def delete(self, value):
             if self.fail: raise ftplib.error_temp('temporary failure')
             self.deleted.append(value)
     ftp = FTP()
     monitoring.connect_to_ftp = lambda: ftp
+    monitoring.local_now = lambda: datetime(2026, 11, 23)
+    monitoring.json = json
     today = datetime(2026, 11, 23).date()
     (tmp_path / name).write_bytes(b'local')
     monitoring.cleanup_remote_webcam_archives(today)
@@ -748,14 +760,13 @@ def test_shared_site_layout_keogram_and_live_snapshot(tmp_path, monkeypatch):
         assert 'aria-current' not in main_nav  # HWS Health is reached from the logo
         nav = re.search(r'<nav id="viewNav".*?</nav>', page).group()
         assert re.findall(r'>([^<>]+)</label>', nav) == [
-            'Overview', 'Webcam', 'Meteobridge', 'Raspberry Pi', 'Advanced',
+            'Overview', 'Webcam', 'Meteobridge', 'Raspberry Pi', 'Current details',
+            'Events', 'Reports', 'Weather', 'Insights',
         ]
         assert 'HWS Health' not in nav
         for key, label in dash.HEALTH_VIEWS:
             assert f'for="view-{key}"' in nav
-        advanced = re.search(r'<nav id="diagnosticNav".*?</nav>', page).group()
-        for key, label in dash.HEALTH_DIAGNOSTICS:
-            assert f'for="view-{key}"' in advanced
+        assert 'diagnosticNav' not in page and 'view-advanced' not in page
     for name, section in dash.HEALTH_REDIRECTS.items():
         page = (dash.OUT / name).read_text()
         assert f'http-equiv="refresh" content="0;url=health.html#{section}"' in page

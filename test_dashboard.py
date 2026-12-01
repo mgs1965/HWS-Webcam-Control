@@ -25,26 +25,26 @@ def test_dashboard_payload():
     assert "'process_memory':('health','memory.process_rss_bytes',1/1048576)" in dashboard
     assert 'V49.11.2' not in template
     assert 'data-view="gallery"' not in template
-    for view in ('live', 'trends', 'events', 'advanced', 'reports', 'archive'):
+    for view in ('live', 'events', 'reports'):
         assert f'id="{view}"' in template
+    for view in ('trends', 'advanced', 'archive'):
+        assert f'id="{view}"' not in template and f'id="view-{view}"' not in template
     assert 'Diagnostics</button>' not in template
     assert 'data-view="controller"' not in template
     for period in ('24h', '7d', 'month'):
         assert f'data-period="{period}"' in template
-    assert 'id="processMemoryChart"' in template
+    assert 'id="processMemoryChart"' not in template and 'id="healthActivity"' in template
     assert 'id="trendCharts"' in template
     assert "D.series?.[period]?.[key]" in template
     assert template.count('__DATA__') == 1
     assert "dataText.startsWith('{')?JSON.parse(dataText):{}" in template
     assert "template.replace('__DATA__'" in dashboard
     assert "template.count('__DATA__') != 1:raise RuntimeError" in dashboard
-    for view in ('live', 'trends', 'events', 'advanced', 'reports', 'archive'):
+    for view in ('live', 'events', 'reports'):
         assert f'id="view-{view}"' in template
     assert '__HEALTH_NAV__' in template
     assert '#view-live:checked~.page #live' in template
-    assert '#view-trends:checked~.page #trends' in template
     assert '#view-reports:checked~.page #reports' in template
-    assert '#view-archive:checked~.page #archive' in template
     assert template.index('id="view-live"') < template.index('<div class="page">')
     assert "document.querySelectorAll('.view-select')" in template
     assert 'Last 24 hours' in template
@@ -58,11 +58,12 @@ def test_dashboard_payload():
     assert 'id="modePerformanceRows"' in template
     assert 'id="modeTransitions"' in template
     assert 'renderModePerformance();' in template
-    for chart in ('cpuTemperatureChart', 'cpuLoadChart', 'systemMemoryChart', 'diskUsedChart', 'throttlingChart', 'captureCompletenessChart'):
-        assert f'id="{chart}"' in template
+    assert 'id="captureCompletenessChart"' in template
+    graphs = (ROOT / 'weathercam_dashboard/templates/graphs.html').read_text(encoding='utf-8')
+    for key in ('cpu_temperature', 'cpu_load', 'system_memory', 'disk_used', 'throttling'):
+        assert f"'{key}'" in graphs
     assert 'id="timelapseStats"' in template
     assert 'id="recommendations"' in template
-    assert 'id="galleryGrid"' in template
     assert 'Export this period as CSV' in template
     assert 'Export daily reports as CSV' in template
     assert "'coverage':chart_coverage" in dashboard
@@ -178,7 +179,7 @@ def test_dashboard_template_and_event_tag():
     dashboard = (ROOT / 'weathercam_dashboard/dashboard.py').read_text(encoding='utf-8')
     template = (ROOT / 'weathercam_dashboard/templates/dashboard.html').read_text(encoding='utf-8')
     assert '[MODE TRANSITION]' in dashboard and '[MODE CHANGE]' not in dashboard
-    for ident in ('sunStats', 'modeStrip', 'eventStrip', 'calendarGrid', 'libraryRows', 'keogramStack', 'gainChart', 'nightToggle'):
+    for ident in ('sunStats', 'modeStrip', 'eventStrip', 'calendarGrid', 'libraryRows', 'storageRows', 'gainChart', 'nightToggle'):
         assert f'id="{ident}"' in template
 
 def test_insights_events_forecast_and_statistics(tmp_path):

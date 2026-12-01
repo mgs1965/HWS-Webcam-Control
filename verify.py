@@ -56,20 +56,21 @@ assert "D.series?.[period]?.[key]" in template
 assert "template.replace('__DATA__'" in dashboard
 assert "template.count('__DATA__') != 1:raise RuntimeError" in dashboard
 assert "DASHBOARD_FTP_PASSWORD" not in template
-for view in ('live', 'trends', 'events', 'advanced', 'reports', 'archive'):
+for view in ('live', 'events', 'reports'):
     assert f'id="view-{view}"' in template
     assert f'id="{view}"' in template
+for view in ('trends', 'advanced', 'archive'):
+    assert f'id="view-{view}"' not in template
 assert '__HEALTH_NAV__' in template and 'HEALTH_VIEWS=' in dashboard
 for chart in (
-    'brightnessChart', 'qualityChart', 'exposureChart', 'processMemoryChart',
-    'cpuTemperatureChart', 'cpuLoadChart', 'systemMemoryChart', 'diskUsedChart',
-    'throttlingChart', 'captureCompletenessChart',
+    'brightnessChart', 'qualityChart', 'exposureChart', 'gainChart',
+    'captureCompletenessChart',
 ):
     assert f'id="{chart}"' in template
 for feature in (
     'Export this period as CSV', 'Export daily reports as CSV',
     'Recommended checks', 'Timelapse &amp; capture report',
-    'Recent captures',
+    'Storage used by webcam files',
 ):
     assert feature in template
 
@@ -102,7 +103,7 @@ assert 'refusing to overwrite it' in installer
 assert 'rollback-target' in rollback
 
 print(f"PASS: {version['VERSION']} release identity, manifest and telemetry-v4 contract")
-for feature in ('eventFilters', 'staleBanner', 'overlayLegend', 'qualitySummaryRows', 'timelapsePreview'):
+for feature in ('eventFilters', 'staleBanner', 'storageRows', 'qualitySummaryRows', 'timelapsePreview'):
     assert f'id="{feature}"' in template
 for feature in ("'sun':sun_events(now)", "'modes':chart_modes", "DASHBOARD_CAPTURE_CRITICAL_SECONDS", "PREVIEW_NAME"):
     assert feature in dashboard

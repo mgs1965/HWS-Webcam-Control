@@ -1,3 +1,6 @@
+#### V2026.12.01.01
+- Health pages restructured: diagnostics on Overview; webcam page with full-width image, 48-period activity bars, image-quality graphs and mode performance; Pi graphs tab on Graphs; Advanced, Trends and Archive tabs removed with Current details, Events, Reports, Weather and Insights promoted; Pi and FTP storage tile; FTP inventory and orphan marker cleanup (annual timelapses kept)
+
 #### V2026.11.29.01
 - Display pressure in millibars, remove the Yesterday webcam card, and add indoor temperature to current readings and graphs.
 - Sample week-, month- and year-to-date timelapses every minute, five minutes and hour respectively. Retain completed weekly videos for five weeks, monthly videos for twelve months, and annual videos indefinitely, with FTP cleanup.

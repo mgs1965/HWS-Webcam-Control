@@ -366,10 +366,53 @@ def valid_daily_archive(name):
 def remote_delete_marker(name):
     return os.path.join(LOGS_PATH, '.remote-delete-' + name)
 
+def webcam_storage_category(name):
+    """Map a camera-owned archive name to its storage report category."""
+    for prefixes, category in ((('timelapse_', 'sunrise_', 'sunset_'), 'daily'), (('weekly_timelapse_',), 'weekly'), (('monthly_timelapse_',), 'monthly'), (('annual_timelapse_',), 'annual')):
+        if name.startswith(prefixes) and name.endswith('.mp4'):
+            return category
+    return None
+
+def record_remote_inventory(ftp, names):
+    """Write per-category FTP sizes for the dashboard storage report."""
+    categories = {key: {'files': 0, 'bytes': 0} for key in ('daily', 'weekly', 'monthly', 'annual')}
+    try:
+        ftp.voidcmd('TYPE I')
+    except ftplib.all_errors:
+        pass
+    for name in names:
+        category = webcam_storage_category(name)
+        if not category:
+            continue
+        try:
+            size = ftp.size(name) or 0
+        except ftplib.all_errors:
+            size = 0
+        categories[category]['files'] += 1
+        categories[category]['bytes'] += size
+    payload = {'updated': local_now().isoformat(), 'categories': categories}
+    target = os.path.join(LOGS_PATH, 'ftp_storage.json')
+    try:
+        with open(target + '.tmp', 'w', encoding='utf-8') as handle:
+            json.dump(payload, handle)
+        os.replace(target + '.tmp', target)
+    except OSError:
+        logger.exception('[FTP CLEANUP] Could not write remote inventory')
+
+def cleanup_orphan_upload_markers():
+    """Drop .uploaded markers whose video has already been retired."""
+    for marker in glob.glob(os.path.join(TIMELAPSE_PATH, '*.mp4.uploaded')):
+        if not os.path.exists(marker[:-len('.uploaded')]):
+            try:
+                os.remove(marker)
+            except OSError:
+                logger.warning('[STORAGE] Could not remove orphan marker %s', marker)
+
 def cleanup_remote_webcam_archives(today):
     try:
         with connect_to_ftp() as ftp:
             entries = ftp.nlst()
+            remaining = []
             for entry in entries:
                 name = os.path.basename(entry)
                 marker = remote_delete_marker(name)
@@ -380,8 +423,11 @@ def cleanup_remote_webcam_archives(today):
                         if pending:
                             os.remove(marker)
                         logger.info('[FTP CLEANUP] Removed %s', name)
+                        continue
                     except (OSError,) + ftplib.all_errors:
                         logger.exception('[FTP CLEANUP] Could not remove %s', name)
+                remaining.append(name)
+            record_remote_inventory(ftp, remaining)
     except (OSError,) + ftplib.all_errors:
         logger.exception('[FTP CLEANUP] Could not list remote webcam archives')
 
@@ -421,6 +467,7 @@ def cleanup_old_files():
     cleanup_old_scene_history()
     cleanup_incomplete_timelapse_files()
     cleanup_old_hourly_segments()
+    cleanup_orphan_upload_markers()
     emergency_storage_cleanup()
     schedule_remote_webcam_cleanup(today)
     logger.info('[STORAGE] %.2f GB free', get_free_space_gb())

@@ -168,3 +168,82 @@ Current release: V2026.12.01.03. The dashboard template is rendered by `weatherc
 - `test_site_smoke.py` loads every generated page in headless Chrome and fails on JavaScript errors.
 - `build_release.py` builds `HWS-Webcam-Control-<version>.zip` (top-level directory `HWS-Webcam-Control-<version>/`) from `manifest.json`.
 - `systemd/weathercam.service` provides the camera runtime unit on clean installs; the installer leaves an existing unit untouched.
+
+---
+
+## Meteobridge Multi-Station Sensor Mapping
+
+The Meteobridge PRO2 receives data from three independent weather stations.
+
+| Station ID | Weather station |
+|---|---|
+| 0 | Davis Vantage Pro2 Plus |
+| 1 | Ecowitt Wittboy |
+| 2 | WeatherFlow Tempest |
+
+### Station 0 - Davis Vantage Pro2 Plus
+
+The Davis VP2 Plus is the primary station and also has additional external sensors associated with the installation.
+
+Confirmed additional sensor identities include:
+
+| Meteobridge sensor | Physical sensor |
+|---|---|
+| t3temp | Outside ground-level temperature |
+| th11temp | Greenhouse temperature |
+
+The Davis installation also includes soil temperature and soil wetness instrumentation.
+
+Historical Weather Display/controller channel numbers must not automatically be treated as permanent physical sensor identities. Sensors were moved between controller channels over time because of sensor/controller issues.
+
+Historical interpretation should therefore use the validated sensor mapping appropriate to the period being analysed.
+
+### Station 1 - Ecowitt Wittboy
+
+Confirmed logical mapping:
+
+| Meteobridge family | Measurement |
+|---|---|
+| th1! | Outside temperature and humidity |
+| thb1!0 | Indoor temperature and humidity |
+| uv1!0index | UV index |
+| sol1!0rad | Solar radiation |
+| wind1* / wind1!0* | Wind |
+| rain1! | Rain |
+| thb1!0press | Pressure |
+| thb1!0seapress | Sea-level pressure |
+| lgt1!* | Lightning |
+
+The exact Meteobridge field suffix determines the individual measurement within each sensor family.
+
+### Station 2 - WeatherFlow Tempest
+
+Confirmed logical mapping:
+
+| Meteobridge family | Measurement |
+|---|---|
+| th2! | Outside temperature and humidity |
+| uv2!0index | UV index |
+| sol2!0rad | Solar radiation |
+| wind2* / wind2!0* | Wind |
+| rain2! | Rain |
+| thb2!0press | Pressure |
+| thb2!0seapress | Sea-level pressure |
+| lgt2!* | Lightning |
+
+Meteobridge also exposes temperature and humidity through:
+
+    thb2!0
+
+These readings appear to duplicate the Tempest outdoor temperature and humidity readings.
+
+The Tempest installation has no separate indoor temperature/humidity sensor, so these channels must not be interpreted as genuine indoor Tempest measurements.
+
+### Mapping Rules
+
+1. Preserve station identity when storing observations.
+2. Do not merge equivalent Davis, Wittboy and Tempest measurements simply because they measure the same environmental quantity.
+3. Treat known duplicate Meteobridge channels explicitly rather than as additional physical sensors.
+4. Preserve historical mapping uncertainty where physical sensor identity has not been demonstrated.
+5. Prefer confirmed physical sensor identity over assumptions based on channel numbering.
+6. Document mapping changes before changing historical interpretation or performing database-wide remapping.

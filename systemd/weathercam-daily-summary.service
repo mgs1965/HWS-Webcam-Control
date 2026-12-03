@@ -1,0 +1,19 @@
+[Unit]
+Description=Harpenden Weather Station nightly SQLite summary finaliser
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=mgs
+WorkingDirectory=/mnt/weathercam/weather
+
+ExecStart=/usr/bin/python3 /mnt/weathercam/weather/finalise_daily_summary.py
+
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+TimeoutStartSec=15min

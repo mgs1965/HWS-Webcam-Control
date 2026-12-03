@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Harpenden Weather Station SQLite quality check
+
+[Timer]
+OnCalendar=*-*-* 00:20:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=weathercam-weather-qc.service
+
+[Install]
+WantedBy=timers.target

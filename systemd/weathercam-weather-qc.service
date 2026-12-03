@@ -1,0 +1,19 @@
+[Unit]
+Description=Harpenden Weather Station SQLite quality check
+After=local-fs.target weathercam-daily-summary.service
+
+[Service]
+Type=oneshot
+User=mgs
+WorkingDirectory=/mnt/weathercam/weather
+
+ExecStart=/usr/bin/python3 /mnt/weathercam/weather/weather_qc.py
+
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+TimeoutStartSec=15min

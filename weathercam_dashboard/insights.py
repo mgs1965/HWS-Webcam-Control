@@ -428,7 +428,15 @@ def graph_data(now,wseries,scene,days,history=None,archive=None,local_daily=None
  live=[(t,v) for t,v in live if t]
  hist=[(r['t'],{**{k:r.get(k) for k,_ in GRAPH_FIELDS},'rain_rate_mm_h':r.get('rain_rate_mm_h')}) for r in scene]
  merged={d:dict(v) for d,v in days.items()}
- sources=list((local_daily or {}).items())+[(str(r['date'])[:10],r) for r in (history or {}).get('daily') or [] if isinstance(r,dict) and r.get('date')]+list((archive or {}).items())
+ # Archive rainfall is not authoritative: the historical archive can
+ # contain mixed interval and aggregate rain0total values. Retain archive
+ # fallback for other historical fields, but never use archive rain_mm.
+ archive_rows=[]
+ for d,r in (archive or {}).items():
+  if not isinstance(r,dict):continue
+  cleaned=dict(r);cleaned.pop('rain_mm',None)
+  archive_rows.append((d,cleaned))
+ sources=list((local_daily or {}).items())+[(str(r['date'])[:10],r) for r in (history or {}).get('daily') or [] if isinstance(r,dict) and r.get('date')]+archive_rows
  for day,row in sources:
   entry=merged.setdefault(day,{})
   for key in ('temp_max_c','temp_min_c','rain_mm','humidity_avg','rain_max_mm_h')+DAILY_EXTRA:

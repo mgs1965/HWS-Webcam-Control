@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Harpenden Weather Station daily summary finaliser
+
+[Timer]
+OnCalendar=*-*-* 00:10:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=weathercam-daily-summary.service
+
+[Install]
+WantedBy=timers.target

@@ -247,3 +247,38 @@ The Tempest installation has no separate indoor temperature/humidity sensor, so 
 4. Preserve historical mapping uncertainty where physical sensor identity has not been demonstrated.
 5. Prefer confirmed physical sensor identity over assumptions based on channel numbering.
 6. Document mapping changes before changing historical interpretation or performing database-wide remapping.
+
+## Davis VP2 rainfall mapping and semantics
+
+For station 0, the Davis VP2 Plus rainfall mappings relevant to SQLite v3 are:
+
+| SQLite sensor ID | Meteobridge code | Measurement | Use |
+|---:|---|---|---|
+| 12 | `rain0total` | `rain_total` | Historical Meteobridge minute rainfall source for 2023-2025 reconstruction |
+| 13 | `rain0rate` | `rain_rate` | Instantaneous rainfall rate and historical validation signal |
+
+For current live collection:
+
+- Meteobridge `sumday` is the authoritative source for today's accumulated
+  Davis rainfall.
+- The value is stored in `weather_daily.rain_today_mm`.
+- The nightly finaliser transfers the completed day's authoritative rainfall
+  into `daily_summary.rain_mm`.
+- `rain0rate` must not be integrated to derive a daily rainfall total.
+- `rain0total-sum1` remains diagnostic-only until its minute-window semantics
+  are proven sufficiently safe for permanent storage.
+
+Historical provenance boundary:
+
+- 2011-12-04 through 2022-12-31: Weather Display.
+- 2023-01-01 through 2025-12-31: Meteobridge historical observations.
+- 2026 onward: direct Meteobridge SQLite collection with `sumday` authoritative
+  for daily rainfall.
+
+The first useful non-zero historical `rain0rate` observation is
+2023-03-31 18:21 UTC. Earlier `rain0total` rainfall therefore cannot be
+rejected simply because `rain0rate` is zero.
+
+Nineteen 2023-2025 dates remain deliberately unresolved rather than assigning
+an unsupported rainfall value; see `ARCHITECTURE.md` for the full provenance
+and exception list.

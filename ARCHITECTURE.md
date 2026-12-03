@@ -167,3 +167,111 @@ Diagnostic scripts should remain non-destructive unless explicitly designed othe
 6. Credentials and deployment-specific secrets remain outside the source repository.
 7. Recovery and diagnostic tooling is kept separate from normal live collection.
 8. Data-quality and provenance information should be retained when observations are reconstructed or their interpretation remains uncertain.
+
+## SQLite v3 historical weather and rainfall provenance
+
+The SQLite v3 repository keeps historical weather from two source eras and the
+current live Meteobridge collection path. Source provenance must be retained
+when interpreting daily and monthly summaries.
+
+### Historical source eras
+
+| Period | Primary source | Summary treatment |
+|---|---|---|
+| 2011-12-04 to 2022-12-31 | Weather Display historical archive | Imported into SQLite and retained as the historical source for this period |
+| 2023-01-01 to 2025-12-31 | Meteobridge historical database | Meteobridge observations are the historical source; rainfall was reconstructed conservatively from `rain0total` |
+| 2026 onward | Live Meteobridge collection | Current observations are written directly to SQLite; authoritative daily rainfall comes from Meteobridge `sumday` via `weather_daily.rain_today_mm` |
+
+The 2011-2022 Weather Display rainfall must not be reinterpreted using the
+Meteobridge reconstruction rules.
+
+### Live summary pipeline
+
+The live aggregate path is:
+
+Meteobridge -> direct SQLite collector -> `sensor_observation` / `weather_daily`
+-> nightly finaliser -> `daily_summary` -> `monthly_summary`
+
+`weathercam-daily-summary.timer` runs at 00:10 UTC and finalises the previous
+UTC day.
+
+`weathercam-weather-qc.timer` runs at 00:20 UTC and performs read-only SQLite
+quality checks after the nightly finalisation.
+
+### Rainfall semantics
+
+For live collection, `weather_daily.rain_today_mm` is populated from
+Meteobridge `sumday` and is the authoritative daily rainfall source.
+
+`rain0rate` is an instantaneous rainfall-rate measurement and must not be
+integrated to produce authoritative daily rainfall.
+
+Historical Meteobridge rainfall for 2023-2025 was reconstructed from the
+minute `rain0total` stream. The first useful non-zero historical `rain0rate`
+observation is 2023-03-31 18:21 UTC, so `rain0rate` cannot be used as a
+validation channel for earlier rainfall.
+
+### 2023-2025 rainfall reconstruction
+
+The validated reconstruction populated 1,077 of 1,096 calendar days and left
+19 days deliberately unresolved as `NULL`.
+
+Accepted known rainfall totals are:
+
+- 2023: 353 known days, 12 unresolved, 833.55 mm accepted known rainfall.
+- 2024: 362 known days, 4 unresolved, 788.60 mm accepted known rainfall.
+- 2025: 362 known days, 3 unresolved, 549.00 mm accepted known rainfall.
+- Total: 1,077 known days, 19 unresolved, 2,171.15 mm accepted known rainfall.
+
+These are accepted-known rainfall sums, not certified annual totals where
+unresolved dates remain.
+
+Five validated duplicate aggregate injections were excluded from historical
+daily accumulation:
+
+| Timestamp UTC | Excluded value | Reconstructed daily rainfall |
+|---|---:|---:|
+| 2023-01-06 21:00 | 1.3 mm | 1.3 mm |
+| 2023-01-14 19:00 | 23.3 mm | 23.1 mm |
+| 2023-01-16 08:00 | 5.5 mm | 5.7 mm |
+| 2023-02-22 21:00 | 2.5 mm | 2.5 mm |
+| 2023-03-16 15:00 | 2.0 mm | 2.0 mm |
+
+The following dates remain deliberately unresolved:
+
+- 2023-01-01
+- 2023-01-07
+- 2023-01-08
+- 2023-01-09
+- 2023-03-06
+- 2023-03-07
+- 2023-04-04
+- 2023-05-10
+- 2023-08-16
+- 2023-09-16
+- 2023-09-17
+- 2023-12-03
+- 2024-03-10
+- 2024-09-26
+- 2024-09-27
+- 2024-12-27
+- 2025-09-05
+- 2025-09-06
+- 2025-09-07
+
+Monthly rainfall is populated only if every calendar day in that month has a
+known daily rainfall value. Otherwise `monthly_summary.rain_mm` remains
+`NULL`.
+
+### Website history precedence
+
+The website history pipeline uses canonical SQLite-derived data ahead of
+legacy archive fallback.
+
+`weather_station_daily_log.json` has highest precedence, followed by
+`weather_station_history.json`, then the legacy `weather_station_archive.json`
+fallback.
+
+Legacy archive `rain_mm` is explicitly excluded from graph fallback because
+the archive contains known mixed interval/aggregate `rain0total` values.
+Other legacy archive fields remain available as historical fallback.

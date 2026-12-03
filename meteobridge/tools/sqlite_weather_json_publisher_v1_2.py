@@ -310,11 +310,11 @@ def series_data(c, catalogue, now, hours=24, interval=300):
 
         if not any(sample.get(k) is not None for k in meaningful):
             continue
-        
+
         result.append(sample)
 
     return result
-    
+
 def daily_log_data(
     c,
     catalogue,
@@ -823,7 +823,7 @@ def daily_log_data(
                 )
 
     # Keep only the configured retention window and ensure stable order.
-    
+
     retained = {
     day: days[day]
     for day in sorted(days)
@@ -1266,9 +1266,9 @@ def main():
     'bridge_data_age_s':aux.get('bridge_data_age_s'),'voltage_v':aux.get('voltage_v'),'current_a':aux.get('current_a'),'signal_min':aux.get('signal_min'),
     'signal_max':aux.get('signal_max'),'signal_day_min':aux.get('signal_day_min'),'signal_day_max':aux.get('signal_day_max'),
     'base_board_temperature_c':aux.get('base_board_temperature_c'),'rf_board_temperature_c':aux.get('rf_board_temperature_c')}
-    
+
   compat.update(trends)
-    
+
   stations={'updated':iso(now),'stations':station_status(c,catalogue,now,a.stale_seconds)}
   samples=minute_series(c,minute_ids,now,a.minutes)
   minute={

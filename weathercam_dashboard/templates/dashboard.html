@@ -325,6 +325,29 @@ function renderHealthSummary(){
   ['Daily rainfall',lastCompleted?.rain_mm==null?'Unresolved':fmt(lastCompleted.rain_mm,' mm',1)],
   ['Message',S.message]
  ]);
+ const QC=D.weather_qc||{};
+ if(QC.status){
+  appendDetail(
+   $('bridgeSensors'),
+   'Nightly SQLite QC',
+   `${QC.status} · ${safe(QC.completed_day)} · OK ${safe(QC.ok,0)} / WARN ${safe(QC.warn,0)} / BAD ${safe(QC.bad,0)}`
+  );
+  if(QC.updated){
+   appendDetail(
+    $('bridgeSensors'),
+    'Last QC run',
+    when(QC.updated)
+   );
+  }
+  for(const check of QC.checks||[]){
+   if(check.status==='OK')continue;
+   appendDetail(
+    $('bridgeSensors'),
+    'QC · '+safe(check.name,'Check'),
+    safe(check.detail)+' ('+safe(check.status)+')'
+   );
+  }
+ }
  const stationNames={
   0:'Davis VP2 Plus',
   1:'Ecowitt Wittboy',

@@ -2,8 +2,11 @@
 
 import argparse
 import datetime as dt
+import json
+import os
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 UTC = dt.timezone.utc
@@ -25,6 +28,11 @@ def parse_args():
     p.add_argument(
         "--date",
         help="Completed UTC day to validate; default yesterday",
+    )
+    p.add_argument(
+        "--status-file",
+        type=Path,
+        help="Atomically write the latest QC result as JSON",
     )
     return p.parse_args()
 
@@ -316,6 +324,80 @@ def check_rain_reconciliation(db, day):
     )
 
 
+def write_status_file(path, day, results):
+    if path is None:
+        return
+
+    bad = sum(
+        r["status"] == "BAD"
+        for r in results
+    )
+    warn = sum(
+        r["status"] == "WARN"
+        for r in results
+    )
+    ok = len(results) - bad - warn
+
+    status = (
+        "BAD"
+        if bad
+        else "WARN"
+        if warn
+        else "OK"
+    )
+
+    payload = {
+        "source": "sqlite-v3-qc",
+        "updated": (
+            dt.datetime.now(UTC)
+            .isoformat()
+            .replace("+00:00", "Z")
+        ),
+        "completed_day": day.isoformat(),
+        "status": status,
+        "ok": ok,
+        "warn": warn,
+        "bad": bad,
+        "checks": results,
+    }
+
+    path = path.resolve()
+    path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    fd, temp_name = tempfile.mkstemp(
+        prefix="." + path.name + ".",
+        suffix=".tmp",
+        dir=path.parent,
+    )
+
+    try:
+        with os.fdopen(
+            fd,
+            "w",
+            encoding="utf-8",
+        ) as handle:
+            json.dump(
+                payload,
+                handle,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        os.replace(temp_name, path)
+
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+
+
 def print_results(results):
     width = max(len(r["name"]) for r in results)
 
@@ -361,6 +443,12 @@ def main():
         warn = sum(
             r["status"] == "WARN"
             for r in results
+        )
+
+        write_status_file(
+            args.status_file,
+            day,
+            results,
         )
 
         print()

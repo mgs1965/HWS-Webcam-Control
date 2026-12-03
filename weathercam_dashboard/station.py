@@ -1,4 +1,8 @@
 # Weather-station data, insight and event helpers (included into dashboard.py).
+def weather_qc_status():
+ data=jsonfile(LD/'weather_qc_status.json')
+ return data if isinstance(data,dict) and data.get('source')=='sqlite-v3-qc' else None
+
 def weather_history():
  p=LD/'weather_station_history.json'
  try:data=json.loads(p.read_text(errors='ignore'))

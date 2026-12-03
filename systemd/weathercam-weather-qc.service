@@ -7,7 +7,7 @@ Type=oneshot
 User=mgs
 WorkingDirectory=/mnt/weathercam/weather
 
-ExecStart=/usr/bin/python3 /mnt/weathercam/weather/weather_qc.py
+ExecStart=/usr/bin/python3 /mnt/weathercam/weather/weather_qc.py --status-file /mnt/weathercam/logs/weather_qc_status.json
 
 Nice=10
 IOSchedulingClass=best-effort

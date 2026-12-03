@@ -1,0 +1,1321 @@
+#!/usr/bin/env python3
+"""Read-only SQLite -> dashboard JSON publisher v1.2 for Harpenden Weather Station.
+
+Reads harpenden_weather.db using SQLite mode=ro and writes generated JSON only.
+Never contacts Meteobridge and never modifies SQLite. Initial release generates:
+  weather-live.json          latest Davis canonical readings
+  weather-stations.json      availability/latest observation for all 3 stations
+  weather_station.json       backwards-compatible current-weather subset
+  weather_station_minute.json 90-minute Davis rolling series used by dashboard
+
+Operational PRO2 telemetry and derived/daily stats are intentionally omitted
+until stored canonically in SQLite; consumers see null/absent values, not guesses.
+"""
+import argparse
+import datetime as dt
+import json
+import math
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
+from urllib.parse import quote
+UTC=dt.timezone.utc
+# Dashboard field -> station, canonical sensor.
+CURRENT={
+ 'temperature_c':(0,'th0temp'),'humidity_percent':(0,'th0hum'),
+ 'indoor_temperature_c':(0,'thb0temp'),'pressure_hpa':(0,'thb0seapress'),
+ 'wind_speed_mph':(0,'wind0avgwind'),'wind_gust_mph':(0,'wind0wind'),
+ 'wind_direction_deg':(0,'wind0dir'),'rain_rate_mm_h':(0,'rain0rate'),
+ 'solar_radiation_wm2':(0,'sol0rad'),'uv_index':(0,'uv0index'),
+ 'ground_temperature_c':(0,'t3temp'),'soil_temperature_c':(0,'th10temp'),
+ 'soil_wetness_cbar':(0,'th10hum'),'greenhouse_temperature_c':(0,'th11temp'),
+}
+# Fields historically used by weather_station_minute.json.
+MINUTE_FIELDS={k:v for k,v in CURRENT.items() if k in {
+ 'temperature_c','indoor_temperature_c','humidity_percent','pressure_hpa',
+ 'wind_speed_mph','wind_gust_mph','wind_direction_deg','solar_radiation_wm2',
+ 'ground_temperature_c','soil_temperature_c','soil_wetness_cbar','greenhouse_temperature_c'}}
+STATION_NAMES={0:'Davis Vantage Pro2 Plus',1:'Ecowitt Wittboy',2:'WeatherFlow Tempest'}
+PRIMARY={0:'th0temp',1:'th1!0temp',2:'th2!0temp'}
+
+# Field-level availability for confirmed Davis station-0 mappings.
+# This describes reporting freshness only; it does not reinterpret wind
+# measurement semantics.
+STATION_FIELDS={
+ 0:{
+  'temperature':('th0temp',),
+  'humidity':('th0hum',),
+  'pressure':('thb0seapress',),
+  'wind':('wind0wind','wind0avgwind','wind0dir'),
+  'rain':('rain0rate',),
+  'solar':('sol0rad',),
+  'uv':('uv0index',),
+ }
+}
+
+def connect_ro(path):
+ uri='file:'+quote(str(path.resolve()),safe='/')+'?mode=ro'
+ c=sqlite3.connect(uri,uri=True,timeout=20);c.execute('PRAGMA query_only=ON');return c
+
+def iso(ts):return dt.datetime.fromtimestamp(ts,UTC).isoformat().replace('+00:00','Z')
+def finite(v):return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)
+def atomic_json(path,obj):
+ path.parent.mkdir(parents=True,exist_ok=True)
+ fd,tmp=tempfile.mkstemp(prefix='.'+path.name+'.',suffix='.tmp',dir=path.parent)
+ try:
+  with os.fdopen(fd,'w',encoding='utf-8') as f:
+   json.dump(obj,f,separators=(',',':'),allow_nan=False);f.write('\n');f.flush();os.fsync(f.fileno())
+  os.replace(tmp,path)
+ finally:
+  try:os.unlink(tmp)
+  except FileNotFoundError:pass
+
+def sensor_ids(c,mapping):
+ catalogue={(st,code):sid for sid,st,code in c.execute('SELECT id,station_id,code FROM sensor')}
+ missing=[v for v in mapping.values() if v not in catalogue]
+ if missing:raise RuntimeError('Missing sensor mappings: '+repr(missing))
+ return {field:catalogue[key] for field,key in mapping.items()},catalogue
+
+def latest_values(c,ids,now,stale):
+ out={};latest=0
+ for field,sid in ids.items():
+  row=c.execute('SELECT timestamp_utc,value,quality_flags FROM sensor_observation WHERE sensor_id=? ORDER BY timestamp_utc DESC LIMIT 1',(sid,)).fetchone()
+  if row and finite(row[1]) and 0 <= now-row[0] <= stale:
+   out[field]=row[1];latest=max(latest,row[0])
+  else:out[field]=None
+ return out,latest
+
+def station_status(c,catalogue,now,stale):
+ out=[]
+ for st,name in STATION_NAMES.items():
+  sid=catalogue.get((st,PRIMARY[st]));row=None
+  if sid:row=c.execute('SELECT timestamp_utc,value FROM sensor_observation WHERE sensor_id=? ORDER BY timestamp_utc DESC LIMIT 1',(sid,)).fetchone()
+  last=row[0] if row else None
+  age=(now-last) if last is not None else None
+  item={'station_id':st,'name':name,'online':age is not None and age<=stale,
+        'last_observation':iso(last) if last is not None else None,
+        'age_seconds':age,'primary_temperature_c':row[1] if row and finite(row[1]) else None}
+  field_map=STATION_FIELDS.get(st)
+  if field_map:
+   fields={}
+   for field,codes in field_map.items():
+    component_rows=[]
+    for code in codes:
+     component_sid=catalogue.get((st,code))
+     component_row=None
+     if component_sid:
+      component_row=c.execute(
+       'SELECT timestamp_utc FROM sensor_observation WHERE sensor_id=? AND value IS NOT NULL ORDER BY timestamp_utc DESC LIMIT 1',
+       (component_sid,)
+      ).fetchone()
+     component_last=component_row[0] if component_row else None
+     component_age=(now-component_last) if component_last is not None else None
+     component_rows.append({
+      'code':code,
+      'online':component_age is not None and component_age<=stale,
+      'last_observation':iso(component_last) if component_last is not None else None,
+      'age_seconds':component_age,
+     })
+    valid_last=[x for x in component_rows if x['last_observation'] is not None]
+    newest=min(valid_last,key=lambda x:x['age_seconds']) if valid_last else None
+    fields[field]={
+     'online':bool(component_rows) and all(x['online'] for x in component_rows),
+     'last_observation':newest['last_observation'] if newest else None,
+     'age_seconds':newest['age_seconds'] if newest else None,
+     'components':component_rows,
+    }
+   item['fields']=fields
+  out.append(item)
+ return out
+
+def minute_series(c,ids,now,minutes):
+ start=now-minutes*60
+ by_ts={}
+ # Query each indexed sensor independently, then coalesce onto minute timestamps.
+ for field,sid in ids.items():
+  for ts,value in c.execute('SELECT timestamp_utc,value FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? ORDER BY timestamp_utc',(sid,start,now)):
+   if finite(value):by_ts.setdefault(ts,{'t':iso(ts)})[field]=value
+ fields=list(ids)
+ rows=[]
+ for ts,row in sorted(by_ts.items()):
+  # Preserve null for unavailable measurements; do not forward-fill stale data.
+  for field in fields:row.setdefault(field,None)
+  rows.append(row)
+ return rows
+
+def aux_values(c,now,stale):
+ out={}
+ tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+ if 'meteobridge_health' in tables:
+  row=c.execute('SELECT * FROM meteobridge_health ORDER BY timestamp_utc DESC LIMIT 1').fetchone()
+  cols=[r[1] for r in c.execute('PRAGMA table_info(meteobridge_health)')]
+  if row and 0<=now-row[0]<=stale:
+   d=dict(zip(cols,row))
+   rename={'uptime_hours':'bridge_uptime_hours','data_age_seconds':'bridge_data_age_s','signal_min_db':'signal_min','signal_max_db':'signal_max'}
+   out.update({rename.get(k,k):v for k,v in d.items() if k not in ('timestamp_utc','quality_flags') and (v is None or finite(v))})
+ if 'derived_weather_observation' in tables:
+  row=c.execute('SELECT * FROM derived_weather_observation ORDER BY timestamp_utc DESC LIMIT 1').fetchone()
+  cols=[r[1] for r in c.execute('PRAGMA table_info(derived_weather_observation)')]
+  if row and 0<=now-row[0]<=stale:
+   d=dict(zip(cols,row));out.update({k:v for k,v in d.items() if k not in ('timestamp_utc','quality_flags') and (v is None or finite(v))})
+ if 'weather_daily' in tables:
+  day=dt.datetime.fromtimestamp(now,UTC).date().isoformat()
+  row=c.execute('SELECT * FROM weather_daily WHERE day_utc=?',(day,)).fetchone()
+  cols=[r[1] for r in c.execute('PRAGMA table_info(weather_daily)')]
+  if row:
+   d=dict(zip(cols,row));out.update({k:v for k,v in d.items() if k not in ('day_utc','updated_at_utc','quality_flags') and (v is None or finite(v))})
+ return out
+
+def series_data(c, catalogue, now, hours=24, interval=300):
+    start = now - hours * 3600
+    first_bucket = (start // interval) * interval
+    last_bucket = (now // interval) * interval
+
+    fields = {
+        'temperature_c': (0, 'th0temp'),
+        'indoor_temperature_c': (0, 'thb0temp'),
+        'humidity_percent': (0, 'th0hum'),
+        'pressure_hpa': (0, 'thb0seapress'),
+        'wind_speed_mph': (0, 'wind0avgwind'),
+        'wind_gust_mph': (0, 'wind0wind'),
+        'wind_direction_deg': (0, 'wind0dir'),
+        'rain_rate_mm_h': (0, 'rain0rate'),
+        'solar_radiation_wm2': (0, 'sol0rad'),
+        'uv_index': (0, 'uv0index'),
+        'ground_temperature_c': (0, 't3temp'),
+        'soil_temperature_c': (0, 'th10temp'),
+        'soil_wetness_cbar': (0, 'th10hum'),
+        'greenhouse_temperature_c': (0, 'th11temp'),
+    }
+
+    result = []
+
+    for bucket in range(first_bucket, last_bucket + 1, interval):
+        end = min(bucket + interval - 1, now)
+
+        sample = {'t': iso(end)}
+
+        for field, sensor_key in fields.items():
+            sensor_id = catalogue.get(sensor_key)
+
+            if sensor_id is None:
+                sample[field] = None
+                continue
+
+            row = c.execute(
+                '''
+                SELECT value
+                FROM sensor_observation
+                WHERE sensor_id=?
+                  AND timestamp_utc>=?
+                  AND timestamp_utc<=?
+                  AND value IS NOT NULL
+                ORDER BY timestamp_utc DESC
+                LIMIT 1
+                ''',
+                (sensor_id, bucket, end),
+            ).fetchone()
+
+            sample[field] = row[0] if row else None
+
+        # Derived weather nearest the end of this bucket.
+        row = c.execute(
+            '''
+            SELECT
+                dew_point_c,
+                lightning_distance
+            FROM derived_weather_observation
+            WHERE timestamp_utc>=?
+              AND timestamp_utc<=?
+            ORDER BY timestamp_utc DESC
+            LIMIT 1
+            ''',
+            (bucket, end),
+        ).fetchone()
+
+        sample['dew_point_c'] = row[0] if row else None
+        sample['lightning_distance'] = row[1] if row else None
+
+        # Daily cumulative values for the UTC date represented by the bucket.
+        day = dt.datetime.fromtimestamp(end, UTC).date().isoformat()
+
+        row = c.execute(
+            '''
+            SELECT
+                rain_today_mm,
+                lightning_strikes_today
+            FROM weather_daily
+            WHERE day_utc=?
+            ''',
+            (day,),
+        ).fetchone()
+
+        sample['rain_today_mm'] = row[0] if row else None
+        sample['lightning_strikes_today'] = row[1] if row else None
+
+        # PRO2 health nearest the end of this bucket.
+        row = c.execute(
+            '''
+            SELECT
+                cpu_load_percent,
+                uptime_hours,
+                storage_usage_percent,
+                ram_usage_percent,
+                power_consumption_w,
+                process_count,
+                data_age_seconds,
+                voltage_v,
+                current_a,
+                signal_min_db,
+                signal_max_db,
+                base_board_temperature_c,
+                rf_board_temperature_c
+            FROM meteobridge_health
+            WHERE timestamp_utc>=?
+              AND timestamp_utc<=?
+            ORDER BY timestamp_utc DESC
+            LIMIT 1
+            ''',
+            (bucket, end),
+        ).fetchone()
+
+        health_names = (
+            'cpu_load_percent',
+            'bridge_uptime_hours',
+            'storage_usage_percent',
+            'ram_usage_percent',
+            'power_consumption_w',
+            'process_count',
+            'bridge_data_age_s',
+            'voltage_v',
+            'current_a',
+            'signal_min',
+            'signal_max',
+            'base_board_temperature_c',
+            'rf_board_temperature_c',
+        )
+
+        for i, name in enumerate(health_names):
+            sample[name] = row[i] if row else None
+
+        meaningful = (
+            'temperature_c',
+            'humidity_percent',
+            'pressure_hpa',
+            'indoor_temperature_c',
+            'ground_temperature_c',
+            'soil_temperature_c',
+        )
+
+        if not any(sample.get(k) is not None for k in meaningful):
+            continue
+        
+        result.append(sample)
+
+    return result
+    
+def daily_log_data(
+    c,
+    catalogue,
+    now,
+    legacy_path=Path('/mnt/weathercam/logs/daily-log-cutover-snapshot.json'),
+    retention_days=366,
+    legacy_cutoff='2026-12-01',
+):
+    """
+    Build weather_station_daily_log.json from SQLite.
+
+    During migration, existing historical day records are preserved and
+    SQLite-calculated fields are overlaid. Rainfall is taken only from
+    weather_daily.rain_today_mm. It is never inferred from rain rate.
+    """
+
+    # Preserve the existing historical daily records during migration.
+    days = {}
+    legacy_days = {}
+
+    try:
+        legacy = json.loads(legacy_path.read_text(encoding='utf-8'))
+
+        if isinstance(legacy, dict):
+            existing = legacy.get('days', {})
+
+            if isinstance(existing, dict):
+                for day, values in existing.items():
+                    if isinstance(day, str) and isinstance(values, dict):
+                        days[day] = dict(values)
+                        legacy_days[day] = dict(values)
+
+    except (OSError, ValueError, TypeError):
+        pass
+
+    today = dt.datetime.fromtimestamp(now, UTC).date()
+    first_day = today - dt.timedelta(days=retention_days - 1)
+    first_epoch = int(
+        dt.datetime.combine(
+            first_day,
+            dt.time.min,
+            tzinfo=UTC,
+        ).timestamp()
+    )
+
+    def day_bucket(timestamp):
+        return dt.datetime.fromtimestamp(
+            timestamp,
+            UTC,
+        ).date().isoformat()
+
+    def sensor_daily(sensor_key):
+        """
+        Return:
+            {
+                YYYY-MM-DD: {
+                    count,
+                    average,
+                    minimum,
+                    maximum,
+                    latest,
+                    latest_timestamp
+                }
+            }
+        """
+
+        sensor_id = catalogue.get(sensor_key)
+
+        if sensor_id is None:
+            return {}
+
+        result = {}
+
+        rows = c.execute(
+            '''
+            SELECT
+                timestamp_utc,
+                value
+            FROM sensor_observation
+            WHERE sensor_id=?
+              AND timestamp_utc>=?
+              AND timestamp_utc<=?
+              AND value IS NOT NULL
+            ORDER BY timestamp_utc
+            ''',
+            (
+                sensor_id,
+                first_epoch,
+                now,
+            ),
+        )
+
+        for timestamp_utc, value in rows:
+            if not finite(value):
+                continue
+
+            day = day_bucket(timestamp_utc)
+
+            item = result.setdefault(
+                day,
+                {
+                    'count': 0,
+                    'total': 0.0,
+                    'minimum': value,
+                    'maximum': value,
+                    'latest': value,
+                    'latest_timestamp': timestamp_utc,
+                },
+            )
+
+            item['count'] += 1
+            item['total'] += value
+            item['minimum'] = min(item['minimum'], value)
+            item['maximum'] = max(item['maximum'], value)
+
+            if timestamp_utc >= item['latest_timestamp']:
+                item['latest'] = value
+                item['latest_timestamp'] = timestamp_utc
+
+        for item in result.values():
+            item['average'] = (
+                item['total'] / item['count']
+                if item['count']
+                else None
+            )
+
+        return result
+
+    def overlay_min_max(sensor_key, min_field=None, max_field=None):
+        for day, item in sensor_daily(sensor_key).items():
+            record = days.setdefault(day, {})
+
+            if min_field:
+                record[min_field] = item['minimum']
+
+            if max_field:
+                record[max_field] = item['maximum']
+
+    def overlay_average(sensor_key, average_field, count_field):
+        for day, item in sensor_daily(sensor_key).items():
+            record = days.setdefault(day, {})
+
+            record[average_field] = item['average']
+            record[count_field] = item['count']
+
+    # Physical weather extrema.
+    overlay_min_max(
+        (0, 'th0temp'),
+        min_field='temp_min_c',
+        max_field='temp_max_c',
+    )
+
+    overlay_min_max(
+        (0, 'thb0seapress'),
+        min_field='pressure_min_hpa',
+        max_field='pressure_max_hpa',
+    )
+
+    overlay_min_max(
+        (0, 'rain0rate'),
+        max_field='rain_max_mm_h',
+    )
+
+    overlay_min_max(
+        (0, 'wind0wind'),
+        max_field='wind_gust_mph',
+    )
+
+    overlay_min_max(
+        (0, 'th0hum'),
+        min_field='humidity_min',
+        max_field='humidity_max',
+    )
+
+    overlay_min_max(
+        (0, 'sol0rad'),
+        max_field='solar_max_wm2',
+    )
+
+    overlay_min_max(
+        (0, 'uv0index'),
+        max_field='uv_max',
+    )
+
+    # Physical weather averages and counts.
+    overlay_average(
+        (0, 'thb0temp'),
+        'indoor_temp_avg_c',
+        'indoor_temp_avg_c_count',
+    )
+
+    overlay_average(
+        (0, 't3temp'),
+        'ground_temp_avg_c',
+        'ground_temp_avg_c_count',
+    )
+
+    overlay_average(
+        (0, 'th10hum'),
+        'soil_wetness_avg_cbar',
+        'soil_wetness_avg_cbar_count',
+    )
+
+    overlay_average(
+        (0, 'th10temp'),
+        'soil_temp_avg_c',
+        'soil_temp_avg_c_count',
+    )
+
+    overlay_average(
+        (0, 'th11temp'),
+        'greenhouse_temp_avg_c',
+        'greenhouse_temp_avg_c_count',
+    )
+
+    tables = {
+        row[0]
+        for row in c.execute(
+            '''
+            SELECT name
+            FROM sqlite_master
+            WHERE type='table'
+            '''
+        )
+    }
+
+    # Derived weather extrema. These fields are present only for periods
+    # collected after derived-weather SQLite ingestion was enabled.
+    if 'derived_weather_observation' in tables:
+        rows = c.execute(
+            '''
+            SELECT
+                timestamp_utc,
+                dew_point_c,
+                heat_index_c,
+                wind_chill_c
+            FROM derived_weather_observation
+            WHERE timestamp_utc>=?
+              AND timestamp_utc<=?
+            ORDER BY timestamp_utc
+            ''',
+            (
+                first_epoch,
+                now,
+            ),
+        )
+
+        for (
+            timestamp_utc,
+            dew_point_c,
+            heat_index_c,
+            wind_chill_c,
+        ) in rows:
+            day = day_bucket(timestamp_utc)
+            record = days.setdefault(day, {})
+
+            if finite(dew_point_c):
+                if (
+                    'dew_min_c' not in record
+                    or dew_point_c < record['dew_min_c']
+                ):
+                    record['dew_min_c'] = dew_point_c
+
+                if (
+                    'dew_max_c' not in record
+                    or dew_point_c > record['dew_max_c']
+                ):
+                    record['dew_max_c'] = dew_point_c
+
+            if finite(heat_index_c):
+                if (
+                    'heat_index_max_c' not in record
+                    or heat_index_c > record['heat_index_max_c']
+                ):
+                    record['heat_index_max_c'] = heat_index_c
+
+            if finite(wind_chill_c):
+                if (
+                    'wind_chill_min_c' not in record
+                    or wind_chill_c < record['wind_chill_min_c']
+                ):
+                    record['wind_chill_min_c'] = wind_chill_c
+
+    # PRO2 health averages, counts, latest uptime and signal extrema.
+    if 'meteobridge_health' in tables:
+        health_fields = (
+            (
+                'cpu_load_percent',
+                'cpu_load_avg',
+                'cpu_load_avg_count',
+            ),
+            (
+                'storage_usage_percent',
+                'storage_usage_avg',
+                'storage_usage_avg_count',
+            ),
+            (
+                'ram_usage_percent',
+                'ram_usage_avg',
+                'ram_usage_avg_count',
+            ),
+            (
+                'power_consumption_w',
+                'power_consumption_avg',
+                'power_consumption_avg_count',
+            ),
+            (
+                'process_count',
+                'process_count_avg',
+                'process_count_avg_count',
+            ),
+            (
+                'data_age_seconds',
+                'data_age_avg',
+                'data_age_avg_count',
+            ),
+            (
+                'voltage_v',
+                'voltage_avg',
+                'voltage_avg_count',
+            ),
+            (
+                'current_a',
+                'current_avg',
+                'current_avg_count',
+            ),
+            (
+                'base_board_temperature_c',
+                'base_board_temp_avg_c',
+                'base_board_temp_avg_c_count',
+            ),
+            (
+                'rf_board_temperature_c',
+                'rf_board_temp_avg_c',
+                'rf_board_temp_avg_c_count',
+            ),
+        )
+
+        health_rows = list(
+            c.execute(
+                '''
+                SELECT
+                    timestamp_utc,
+                    cpu_load_percent,
+                    uptime_hours,
+                    storage_usage_percent,
+                    ram_usage_percent,
+                    power_consumption_w,
+                    voltage_v,
+                    current_a,
+                    process_count,
+                    data_age_seconds,
+                    signal_min_db,
+                    signal_max_db,
+                    base_board_temperature_c,
+                    rf_board_temperature_c
+                FROM meteobridge_health
+                WHERE timestamp_utc>=?
+                  AND timestamp_utc<=?
+                ORDER BY timestamp_utc
+                ''',
+                (
+                    first_epoch,
+                    now,
+                ),
+            )
+        )
+
+        column_names = (
+            'timestamp_utc',
+            'cpu_load_percent',
+            'uptime_hours',
+            'storage_usage_percent',
+            'ram_usage_percent',
+            'power_consumption_w',
+            'voltage_v',
+            'current_a',
+            'process_count',
+            'data_age_seconds',
+            'signal_min_db',
+            'signal_max_db',
+            'base_board_temperature_c',
+            'rf_board_temperature_c',
+        )
+
+        by_day = {}
+
+        for row in health_rows:
+            item = dict(zip(column_names, row))
+            day = day_bucket(item['timestamp_utc'])
+
+            state = by_day.setdefault(
+                day,
+                {
+                    'values': {
+                        sqlite_field: []
+                        for sqlite_field, _, _ in health_fields
+                    },
+                    'uptime_last': None,
+                    'uptime_timestamp': None,
+                    'signal_min': None,
+                    'signal_max': None,
+                },
+            )
+
+            for sqlite_field, _, _ in health_fields:
+                value = item.get(sqlite_field)
+
+                if finite(value):
+                    state['values'][sqlite_field].append(value)
+
+            uptime = item.get('uptime_hours')
+
+            if finite(uptime):
+                if (
+                    state['uptime_timestamp'] is None
+                    or item['timestamp_utc']
+                    >= state['uptime_timestamp']
+                ):
+                    state['uptime_last'] = uptime
+                    state['uptime_timestamp'] = item['timestamp_utc']
+
+            signal_min = item.get('signal_min_db')
+
+            if finite(signal_min):
+                if (
+                    state['signal_min'] is None
+                    or signal_min < state['signal_min']
+                ):
+                    state['signal_min'] = signal_min
+
+            signal_max = item.get('signal_max_db')
+
+            if finite(signal_max):
+                if (
+                    state['signal_max'] is None
+                    or signal_max > state['signal_max']
+                ):
+                    state['signal_max'] = signal_max
+
+        for day, state in by_day.items():
+            record = days.setdefault(day, {})
+
+            for (
+                sqlite_field,
+                average_field,
+                count_field,
+            ) in health_fields:
+                values = state['values'][sqlite_field]
+
+                if values:
+                    record[average_field] = (
+                        sum(values) / len(values)
+                    )
+                    record[count_field] = len(values)
+
+            if state['uptime_last'] is not None:
+                record['uptime_last'] = state['uptime_last']
+
+            if state['signal_min'] is not None:
+                record['signal_min'] = state['signal_min']
+
+            if state['signal_max'] is not None:
+                record['signal_max'] = state['signal_max']
+
+    # Daily cumulative values. Rainfall comes only from the verified
+    # daily Meteobridge accumulation, never from rain-rate integration.
+    if 'weather_daily' in tables:
+        rows = c.execute(
+            '''
+            SELECT
+                day_utc,
+                rain_today_mm,
+                wind_gust_max_today_mph,
+                sunshine_hours_today
+            FROM weather_daily
+            WHERE day_utc>=?
+              AND day_utc<=?
+            ORDER BY day_utc
+            ''',
+            (
+                first_day.isoformat(),
+                today.isoformat(),
+            ),
+        )
+
+        for (
+            day,
+            rain_today_mm,
+            wind_gust_max_today_mph,
+            sunshine_hours_today,
+        ) in rows:
+            record = days.setdefault(day, {})
+
+            if finite(rain_today_mm):
+                record['rain_mm'] = rain_today_mm
+
+            if finite(wind_gust_max_today_mph):
+                record['wind_gust_mph'] = (
+                    wind_gust_max_today_mph
+                )
+
+            if finite(sunshine_hours_today):
+                record['sunshine_hours'] = (
+                    sunshine_hours_today
+                )
+
+    # Keep only the configured retention window and ensure stable order.
+    
+    retained = {
+    day: days[day]
+    for day in sorted(days)
+    if first_day.isoformat() <= day <= today.isoformat()
+    }
+
+    # Records through the migration cutoff came from the established legacy
+    # daily pipeline and may contain more complete coverage than the migrated
+    # SQLite data. Preserve those records exactly. SQLite becomes authoritative
+    # for dates after the cutoff.
+    for day, values in legacy_days.items():
+        if (
+            first_day.isoformat() <= day <= legacy_cutoff
+            and day <= today.isoformat()
+        ):
+            retained[day] = dict(values)
+
+    # Enrich completed compatibility records with canonical daily_summary
+    # values. Keep auxiliary PRO2, signal, soil and greenhouse fields from
+    # the richer compatibility record.
+    #
+    # Extrema are replaced only where the primary Davis temperature series
+    # is at least 95% complete. This avoids replacing a better-covered
+    # compatibility extreme with one calculated from a partial day.
+    summary_always_mapping = {
+        'temperature_mean': 'temp_avg_c',
+        'humidity_mean': 'humidity_avg',
+        'dew_point_mean': 'dew_avg_c',
+        'pressure_mean': 'pressure_avg_hpa',
+        'completeness_pct': 'completeness_pct',
+        'quality_flags': 'quality_flags',
+    }
+
+    summary_complete_mapping = {
+        'temperature_min': 'temp_min_c',
+        'temperature_max': 'temp_max_c',
+        'pressure_min': 'pressure_min_hpa',
+        'pressure_max': 'pressure_max_hpa',
+        'solar_max_wm2': 'solar_max_wm2',
+        'uv_max': 'uv_max',
+    }
+
+    summary_rows = c.execute(
+        '''
+        SELECT
+            day,
+            temperature_min,
+            temperature_max,
+            temperature_mean,
+            humidity_mean,
+            dew_point_mean,
+            pressure_min,
+            pressure_max,
+            pressure_mean,
+            rain_mm,
+            solar_max_wm2,
+            uv_max,
+            completeness_pct,
+            quality_flags
+        FROM daily_summary
+        WHERE day>=?
+          AND day<?
+        ORDER BY day
+        ''',
+        (
+            first_day.isoformat(),
+            today.isoformat(),
+        ),
+    )
+
+    summary_columns = (
+        'day',
+        'temperature_min',
+        'temperature_max',
+        'temperature_mean',
+        'humidity_mean',
+        'dew_point_mean',
+        'pressure_min',
+        'pressure_max',
+        'pressure_mean',
+        'rain_mm',
+        'solar_max_wm2',
+        'uv_max',
+        'completeness_pct',
+        'quality_flags',
+    )
+
+    for summary_row in summary_rows:
+        summary = dict(zip(summary_columns, summary_row))
+        day = summary['day']
+
+        # daily_summary does not create new compatibility-only days here.
+        # It enriches days already represented in the retained daily log.
+        record = retained.get(day)
+
+        if not isinstance(record, dict):
+            continue
+
+        for source, target in summary_always_mapping.items():
+            value = summary.get(source)
+
+            if value is not None:
+                record[target] = value
+
+        completeness = summary.get('completeness_pct')
+
+        if (
+            finite(completeness)
+            and completeness >= 95.0
+        ):
+            for source, target in summary_complete_mapping.items():
+                value = summary.get(source)
+
+                if value is not None:
+                    record[target] = value
+
+        # Only a finalised, authoritative weather_daily value is stored in
+        # daily_summary.rain_mm. Never infer daily rainfall from rain rate.
+        rain_mm = summary.get('rain_mm')
+
+        if finite(rain_mm):
+            record['rain_mm'] = rain_mm
+
+    retained = {
+        day: retained[day]
+        for day in sorted(retained)
+    }
+
+    return {'days': retained}
+
+
+def history_data(c, daily_log, now, history_days=30):
+    """
+    Build weather_station_history.json from SQLite-derived data.
+
+    The daily section contains the most recent completed days from the
+    canonical daily log. Year-to-date records come directly from validated
+    Davis observations in sensor_observation.
+    """
+
+    today = dt.datetime.fromtimestamp(now, UTC).date()
+    current_year = today.year
+
+    days = daily_log.get('days', {}) if isinstance(daily_log, dict) else {}
+    completed_days = []
+
+    # daily_summary is authoritative for completed-day canonical weather
+    # statistics. The daily log remains the compatibility source for richer
+    # auxiliary history such as CPU, signal, soil, greenhouse and PRO2 data.
+    #
+    # Core extrema are replaced only when the primary Davis temperature
+    # series is at least 95% complete. This avoids replacing a more complete
+    # compatibility extreme with an extreme calculated from a partial day.
+    always_mapping = {
+        'temperature_mean': 'temp_avg_c',
+        'humidity_mean': 'humidity_avg',
+        'dew_point_mean': 'dew_avg_c',
+        'pressure_mean': 'pressure_avg_hpa',
+        'completeness_pct': 'completeness_pct',
+        'quality_flags': 'quality_flags',
+    }
+
+    complete_mapping = {
+        'temperature_min': 'temp_min_c',
+        'temperature_max': 'temp_max_c',
+        'pressure_min': 'pressure_min_hpa',
+        'pressure_max': 'pressure_max_hpa',
+        'solar_max_wm2': 'solar_max_wm2',
+        'uv_max': 'uv_max',
+    }
+
+    if isinstance(days, dict):
+        for day in sorted(days):
+            if day >= today.isoformat():
+                continue
+
+            values = days.get(day)
+
+            if not isinstance(values, dict):
+                continue
+
+            merged = dict(values)
+
+            summary = c.execute(
+                '''
+                SELECT
+                    temperature_min,
+                    temperature_max,
+                    temperature_mean,
+                    humidity_mean,
+                    dew_point_mean,
+                    pressure_min,
+                    pressure_max,
+                    pressure_mean,
+                    rain_mm,
+                    solar_max_wm2,
+                    uv_max,
+                    completeness_pct,
+                    quality_flags
+                FROM daily_summary
+                WHERE day=?
+                ''',
+                (day,),
+            ).fetchone()
+
+            if summary:
+                columns = (
+                    'temperature_min',
+                    'temperature_max',
+                    'temperature_mean',
+                    'humidity_mean',
+                    'dew_point_mean',
+                    'pressure_min',
+                    'pressure_max',
+                    'pressure_mean',
+                    'rain_mm',
+                    'solar_max_wm2',
+                    'uv_max',
+                    'completeness_pct',
+                    'quality_flags',
+                )
+
+                summary = dict(zip(columns, summary))
+
+                for source, target in always_mapping.items():
+                    value = summary.get(source)
+
+                    if value is not None:
+                        merged[target] = value
+
+                completeness = summary.get(
+                    'completeness_pct'
+                )
+
+                if (
+                    finite(completeness)
+                    and completeness >= 95.0
+                ):
+                    for source, target in complete_mapping.items():
+                        value = summary.get(source)
+
+                        if value is not None:
+                            merged[target] = value
+
+                # Rain only overrides compatibility history when the nightly
+                # finaliser has an authoritative weather_daily value.
+                rain_mm = summary.get('rain_mm')
+
+                if finite(rain_mm):
+                    merged['rain_mm'] = rain_mm
+
+            completed_days.append({
+                'date': day,
+                **merged,
+            })
+
+    completed_days = completed_days[-history_days:]
+
+    year_start = int(
+        dt.datetime(
+            current_year,
+            1,
+            1,
+            tzinfo=UTC,
+        ).timestamp()
+    )
+
+    next_year_start = int(
+        dt.datetime(
+            current_year + 1,
+            1,
+            1,
+            tzinfo=UTC,
+        ).timestamp()
+    )
+
+    def record(code, lower, upper, descending):
+        direction = 'DESC' if descending else 'ASC'
+
+        row = c.execute(
+            f'''
+            SELECT
+                so.value,
+                so.timestamp_utc
+            FROM sensor_observation so
+            JOIN sensor s
+              ON s.id=so.sensor_id
+            WHERE s.station_id=0
+              AND s.code=?
+              AND so.timestamp_utc>=?
+              AND so.timestamp_utc<?
+              AND so.value BETWEEN ? AND ?
+            ORDER BY
+                so.value {direction},
+                so.timestamp_utc ASC
+            LIMIT 1
+            ''',
+            (
+                code,
+                year_start,
+                next_year_start,
+                lower,
+                upper,
+            ),
+        ).fetchone()
+
+        if not row:
+            return None
+
+        value, timestamp_utc = row
+
+        if not finite(value):
+            return None
+
+        return {
+            'value': round(value, 1),
+            'when': iso(timestamp_utc),
+        }
+
+    record_specs = (
+        ('temp_max_c', 'th0temp', -40.0, 60.0, True),
+        ('temp_min_c', 'th0temp', -40.0, 60.0, False),
+        ('pressure_max_hpa', 'thb0seapress', 850.0, 1100.0, True),
+        ('pressure_min_hpa', 'thb0seapress', 850.0, 1100.0, False),
+    )
+
+    year_records = {}
+
+    for name, code, lower, upper, descending in record_specs:
+        value = record(
+            code,
+            lower,
+            upper,
+            descending,
+        )
+
+        if value is not None:
+            year_records[name] = value
+
+    result = {
+        'source': 'sqlite-v3',
+        'updated': iso(now),
+    }
+
+    if completed_days:
+        result['daily'] = completed_days
+
+    if year_records:
+        result['year_records'] = year_records
+
+    return result
+
+
+def one_hour_changes(c, catalogue, now):
+    result = {
+        'temp_change_1h_c': None,
+        'humidity_change_1h': None,
+        'pressure_change_1h_hpa': None,
+    }
+
+    measurements = {
+        'temp_change_1h_c': (0, 'th0temp'),
+        'humidity_change_1h': (0, 'th0hum'),
+        'pressure_change_1h_hpa': (0, 'thb0seapress'),
+    }
+
+    target = now - 3600
+
+    for field, sensor_key in measurements.items():
+        sensor_id = catalogue.get(sensor_key)
+        if sensor_id is None:
+            continue
+
+        current = c.execute(
+            '''
+            SELECT timestamp_utc, value
+            FROM sensor_observation
+            WHERE sensor_id=?
+              AND value IS NOT NULL
+            ORDER BY timestamp_utc DESC
+            LIMIT 1
+            ''',
+            (sensor_id,),
+        ).fetchone()
+
+        previous = c.execute(
+            '''
+            SELECT timestamp_utc, value
+            FROM sensor_observation
+            WHERE sensor_id=?
+              AND value IS NOT NULL
+              AND timestamp_utc <= ?
+            ORDER BY timestamp_utc DESC
+            LIMIT 1
+            ''',
+            (sensor_id, target),
+        ).fetchone()
+
+        if not current or not previous:
+            continue
+
+        # Current observation must still represent live conditions.
+        if now - current[0] > 300:
+            continue
+
+        # Don't compare against an observation wildly older than one hour.
+        if target - previous[0] > 600:
+            continue
+
+        result[field] = round(current[1] - previous[1], 2)
+
+    return result
+
+def main():
+ p=argparse.ArgumentParser(description=__doc__)
+ p.add_argument('--db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather.db'))
+ p.add_argument('--out-dir',type=Path,default=Path('/mnt/weathercam/logs/sqlite-published'))
+ p.add_argument('--minutes',type=int,default=90)
+ p.add_argument('--stale-seconds',type=int,default=300)
+ p.add_argument('--now',type=int,help='Testing only: Unix UTC now')
+ a=p.parse_args()
+ if not a.db.is_file():p.error('Database not found')
+ if not 5<=a.minutes<=1440 or not 60<=a.stale_seconds<=86400:p.error('Invalid retention/stale threshold')
+ c=connect_ro(a.db)
+ try:
+  if c.execute('PRAGMA user_version').fetchone()[0]!=3:raise RuntimeError('Expected schema v3')
+  ids,catalogue=sensor_ids(c,CURRENT);minute_ids,_=sensor_ids(c,MINUTE_FIELDS)
+  now=a.now or int(dt.datetime.now(UTC).timestamp())
+  current,latest=latest_values(c,ids,now,a.stale_seconds)
+  updated=iso(latest) if latest else None
+  core={**current,'updated':updated,'source':'sqlite-v3'}
+  # Explicit compatibility placeholders. These cannot be fabricated from current canonical rows.
+  aux=aux_values(c,now,a.stale_seconds)
+  trends = one_hour_changes(c, catalogue, now)
+  compat={**core,'dew_point_c':aux.get('dew_point_c'),'heat_index_c':aux.get('heat_index_c'),'wet_bulb_c':aux.get('wet_bulb_c'),'wind_chill_c':aux.get('wind_chill_c'),
+    'wind_gust_max_today_mph':aux.get('wind_gust_max_today_mph'),'rain_today_mm':aux.get('rain_today_mm'),'sunshine_hours_today':aux.get('sunshine_hours_today'),
+    'lightning_strikes_today':aux.get('lightning_strikes_today'),'lightning_distance':aux.get('lightning_distance'),'lightning_energy':aux.get('lightning_energy'),
+    'cpu_load_percent':aux.get('cpu_load_percent'),'bridge_uptime_hours':aux.get('bridge_uptime_hours'),'storage_usage_percent':aux.get('storage_usage_percent'),
+    'ram_usage_percent':aux.get('ram_usage_percent'),'power_consumption_w':aux.get('power_consumption_w'),'process_count':aux.get('process_count'),
+    'bridge_data_age_s':aux.get('bridge_data_age_s'),'voltage_v':aux.get('voltage_v'),'current_a':aux.get('current_a'),'signal_min':aux.get('signal_min'),
+    'signal_max':aux.get('signal_max'),'signal_day_min':aux.get('signal_day_min'),'signal_day_max':aux.get('signal_day_max'),
+    'base_board_temperature_c':aux.get('base_board_temperature_c'),'rf_board_temperature_c':aux.get('rf_board_temperature_c')}
+    
+  compat.update(trends)
+    
+  stations={'updated':iso(now),'stations':station_status(c,catalogue,now,a.stale_seconds)}
+  samples=minute_series(c,minute_ids,now,a.minutes)
+  minute={
+      'source':'sqlite-v3',
+      'updated':iso(now),
+      'samples':samples,
+  }
+  series_samples = series_data(c, catalogue, now)
+
+  series = {
+      'source':'sqlite-v3',
+      'updated':iso(now),
+      'samples':series_samples,
+  }
+  daily_log = daily_log_data(
+      c,
+      catalogue,
+      now,
+  )
+  daily_log = {
+      'source':'sqlite-v3',
+      'updated':iso(now),
+      **daily_log,
+  }
+  history = history_data(
+      c,
+      daily_log,
+      now,
+  )
+  # weather-live mirrors compatible current fields; browser receives only generated data.
+  atomic_json(a.out_dir/'weather-live.json',compat)
+  atomic_json(a.out_dir/'weather_live.json',compat)
+  atomic_json(a.out_dir/'weather_station.json',compat)
+  atomic_json(a.out_dir/'weather-stations.json',stations)
+  atomic_json(a.out_dir/'weather_station_minute.json',minute)
+  atomic_json(a.out_dir/'weather_station_series.json',series)
+  atomic_json(
+    a.out_dir/'weather_station_daily_log.json',
+    daily_log,
+  )
+  atomic_json(
+    a.out_dir/'weather_station_history.json',
+    history,
+  )
+  print('Published from read-only SQLite:',a.db)
+  print('Output directory:',a.out_dir)
+  print('Current updated:',updated,'minute samples:',len(samples),'per-sensor stale threshold:',a.stale_seconds)
+  for st in stations['stations']:print(f"  station {st['station_id']} online={st['online']} last={st['last_observation']}")
+ finally:c.close()
+if __name__=='__main__':main()

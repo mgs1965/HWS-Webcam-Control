@@ -339,6 +339,34 @@ function renderHealthSummary(){
    value+=' · last '+when(item.last_observation);
   }
   appendDetail($('bridgeSensors'),name,value);
+
+  const fields=item.fields||{};
+  const fieldNames={
+   temperature:'Temperature',
+   humidity:'Humidity',
+   pressure:'Pressure',
+   wind:'Wind',
+   rain:'Rain',
+   solar:'Solar',
+   uv:'UV',
+   lightning:'Lightning'
+  };
+
+  for(const [field,health] of Object.entries(fields)){
+   if(!health||health.online!==false)continue;
+
+   let detail='Not reporting';
+
+   if(health.last_observation){
+    detail+=' · last '+when(health.last_observation);
+   }
+
+   appendDetail(
+    $('bridgeSensors'),
+    '  '+(fieldNames[field]||field),
+    detail
+   );
+  }
  }
  for(const check of B.checks||[])appendDetail($('bridgeSensors'),check.name,check.detail+' ('+check.status+')');
  for(const sensor of D.sensors||[])appendDetail($('bridgeSensors'),'Sensor warning',sensor);

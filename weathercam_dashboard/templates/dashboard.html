@@ -301,7 +301,45 @@ function renderHealthSummary(){
  const events=$('webcamEvents');if(!allEvents.length)events.textContent='No recent events';for(const event of allEvents.slice(0,5))appendDetail(events,when(event.time),event.severity+': '+event.message);
  const activity=$('healthActivity'),history=D.history||{};for(const [name,flags] of Object.entries(history)){const row=document.createElement('div'),label=document.createElement('span'),bar=document.createElement('div'),recorded=flags.filter(Boolean).length;row.style.cssText='display:flex;align-items:center;gap:8px;padding:3px 0';label.className='muted';label.style.width='70px';label.textContent=name;bar.style.cssText='display:flex;gap:1px;flex:1';bar.setAttribute('role','img');bar.setAttribute('aria-label',name+': '+recorded+' of '+flags.length+' half-hour periods with data');flags.forEach(v=>{const block=document.createElement('i');block.style.cssText='flex:1;height:14px;border-radius:2px;background:'+(v?'#3ba55d':'#d04a4a');bar.append(block)});row.append(label,bar);activity.append(row)}if(Object.keys(history).length){const note=document.createElement('div');note.className='muted';note.textContent='Each block is 30 minutes, oldest on the left. Green = data received, red = gap.';activity.append(note)}else activity.textContent='Activity history unavailable';
  renderStorage();
- details('bridgeStatus',[['Station status',station],['Last reading',when(W.updated)],['Source',W.source],['Data age',W.bridge_data_age_s==null?null:fmt(W.bridge_data_age_s,' s',0)],['Message',S.message]]);
+ const completedDays=((D.weather_history||{}).daily||[]);
+ const lastCompleted=completedDays.length?completedDays[completedDays.length-1]:null;
+ const dailyQuality=lastCompleted
+  ?(Number(lastCompleted.completeness_pct)<95
+    ?'Partial observation'
+    :Number(lastCompleted.completeness_pct)<100
+      ?'Accepted, minor gaps'
+      :'Complete')
+  :null;
+ const dailyCollection=lastCompleted&&(Number(lastCompleted.quality_flags||0)&67108864)
+  ?'Live minute aggregates'
+  :null;
+ details('bridgeStatus',[
+  ['Station status',station],
+  ['Last reading',when(W.updated)],
+  ['Source',W.source],
+  ['Data age',W.bridge_data_age_s==null?null:fmt(W.bridge_data_age_s,' s',0)],
+  ['Latest completed day',lastCompleted?.date],
+  ['Daily completeness',lastCompleted?.completeness_pct==null?null:fmt(lastCompleted.completeness_pct,'%',1)],
+  ['Daily quality',dailyQuality],
+  ['Collection',dailyCollection],
+  ['Daily rainfall',lastCompleted?.rain_mm==null?'Unresolved':fmt(lastCompleted.rain_mm,' mm',1)],
+  ['Message',S.message]
+ ]);
+ const stationNames={
+  0:'Davis VP2 Plus',
+  1:'Ecowitt Wittboy',
+  2:'WeatherFlow Tempest'
+ };
+ const stationData=D.weather_stations||{};
+ for(const item of stationData.stations||[]){
+  const id=Number(item.station_id);
+  const name=stationNames[id]||`Weather station ${safe(item.station_id)}`;
+  let value=item.online===true?'Online':item.online===false?'Offline':'Unknown';
+  if(item.online===false&&item.last_observation){
+   value+=' · last '+when(item.last_observation);
+  }
+  appendDetail($('bridgeSensors'),name,value);
+ }
  for(const check of B.checks||[])appendDetail($('bridgeSensors'),check.name,check.detail+' ('+check.status+')');
  for(const sensor of D.sensors||[])appendDetail($('bridgeSensors'),'Sensor warning',sensor);
  details('bridgeReadings',[['Temperature',fmt(W.temperature_c,' °C')],['Indoor temperature',fmt(W.indoor_temperature_c,' °C')],['Humidity',fmt(W.humidity_percent,'%',0)],['Pressure',fmt(W.pressure_hpa,' mb')],['Wind',fmt(W.wind_speed_mph,' mph')],['Rain rate',fmt(W.rain_rate_mm_h,' mm/h')],['CPU load',fmt(W.cpu_load_percent,'%')],['Uptime',fmt(W.bridge_uptime_hours,' h')],['Storage usage',fmt(W.storage_usage_percent,'%')],['RAM usage',fmt(W.ram_usage_percent,'%')],['Power',fmt(W.power_consumption_w,' W',2)],['Processes',fmt(W.process_count,'',0)],['Voltage',fmt(W.voltage_v,' V',2)],['Current',fmt(W.current_a,' A',3)],['Signal minimum',fmt(W.signal_min,' dB',0)],['Signal maximum',fmt(W.signal_max,' dB',0)],['Base board temperature',fmt(W.base_board_temperature_c,' °C')],['RF board temperature',fmt(W.rf_board_temperature_c,' °C')]]);

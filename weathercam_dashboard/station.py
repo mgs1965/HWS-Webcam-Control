@@ -15,6 +15,15 @@ def weather_local_daily():
  data=jsonfile(path)
  days=data.get('days') if isinstance(data,dict) else None
  return {str(d)[:10]:v for d,v in days.items() if isinstance(v,dict)} if isinstance(days,dict) else {}
+def weather_stations():
+ data=jsonfile(LD/'weather-stations.json')
+ if not isinstance(data,dict):return None
+ stations=data.get('stations')
+ if not isinstance(stations,list):return None
+ return {
+  'updated':data.get('updated'),
+  'stations':[s for s in stations if isinstance(s,dict)]
+ }
 def weather_sample_value(row,key):
  # Earlier releases stored the same raw station readings under incorrect unit names.
  legacy={'soil_wetness_cbar':'soil_moisture_percent','bridge_uptime_hours':'uptime_seconds'}

@@ -1,3 +1,6 @@
+#### V2026.12.04.07
+- Graphs page: new Stations tab overlays Davis, Wittboy and Tempest (temperature, humidity, pressure, wind, gust, rain rate, solar, UV) from a new weather_stations_compare.json feed written by the SQLite publisher
+
 #### V2026.12.04.06
 - Installer no longer installs or starts a second collector or publisher; only refreshes the QC and daily-summary scripts and units, and ships the collector and publisher sources for reference
 

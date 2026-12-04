@@ -5,6 +5,7 @@ Reads harpenden_weather.db using SQLite mode=ro and writes generated JSON only.
 Never contacts Meteobridge and never modifies SQLite. Initial release generates:
   weather-live.json          latest Davis canonical readings
   weather-stations.json      availability/latest observation for all 3 stations
+  weather_stations_compare.json 24h and 7d per-station series for overlay graphs
   weather_station.json       backwards-compatible current-weather subset
   weather_station_minute.json 90-minute Davis rolling series used by dashboard
 
@@ -1237,6 +1238,36 @@ def one_hour_changes(c, catalogue, now):
 
     return result
 
+# Same quantity from each station: field -> (aggregate, codes for stations 0,1,2).
+COMPARE_FIELDS={
+ 'temperature_c':('AVG',('th0temp','th1!0temp','th2!0temp')),
+ 'humidity_percent':('AVG',('th0hum','th1!0hum','th2!0hum')),
+ 'pressure_hpa':('AVG',('thb0seapress','thb1!0seapress','thb2!0seapress')),
+ 'wind_speed_mph':('AVG',('wind0avgwind','wind1avgwind','wind2!0avgwind')),
+ 'wind_gust_mph':('MAX',('wind0wind','wind1wind','wind2!0wind')),
+ 'rain_rate_mm_h':('MAX',('rain0rate','rain1!0rate','rain2!0rate')),
+ 'solar_radiation_wm2':('AVG',('sol0rad','sol1!0rad','sol2!0rad')),
+ 'uv_index':('AVG',('uv0index','uv1!0index','uv2!0index')),
+}
+COMPARE_PERIODS={'24h':(24*3600,300),'7d':(7*24*3600,3600)}
+def compare_data(c,catalogue,now):
+ """Per-station series on a shared time axis, so stations can be overlaid on one graph."""
+ periods={}
+ for name,(span,step) in COMPARE_PERIODS.items():
+  first=((now-span)//step)*step;last=(now//step)*step
+  times=list(range(first,last+1,step))
+  out={'t':[iso(t+step-1 if t+step-1<=now else now) for t in times]}
+  for field,(agg,codes) in COMPARE_FIELDS.items():
+   for st,code in enumerate(codes):
+    values=[None]*len(times);sid=catalogue.get((st,code))
+    if sid is not None:
+     for bucket,value in c.execute('SELECT (timestamp_utc/?)*?,%s(value) FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? AND value IS NOT NULL GROUP BY 1'%agg,(step,step,sid,first,now)):
+      i=(bucket-first)//step
+      if 0<=i<len(values) and finite(value):values[i]=round(value,2)
+    out['%s_%d'%(field,st)]=values
+  periods[name]=out
+ return {'source':'sqlite-v3','updated':iso(now),'stations':[{'station_id':k,'name':v} for k,v in STATION_NAMES.items()],'periods':periods}
+
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('--db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather.db'))
@@ -1387,6 +1418,7 @@ def main():
   atomic_json(a.out_dir/'weather_live.json',compat)
   atomic_json(a.out_dir/'weather_station.json',compat)
   atomic_json(a.out_dir/'weather-stations.json',stations)
+  atomic_json(a.out_dir/'weather_stations_compare.json',compare_data(c,catalogue,now))
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)

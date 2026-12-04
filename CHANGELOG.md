@@ -1,3 +1,6 @@
+#### V2026.12.04.06
+- Installer no longer installs or starts a second collector or publisher; only refreshes the QC and daily-summary scripts and units, and ships the collector and publisher sources for reference
+
 #### V2026.12.04.05
 - Ship the SQLite v3 weather backend: collector, JSON publisher, nightly summary and QC scripts and schema are now in the release, and install.sh installs their scripts and systemd units (replaces the stale meteobridge-direct-v3 unit)
 

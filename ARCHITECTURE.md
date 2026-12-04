@@ -1,4 +1,4 @@
-# V2026.12.04.05 Architecture
+# V2026.12.04.06 Architecture
 
 ## Runtime assembly
 
@@ -24,7 +24,7 @@ Weather, rainfall-rate and Meteobridge health trend charts use detailed samples 
 
 ## Release and deployment
 
-`version.py` is the release identity source for V2026.12.04.05 and telemetry schema v4. `manifest.json` records the release baseline, package filename and file inventory. `verify.py` checks the release identity, telemetry contract, dashboard payload structure and regression guards. The installer deploys to `/mnt/weathercam/app/releases/HarpendenWeatherCamera-V2026.12.04.05`, records a rollback target, and installs the camera unit only when no existing unit is registered.
+`version.py` is the release identity source for V2026.12.04.06 and telemetry schema v4. `manifest.json` records the release baseline, package filename and file inventory. `verify.py` checks the release identity, telemetry contract, dashboard payload structure and regression guards. The installer deploys to `/mnt/weathercam/app/releases/HarpendenWeatherCamera-V2026.12.04.06`, records a rollback target, and installs the camera unit only when no existing unit is registered.
 
 ## Operations tooling
 
@@ -93,9 +93,9 @@ Credentials must not be stored in the Git repository.
 
 The collector is operated by:
 
-    systemd/weathercam-meteobridge-collector.service
+    /mnt/weathercam/weather/weather_collector.py (live Pi deployment of meteobridge/tools/weather_collector_v3_3.py, run by meteobridge-direct-v3.service)
 
-The JSON publisher, nightly summary finaliser and quality check run from `weathercam-weather-publisher.timer`, `weathercam-daily-summary.timer` and `weathercam-weather-qc.timer`. `install.sh` copies the scripts from `meteobridge/tools/` to `/mnt/weathercam/weather/` and starts these units only when `/mnt/weathercam/data/harpenden_weather.db` exists.
+The release ships the collector and JSON publisher sources under `meteobridge/tools/` for reference but `install.sh` does not install or start them. It only refreshes `weather_qc.py` and `finalise_daily_summary.py` in `/mnt/weathercam/weather/` (used by the daily-summary and weather-qc timers).
 
 ### SQLite v3
 

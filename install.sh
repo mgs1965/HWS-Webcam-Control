@@ -63,11 +63,8 @@ sudo install -m 0644 "$DEST/systemd/weathercam-daily-summary.service" /etc/syste
 sudo install -m 0644 "$DEST/systemd/weathercam-daily-summary.timer" /etc/systemd/system/weathercam-daily-summary.timer
 sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.service" /etc/systemd/system/weathercam-weather-qc.service
 sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.timer" /etc/systemd/system/weathercam-weather-qc.timer
-sudo install -m 0644 "$DEST/systemd/weathercam-meteobridge-collector.service" /etc/systemd/system/weathercam-meteobridge-collector.service
-sudo install -m 0644 "$DEST/systemd/weathercam-weather-publisher.service" /etc/systemd/system/weathercam-weather-publisher.service
-sudo install -m 0644 "$DEST/systemd/weathercam-weather-publisher.timer" /etc/systemd/system/weathercam-weather-publisher.timer
 sudo mkdir -p /mnt/weathercam/weather
-for script in weather_collector_v3_3.py sqlite_weather_json_publisher_v1_2.py weather_qc.py finalise_daily_summary.py; do
+for script in weather_qc.py finalise_daily_summary.py; do
   sudo install -m 0644 "$DEST/meteobridge/tools/$script" "/mnt/weathercam/weather/$script"
 done
 sudo install -m 0644 "$DEST/meteobridge/meteobridge-schema-v3.sql" /mnt/weathercam/weather/meteobridge-schema-v3.sql
@@ -108,13 +105,6 @@ if sudo grep -Eq '^HWS_DIGEST=1$' /etc/weathercam/dashboard.env; then
   sudo systemctl enable --now weathercam-digest.timer
 else
   echo "Weekly digest not enabled: add HWS_DIGEST=1 to /etc/weathercam/dashboard.env, then run: sudo systemctl enable --now weathercam-digest.timer"
-fi
-if [ -f /mnt/weathercam/data/harpenden_weather.db ]; then
-  sudo systemctl enable --now weathercam-weather-publisher.timer weathercam-daily-summary.timer weathercam-weather-qc.timer
-  sudo systemctl enable weathercam-meteobridge-collector.service
-  sudo systemctl restart weathercam-meteobridge-collector.service
-else
-  echo "SQLite weather backend not started: create /mnt/weathercam/data/harpenden_weather.db from /mnt/weathercam/weather/meteobridge-schema-v3.sql, then enable weathercam-meteobridge-collector.service and the weathercam-weather-publisher, daily-summary and weather-qc timers."
 fi
 sudo -u mgs /usr/bin/python3 "$BASE/current/weathercam_dashboard/dashboard.py" --import-news-archive
 sudo -u mgs /usr/bin/python3 "$BASE/current/weathercam_dashboard/dashboard.py"

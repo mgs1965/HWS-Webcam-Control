@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.04.11",
+  "release": "V2026.12.04.12",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.04.11.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.04.11",
+  "package": "HWS-Webcam-Control-2026.12.04.12.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.04.12",
   "built": "2026-12-04",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Dashboard keeps up to 6500 days of daily history so all 15 years (2011 onward) appear in graphs and on-this-date stats",
     "Daily history feed also carries ground temperature, so Daily by year and Monthly by year charts use all years",
     "Today in Harpenden and long-term daily statistics now use the full SQLite daily_summary history (2023 onward) via a new weather_daily_history.json feed; redeploy the publisher script to the Pi",
     "Stations graphs: rain accumulated is now estimated from each station's rain rate, because the collector does not write rain totals",

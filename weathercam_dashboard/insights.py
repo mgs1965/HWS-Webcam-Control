@@ -404,7 +404,7 @@ def bucket_series(rows,now,hours,step_minutes):
    vals=[v[field] for v in group if v.get(field) is not None]
    out[field].append(None if not vals else round(max(vals) if how=='max' else min(vals) if how=='min' else vals[-1] if how=='last' else sum(vals)/len(vals),3 if field=='current_a' else 2))
  return out
-DAILY_KEEP=4200
+DAILY_KEEP=6500
 DAILY_EXTRA=('indoor_temp_avg_c','pressure_max_hpa','pressure_min_hpa','wind_gust_mph','temp_avg_c','humidity_max','humidity_min','dew_max_c','dew_min_c','pressure_avg_hpa','wind_avg_mph','wind_chill_min_c','heat_index_max_c','solar_max_wm2','uv_max','sunshine_hours','cpu_load_avg','uptime_last','storage_usage_avg','ram_usage_avg','power_consumption_avg','process_count_avg','data_age_avg','voltage_avg','current_avg','signal_min','signal_max','base_board_temp_avg_c','rf_board_temp_avg_c','ground_temp_avg_c','soil_wetness_avg_cbar','soil_temp_avg_c','greenhouse_temp_avg_c')
 DAILY_GRAPH_FIELDS=(
  ('indoor_temperature_c','indoor_temp_avg_c',None,None),

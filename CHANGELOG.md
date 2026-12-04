@@ -1,3 +1,6 @@
+#### V2026.12.04.12
+- Dashboard keeps up to 6500 days of daily history so all 15 years (2011 onward) appear in graphs and on-this-date stats
+
 #### V2026.12.04.11
 - Daily history feed also carries ground temperature, so Daily by year and Monthly by year charts use all years
 

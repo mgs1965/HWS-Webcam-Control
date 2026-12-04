@@ -23,7 +23,7 @@ LATEST_CODES={'lgt1!0dist','lgt1!0energy','lgt1!0total','lgt2!0dist','lgt2!0ener
 M=[]
 def add(st,code,physical,unit,lo,hi,flags=0):M.append((st,code,physical,unit,lo,hi,flags))
 for code,physical,unit,lo,hi in [
- ('th0temp','th0!0temp','c',-60,60),('th0hum','th0!0hum','percent',0,100),('thb0temp','thb0!0temp','c',-60,60),
+ ('th0temp','th0!0temp','c',-60,60),('th0hum','th0!0hum','percent',0,100),('thb0temp','thb0temp','c',-60,60),
  ('thb0press','thb0!0press','hpa',800,1150),('thb0seapress','thb0!0seapress','hpa',800,1150),
  ('rain0rate','rain0!0rate','mmh',0,500),('rain0total','rain0!0total','mm',0,500),
  ('wind0wind','wind0!0wind','mph',0,250),('wind0avgwind','wind0!0avgwind','mph',0,250),('wind0dir','wind0!0dir','degree',0,360),

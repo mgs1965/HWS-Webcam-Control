@@ -7,7 +7,22 @@
 <div class="s-grid rg"><div class="s-card" id="ratecard"><h2 id="ratetitle">Rain Rate</h2><div id="rate"></div></div>
 <div class="s-card"><h2 id="dtitle">Daily Rainfall</h2><div id="d90"></div></div>
 <div class="s-card"><h2>Monthly totals</h2><div id="months"></div></div>
-<div class="s-card"><h2>Cumulative rainfall by year</h2><div id="cum"></div></div>
+<div class="s-card">
+ <h2>Cumulative rainfall by year</h2>
+
+ <div class="s-tabs">
+  <label for="cum-mode">Calculation:</label>
+  <select class="s-btn" id="cum-mode">
+   <option value="known">Known-only cumulative</option>
+   <option value="complete">Complete-period cumulative</option>
+  </select>
+ </div>
+
+ <p class="muted">Select up to five years to compare:</p>
+ <div id="cum-years" class="s-tabs"></div>
+
+ <div id="cum"></div>
+</div>
 </div>
 <div class="s-card"><h2>Year by year</h2><table class="s-table" id="years"></table></div>
 <div class="s-card"><h2>Wettest days</h2><table class="s-table" id="wet"></table></div>
@@ -17,7 +32,7 @@ const {D,$,has,el,tile}=HWS.page();
 const F=(v,d,u)=>HWS.fmt(v,d,u);
 const G=D.graphs||{},today=HWS.stationDate(),yr=today.slice(0,4),ym=today.slice(0,7);
 const embedded=(G.daily||[]).filter(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.date)).map(r=>({d:r.date,v:r.rain_mm==null?null:Number(r.rain_mm)}));
-let canonical=null,minuteRain=[],active='24h';
+let canonical=null,minuteRain=[],rainTodaySeries=[],liveRainToday=null,active='24h';
 const ranges=[['1h','1 hour'],['24h','24h'],['7d','7d'],['month','Month'],['year','Years']];
 const days=()=>canonical||embedded;
 const known=()=>days().filter(r=>r.v!==null&&Number.isFinite(r.v)&&r.v>=0);
@@ -70,7 +85,29 @@ function show(k){active=k;for(const b of $('tabs').querySelectorAll('button[data
    series=[{name:'Five-minute fallback',color:'#4ea9ff',pts:(g.t||[]).map((t,i)=>[Date.parse(t),(g.rain_rate_mm_h||[])[i]]).filter(p=>Number.isFinite(p[0])&&p[0]>=cutoff&&p[1]!==null&&Number.isFinite(Number(p[1])))}];
   }
   HWS.chart($('rate'),{series,legendFirstOnly:true,unit:' mm/h',dig:1,zero:true,xfmt:t=>new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})});
-  const r=days().find(r=>r.d===today);chartBars($('d90'),r?[r]:[],'Rainfall today');
+  const cutoff=Date.now()-(k==='1h'?3600000:86400000);
+  let todayPoints=rainTodaySeries
+   .filter(r=>r.t>=cutoff)
+   .map(r=>[r.t,r.value]);
+
+  if(!todayPoints.length&&Number.isFinite(liveRainToday)){
+   todayPoints=[[Date.now(),liveRainToday]];
+  }
+
+  HWS.chart($('d90'),{
+   series:[{
+    name:'Observed rainfall today',
+    color:'#4ea9ff',
+    pts:todayPoints,
+    step:true
+   }],
+   unit:' mm',
+   dig:1,
+   zero:true,
+   xfmt:t=>new Date(t).toLocaleTimeString(
+    'en-GB',{hour:'2-digit',minute:'2-digit'}
+   )
+  });
   $('source-note').textContent=minuteRain.length?'Actual minute rain rate; gaps are not joined.':'Five-minute fallback; minute feed unavailable.';
   return;
  }
@@ -91,14 +128,198 @@ function showMonths(){const y=$('year').value,rs=[];
  const box=$('months');box.textContent='';HWS.chart(box,{bars:true,cats:rs.map(r=>new Date(r.d+'-01T12:00:00Z').toLocaleDateString('en-GB',{month:'short'})),series:[{name:'Complete monthly rainfall',color:'#4bd66a',pts:rs.map((r,i)=>[i,r.v]).filter(p=>p[1]!==null)}],unit:' mm',dig:1,zero:true});
  el('p','muted','Only months with all daily rainfall values are plotted. Unknown months are not zero. ',box);
 }
-function showCumulative(){const box=$('cum');box.textContent='';const years=[...new Set(days().map(r=>r.d.slice(0,4)))].sort().slice(-5),colors=['#4ea9ff','#ffd166','#4bd66a','#ff6075','#c792ea'];
+const cumColors=[
+ '#4ea9ff','#ffd166','#4bd66a',
+ '#ff6075','#c792ea'
+];
+
+let selectedCumYears=[];
+
+function cumulativeYears(){
+ return [...new Set(
+  days().map(r=>r.d.slice(0,4))
+ )].sort().reverse();
+}
+
+function refreshCumulativeYears(){
+ const available=cumulativeYears();
+
+ selectedCumYears=selectedCumYears.filter(
+  y=>available.includes(y)
+ );
+
+ if(!selectedCumYears.length){
+  selectedCumYears=available.slice(0,5);
+ }
+
+ const box=$('cum-years');
+ box.textContent='';
+
+ for(const y of available){
+  const label=document.createElement('label');
+  label.style.marginRight='12px';
+
+  const input=document.createElement('input');
+  input.type='checkbox';
+  input.value=y;
+  input.checked=selectedCumYears.includes(y);
+
+  input.addEventListener('change',()=>{
+   if(input.checked){
+    if(selectedCumYears.length>=5){
+     input.checked=false;
+     alert('Select a maximum of five years.');
+     return;
+    }
+    selectedCumYears.push(y);
+   }else{
+    selectedCumYears=selectedCumYears.filter(
+     v=>v!==y
+    );
+   }
+
+   selectedCumYears.sort();
+   showCumulative();
+  });
+
+  label.append(input);
+  label.append(document.createTextNode(' '+y));
+  box.append(label);
+ }
+}
+
+function cumulativeDayIndex(dateString){
+ const d=new Date(dateString+'T00:00:00Z');
+
+ // Align dates after 28 February across leap years.
+ const year=d.getUTCFullYear();
+ const start=Date.UTC(year,0,1);
+
+ let index=Math.round(
+  (d.getTime()-start)/86400000
+ );
+
+ const leap=
+  year%4===0&&(year%100!==0||year%400===0);
+
+ if(!leap && d.getUTCMonth()>=2){
+  index++;
+ }
+
+ return index;
+}
+
+function showCumulative(){
+ const box=$('cum');
+ box.textContent='';
+
+ const mode=$('cum-mode').value;
  const lines=[];
- years.forEach((y,i)=>{const rs=dateRows(y+'-01-01',y===yr?today:y+'-12-31'),pts=[];let total=0;
-  for(let j=0;j<rs.length;j++){if(rs[j].v===null)break;total+=rs[j].v;pts.push([j,total]);}
-  if(pts.length)lines.push({name:y,color:colors[i],pts});
+ const notes=[];
+
+ const selected=selectedCumYears
+  .slice()
+  .sort();
+
+ selected.forEach((y,i)=>{
+  const end=y===yr?today:y+'-12-31';
+  const rs=dateRows(y+'-01-01',end);
+
+  const stats=periodStats(rs);
+
+  let total=0;
+  let segment=[];
+  let segmentNumber=0;
+  let stopped=false;
+
+  function finishSegment(){
+   if(!segment.length)return;
+
+   lines.push({
+    name:y,
+    color:cumColors[i],
+    pts:segment
+   });
+
+   segment=[];
+   segmentNumber++;
+  }
+
+  for(const r of rs){
+   if(r.v===null){
+    finishSegment();
+
+    if(mode==='complete'){
+     stopped=true;
+     break;
+    }
+
+    continue;
+   }
+
+   total+=r.v;
+
+   segment.push([
+    cumulativeDayIndex(r.d),
+    total
+   ]);
+  }
+
+  finishSegment();
+
+  const status=stats.complete
+   ?'complete'
+   :'incomplete';
+
+  notes.push(
+   y+': '+
+   stats.known+'/'+rs.length+
+   ' days known ('+
+   stats.coverage_pct.toFixed(1)+'%), '+
+   status+
+   (stopped?' - line stopped at first gap':'')
+  );
  });
- HWS.chart(box,{series:lines,unit:' mm',dig:0,zero:true,xfmt:x=>new Date(Date.UTC(2001,0,1+Math.round(x))).toLocaleDateString('en-GB',{month:'short'})});
- el('p','muted','Cumulative lines stop at the first unknown day; no missing rainfall is treated as zero.',box);
+
+ if(lines.length){
+  HWS.chart(box,{
+   series:lines,
+   unit:' mm',
+   dig:0,
+   zero:true,
+   xfmt:x=>{
+    const d=new Date(
+     Date.UTC(2000,0,1+Math.round(x))
+    );
+
+    return d.toLocaleDateString(
+     'en-GB',
+     {month:'short'}
+    );
+   }
+  });
+ }else{
+  box.textContent=
+   'No cumulative rainfall data available for the selected years.';
+ }
+
+ const explanation=document.createElement('p');
+ explanation.className='muted';
+
+ explanation.textContent=mode==='known'
+  ?'Known-only cumulative rainfall. Lines break at unknown dates. '+
+   'Totals after gaps exclude missing rainfall.'
+  :'Complete-period cumulative rainfall. '+
+   'Each line stops at the first unknown date.';
+
+ box.append(explanation);
+
+ for(const note of notes){
+  const p=document.createElement('p');
+  p.className='muted';
+  p.textContent=note;
+  box.append(p);
+ }
 }
 function showTables(){const yt=$('years');yt.textContent='';const head=yt.insertRow();['Year','Known rainfall (mm)','Wet known days','Known days','Unknown days','Coverage','Provenance'].forEach(x=>el('th','',x,head));
  const years=[...new Set(days().map(r=>r.d.slice(0,4)))].sort().reverse();
@@ -107,20 +328,98 @@ function showTables(){const yt=$('years');yt.textContent='';const head=yt.insert
  }
  const wt=$('wet');wt.textContent='';known().filter(r=>r.v>0).sort((a,b)=>b.v-a.v).slice(0,10).forEach(r=>{const tr=wt.insertRow();tr.insertCell().textContent=r.d;tr.insertCell().textContent=F(r.v,1,' mm');});
 }
-function renderRainfallPage(){refreshYears();renderTiles();show(active);showMonths();showCumulative();showTables();}
+function renderRainfallPage(){refreshYears();renderTiles();show(active);showMonths();refreshCumulativeYears();showCumulative();showTables();}
 HWS.csvButton($('tabs'),'Download CSV','hws-daily-rainfall.csv',()=>({header:['date','rain_mm','rainfall_source','rainfall_confidence'],rows:days().map(r=>[r.d,r.v===null?'':r.v,r.source??'',r.confidence??''])}));
 for(const [k,label] of ranges){const b=el('button','',label,$('tabs'));b.dataset.range=k;b.onclick=()=>show(k);}
 $('year').onchange=()=>{show(active);showMonths();};
+$('cum-mode').onchange=showCumulative;
 async function loadDailyRain(){try{const r=await fetch('weather_rainfall_daily.json?ts='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);
  const data=await r.json();if(data.source!=='sqlite-v3'||!Array.isArray(data.days))throw Error('Invalid daily feed');
  const mapped=data.days.filter(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.date)).map(r=>({d:r.date,v:r.rain_mm===null?null:Number(r.rain_mm),source:r.rainfall_source??null,confidence:r.rainfall_confidence??null}));
  if(!mapped.length||mapped.some(r=>r.v!==null&&(!Number.isFinite(r.v)||r.v<0)))throw Error('Invalid daily values');
  canonical=mapped.sort((a,b)=>a.d.localeCompare(b.d));renderRainfallPage();
  }catch(e){console.warn('Canonical daily rainfall unavailable:',e);$('source-note').textContent='Canonical daily rainfall unavailable; showing embedded fallback.';}}
+async function loadRainTodaySeries(){
+ try{
+  const r=await fetch(
+   'weather_rainfall_today.json?ts='+Date.now(),
+   {cache:'no-store'}
+  );
+
+  if(!r.ok)throw Error('HTTP '+r.status);
+
+  const data=await r.json();
+
+  if(data.source!=='sqlite-v3'||!Array.isArray(data.samples)){
+   throw Error('Invalid rain-today feed');
+  }
+
+  rainTodaySeries=data.samples
+   .map(r=>({
+    t:Date.parse(r.t),
+    value:r.rain_today_mm===null
+     ?null
+     :Number(r.rain_today_mm)
+   }))
+   .filter(r=>
+    Number.isFinite(r.t)&&
+    Number.isFinite(r.value)&&
+    r.value>=0
+   )
+   .sort((a,b)=>a.t-b.t);
+
+  if(active==='1h'||active==='24h'){
+   show(active);
+  }
+
+ }catch(e){
+  rainTodaySeries=[];
+  console.warn('Rainfall-today series unavailable:',e);
+ }
+}
+
+async function loadLiveRain(){
+ try{
+  const r=await fetch(
+   'weather-live.json?ts='+Date.now(),
+   {cache:'no-store'}
+  );
+
+  if(!r.ok)throw Error('HTTP '+r.status);
+
+  const data=await r.json();
+  const value=data.rain_today_mm;
+
+  liveRainToday=
+   value===null||value===undefined
+    ?null
+    :Number(value);
+
+  if(
+   liveRainToday!==null&&
+   (!Number.isFinite(liveRainToday)||liveRainToday<0)
+  ){
+   throw Error('Invalid live rainfall');
+  }
+
+  if(active==='1h'||active==='24h'){
+   show(active);
+  }
+
+ }catch(e){
+  liveRainToday=null;
+  console.warn('Live daily rainfall unavailable:',e);
+ }
+}
+
 async function loadMinuteRain(){try{const r=await fetch('weather_rainfall_minute.json?ts='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);
  const data=await r.json();if(data.source!=='sqlite-v3'||!Array.isArray(data.samples))throw Error('Invalid minute feed');
  minuteRain=data.samples.map(r=>({t:Date.parse(r.t),rate:r.rain_rate_mm_h})).filter(r=>Number.isFinite(r.t)&&r.rate!==null&&r.rate!==undefined&&Number.isFinite(Number(r.rate))&&Number(r.rate)>=0).map(r=>({t:r.t,rate:Number(r.rate)})).sort((a,b)=>a.t-b.t);
  if(active==='1h'||active==='24h')show(active);
  }catch(e){console.warn('Minute rainfall unavailable:',e);}}
-renderRainfallPage();loadDailyRain();loadMinuteRain();
+renderRainfallPage();
+loadDailyRain();
+loadRainTodaySeries();
+loadLiveRain();
+loadMinuteRain();
 </script></div></body></html>

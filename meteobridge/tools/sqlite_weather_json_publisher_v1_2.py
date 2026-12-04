@@ -1328,6 +1328,33 @@ def main():
    'days':rain_days,
   }
 
+  # Observed intraday cumulative rainfall counter.
+  # Values are actual Meteobridge sumday observations, not
+  # accumulation inferred from rain rate.
+  rainfall_today_samples=[
+   {
+    't':iso(ts),
+    'rain_today_mm':rain,
+   }
+   for ts,rain in c.execute(
+    '''
+    SELECT timestamp_utc,rain_today_mm
+    FROM weather_daily_observation
+    WHERE day_utc=date('now')
+      AND rain_today_mm IS NOT NULL
+    ORDER BY timestamp_utc
+    '''
+   )
+  ]
+
+  rainfall_today={
+   'source':'sqlite-v3',
+   'updated':iso(now),
+   'measurement':'rain_today',
+   'unit':'mm',
+   'samples':rainfall_today_samples,
+  }
+
   minute={
       'source':'sqlite-v3',
       'updated':iso(now),
@@ -1363,6 +1390,10 @@ def main():
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)
+  atomic_json(
+   a.out_dir/'weather_rainfall_today.json',
+   rainfall_today
+  )
   atomic_json(a.out_dir/'weather_station_series.json',series)
   atomic_json(
     a.out_dir/'weather_station_daily_log.json',

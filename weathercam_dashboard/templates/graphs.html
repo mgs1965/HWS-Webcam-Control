@@ -13,7 +13,7 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:cen
 <div class="tabs" role="tablist" id="tabs"></div><select class="s-btn" id="year" aria-label="Year" hidden></select><div class="muted" id="note" style="margin-bottom:8px"></div><div class="grid" id="grid"></div></div>
 <script type="application/json" id="graph-data">__DATA__</script>
 <script>
-const raw=document.getElementById('graph-data').textContent.trim(),D=raw.startsWith('{')?JSON.parse(raw):{},G=D.graphs||{},PIG=D.pi||{};
+const raw=document.getElementById('graph-data').textContent.trim(),D=raw.startsWith('{')?JSON.parse(raw):{},G=D.graphs||{},PIG=D.pi||{};let rainTodaySeries=[];
 const has=v=>v!==null&&v!==undefined&&isFinite(Number(v)),NS='http://www.w3.org/2000/svg';
 const PERIODS=[['24h','24h'],['7d','7d'],['month','Current month'],['day','Daily by year'],['year','Monthly by year']];
 const CHARTS=[['Indoor temperature','°C',[['indoor_temperature_c','#b69cff']],1],['Temperature','°C',[['temperature_c','#ffd166'],['dew_point_c','#4ea9ff']],1],['Humidity','%',[['humidity_percent','#4ea9ff']],0],['Pressure','mb',[['pressure_hpa','#c9d1d9']],1],['Wind','mph',[['wind_speed_mph','#7bdff2'],['wind_gust_mph','#ff9f43']],0],['Rain','mm/h',[['rain_rate_mm_h','#4ea9ff']],1],['Rain today','mm',[['rain_today_mm','#4ea9ff']],1],['Solar radiation','W/m²',[['solar_radiation_wm2','#ff9f43']],0],['Ground temperature','°C',[['ground_temperature_c','#90be6d']],1],['Greenhouse soil wetness','cbar',[['soil_wetness_cbar','#43aa8b']],0],['Greenhouse soil temperature','°C',[['soil_temperature_c','#f8961e']],1],['Greenhouse temperature','°C',[['greenhouse_temperature_c','#ff9b85']],1]];
@@ -23,7 +23,7 @@ const BRIDGE_YEAR=[['Daily CPU load','%',[['cpu_load_avg','#ff6075']],1],['Daily
 const PI=[['Process memory','MB',[['process_memory','#ffd166']],0],['CPU temperature','°C',[['cpu_temperature','#ff6075']],1],['CPU load','%',[['cpu_load','#4ea9ff']],1],['System memory','%',[['system_memory','#aa8cff']],1],['Disk used','%',[['disk_used','#ffd166']],1],['Throttling active','',[['throttling','#ff6075']],0]];
 const MINSPAN={'Temperature':4,'Humidity':10,'Pressure':6,'Wind':5,'Rain':2,'Rain today':2,'Solar radiation':100,'Daily temperature':6,'Daily mean humidity':10,'Daily peak rain rate':2,'Daily rainfall':2},NONNEG=new Set(['Humidity','Wind','Rain','Rain today','Solar radiation','Daily mean humidity','Daily peak rain rate','Daily rainfall']);
 function fmtT(t,period){const d=new Date(t);return period==='24h'?d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):period==='year'?d.toLocaleDateString([],{day:'numeric',month:'short'}):d.toLocaleDateString([],{day:'numeric',month:'short'})+' '+d.toLocaleTimeString([],{hour:'2-digit'})+'h'}
-function chart(title,unit,series,digits,times,data,period){const card=document.createElement('section');card.className='card';const h=document.createElement('h2'),read=document.createElement('span');digits=HWS.digits(unit,digits);const rawUnit=unit;unit=HWS.label(unit);h.textContent=title+(unit?' ('+unit+')':'');read.className='read';h.append(read);card.append(h);
+function chart(title,unit,series,digits,times,data,period,step=false){const card=document.createElement('section');card.className='card';const h=document.createElement('h2'),read=document.createElement('span');digits=HWS.digits(unit,digits);const rawUnit=unit;unit=HWS.label(unit);h.textContent=title+(unit?' ('+unit+')':'');read.className='read';h.append(read);card.append(h);
 const lines=series.map(([k,c])=>({k,c,v:(data[k]||[]).map(x=>has(x)?HWS.conv(x,rawUnit):x)})).filter(s=>s.v.some(has));if(!lines.length||!times.length){const p=document.createElement('p');p.className='muted';p.textContent='Not enough data yet';card.append(p);return card}
 const vals=lines.flatMap(s=>s.v.filter(has).map(Number));let lo=Math.min(...vals),hi=Math.max(...vals);const span=Math.max(MINSPAN[title]||1,1e-6);if(hi-lo<span){const mid=(hi+lo)/2;lo=mid-span/2;hi=mid+span/2}const pad=(hi-lo)*.06;lo-=pad;hi+=pad;if(NONNEG.has(title)&&lo<0){hi-=lo;lo=0}
 const W=420,H=170,L=42,R=8,T=8,B=22,pw=W-L-R,ph=H-T-B,ts=times.map(Date.parse),t0=ts[0],t1=ts[ts.length-1],X=t=>L+(t-t0)/(t1-t0||1)*pw,Y=v=>T+(1-(v-lo)/(hi-lo))*ph;
@@ -31,7 +31,28 @@ const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 '+W
 const mk=(tag,a,t)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(t!==undefined)e.textContent=t;svg.append(e);return e};
 for(let i=0;i<=3;i++){const v=lo+(hi-lo)*i/3;mk('line',{x1:L,x2:W-R,y1:Y(v),y2:Y(v),stroke:'currentColor','stroke-opacity':'.15'});mk('text',{x:L-4,y:Y(v)+3,'text-anchor':'end','font-size':'10',fill:'currentColor','fill-opacity':'.7'},v.toFixed(digits))}
 for(let i=0;i<=4;i++){const t=t0+(t1-t0)*i/4;mk('text',{x:X(t),y:H-6,'text-anchor':i===0?'start':i===4?'end':'middle','font-size':'10',fill:'currentColor','fill-opacity':'.7'},fmtT(t,period))}
-for(const s of lines){let d='',pen=false;s.v.forEach((v,i)=>{if(!has(v)){pen=false;return}d+=(pen?'L':'M')+X(ts[i]).toFixed(1)+' '+Y(Number(v)).toFixed(1);if(!has(s.v[i-1])&&!has(s.v[i+1]))mk('circle',{cx:X(ts[i]),cy:Y(Number(v)),r:'2',fill:s.c});pen=true});mk('path',{d,fill:'none',stroke:s.c,'stroke-width':'1.8','stroke-linejoin':'round'})}
+for(const s of lines){
+ let d='',pen=false,previousY=null;
+ s.v.forEach((v,i)=>{
+  if(!has(v)){pen=false;previousY=null;return}
+  const x=X(ts[i]).toFixed(1),y=Y(Number(v)).toFixed(1);
+  if(!pen)d+='M'+x+' '+y;
+  else if(step)d+='L'+x+' '+previousY+'L'+x+' '+y;
+  else d+='L'+x+' '+y;
+  if(!has(s.v[i-1])&&!has(s.v[i+1])){
+   mk('circle',{cx:x,cy:y,r:'2',fill:s.c});
+  }
+  pen=true;
+  previousY=y;
+ });
+ mk('path',{
+  d,
+  fill:'none',
+  stroke:s.c,
+  'stroke-width':'1.8',
+  'stroke-linejoin':'round'
+ });
+}
 const cross=mk('line',{y1:T,y2:T+ph,stroke:'currentColor','stroke-opacity':'.5',visibility:'hidden'});
 const move=e=>{const r=svg.getBoundingClientRect(),x=((e.clientX-r.left)/r.width)*W,t=t0+Math.max(0,Math.min(1,(x-L)/pw))*(t1-t0);let best=0;for(let i=1;i<ts.length;i++)if(Math.abs(ts[i]-t)<Math.abs(ts[best]-t))best=i;cross.setAttribute('x1',X(ts[best]));cross.setAttribute('x2',X(ts[best]));cross.setAttribute('visibility','visible');read.textContent=fmtT(ts[best],period)+': '+lines.map(s=>has(s.v[best])?Number(s.v[best]).toFixed(digits):'–').join(' / ')+' '+unit};
 svg.addEventListener('pointermove',move);svg.addEventListener('pointerleave',()=>{cross.setAttribute('visibility','hidden');read.textContent=''});card.append(svg);
@@ -46,11 +67,72 @@ if(period==='day'){let rows=days;if(category==='bridge'&&days.length){const orde
 else{times=Array.from({length:12},(_,i)=>year.value+'-'+String(i+1).padStart(2,'0')+'-15T12:00:00');for(const k of keys)data[k]=times.map((_,i)=>{const vals=days.filter(r=>Number(r.date.slice(5,7))===i+1&&has(r[k])).map(r=>Number(r[k]));if(!vals.length)return null;if(k==='uptime_last')return vals[vals.length-1];if(k==='rain_mm'||k==='sunshine_hours')return vals.reduce((a,b)=>a+b,0);if(k.includes('_max')||k==='wind_gust_mph'||k==='rain_max_mm_h')return Math.max(...vals);if(k.includes('_min'))return Math.min(...vals);return vals.reduce((a,b)=>a+b,0)/vals.length;});}
 document.getElementById('note').textContent=days.length+' recorded days in '+(year.value||'the selected year')+(period==='year'?'. Monthly totals, extremes and averages use available days only'+(category==='bridge'?'; uptime uses the last available reading':'')+'.':'.');
 for(const[t,u,s,d]of yearCharts)grid.append(chart(period==='year'?t.replace('Daily','Monthly'):t,u,s,d,times,data,'year'));return}
-const data=(category==='pi'?PIG[period]:G[period])||{t:[]},fallback=new Set((data.daily_fallback_fields||'').split(',')),hasFallback=charts.some(([, ,series])=>series.some(([key])=>fallback.has(key)));document.getElementById('note').textContent=category==='pi'?'Raspberry Pi health readings for '+(period==='24h'?'the last 24 hours':period==='7d'?'the last 7 days':'the current month')+'.':(period==='24h'?'Five-minute averages from the weather station.':period==='7d'?'Hourly averages (from the camera scene log).':'Current calendar month: three-hourly averages (from the camera scene log).')+(hasFallback?' Daily summaries are shown for graph series without detailed samples.':'');for(const[t,u,s,d]of charts)grid.append(chart(t,u,s,d,data.t||[],data,period))}
+const data=(category==='pi'?PIG[period]:G[period])||{t:[]},fallback=new Set((data.daily_fallback_fields||'').split(',')),hasFallback=charts.some(([, ,series])=>series.some(([key])=>fallback.has(key)));document.getElementById('note').textContent=category==='pi'?'Raspberry Pi health readings for '+(period==='24h'?'the last 24 hours':period==='7d'?'the last 7 days':'the current month')+'.':(period==='24h'?'Five-minute averages from the weather station.':period==='7d'?'Hourly averages (from the camera scene log).':'Current calendar month: three-hourly averages (from the camera scene log).')+(hasFallback?' Daily summaries are shown for graph series without detailed samples.':'');for(const[t,u,s,d]of charts){
+ if(t==='Rain today'&&rainTodaySeries.length){
+  const now=Date.now();
+  const cutoff=period==='24h'
+   ?now-86400000
+   :period==='7d'
+    ?now-7*86400000
+    :Date.parse(
+      new Date().toISOString().slice(0,7)+'-01T00:00:00Z'
+     );
+
+  const rows=rainTodaySeries.filter(r=>r.t>=cutoff);
+
+  grid.append(chart(
+   t,u,s,d,
+   rows.map(r=>new Date(r.t).toISOString()),
+   {rain_today_mm:rows.map(r=>r.value)},
+   period,
+   true
+  ));
+ }else{
+  grid.append(chart(t,u,s,d,data.t||[],data,period));
+ }
+}}
 function navigate(){if(location.protocol!=='file:')history.replaceState(null,'','#'+(category==='bridge'?'meteobridge-':category==='pi'?'pi-':'')+active)}
 const categories=document.getElementById('categories');for(const[k,label]of[['weather','Weather'],['bridge','Meteobridge'],['pi','Raspberry Pi']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.category=k;b.addEventListener('click',()=>{category=k;updateYears();show(active);navigate()});categories.append(b)}
 const tabs=document.getElementById('tabs');for(const[p,l]of PERIODS){const b=document.createElement('button');b.type='button';b.setAttribute('role','tab');b.textContent=l;b.dataset.p=p;b.addEventListener('click',()=>{show(p);navigate()});tabs.append(b)}
 HWS.csvButton(tabs,'Download CSV','hws-graph-data.csv',()=>{if(active==='day'||active==='year'){const days=(G.daily||[]).filter(r=>year.value&&typeof r.date==='string'&&r.date.startsWith(year.value)),cols=category==='bridge'?[...new Set(BRIDGE_YEAR.flatMap(y=>y[2].map(s=>s[0])))]:[...new Set(days.flatMap(r=>Object.keys(r)))].filter(k=>k!=='date');return{header:['date'].concat(cols),rows:days.map(r=>[r.date].concat(cols.map(k=>r[k])))}}
 const d=(category==='pi'?PIG[active]:G[active])||{t:[]},cols=category==='pi'?[...new Set(PI.flatMap(c=>c[2].map(s=>s[0])))]:category==='bridge'?[...new Set(BRIDGE.flatMap(c=>c[2].map(s=>s[0])))]:Object.keys(d).filter(k=>k!=='t'&&Array.isArray(d[k]));return{header:['time'].concat(cols),rows:(d.t||[]).map((t,i)=>[t].concat(cols.map(k=>(d[k]||[])[i])))}});
+async function loadRainTodaySeries(){
+ try{
+  const r=await fetch(
+   'weather_rainfall_today.json?ts='+Date.now(),
+   {cache:'no-store'}
+  );
+  if(!r.ok)throw Error('HTTP '+r.status);
+
+  const data=await r.json();
+  if(data.source!=='sqlite-v3'||!Array.isArray(data.samples)){
+   throw Error('Invalid rainfall-today feed');
+  }
+
+  rainTodaySeries=data.samples
+   .map(r=>({
+    t:Date.parse(r.t),
+    value:r.rain_today_mm===null
+     ?null
+     :Number(r.rain_today_mm)
+   }))
+   .filter(r=>
+    Number.isFinite(r.t)&&
+    Number.isFinite(r.value)&&
+    r.value>=0
+   )
+   .sort((a,b)=>a.t-b.t);
+
+  if(category==='weather'&&active!=='day'&&active!=='year'){
+   show(active);
+  }
+ }catch(e){
+  rainTodaySeries=[];
+  console.warn('Rainfall-today series unavailable:',e);
+ }
+}
+
+loadRainTodaySeries();
+
 let start=location.hash.slice(1);if(start.startsWith('meteobridge-')){category='bridge';start=start.slice('meteobridge-'.length)}else if(start==='meteobridge'){category='bridge';start='24h'}else if(start.startsWith('pi-')){category='pi';start=start.slice(3)}else if(start==='pi'){category='pi';start='24h'}updateYears();show(PERIODS.some(p=>p[0]===start)?start:'24h');
 </script></body></html>

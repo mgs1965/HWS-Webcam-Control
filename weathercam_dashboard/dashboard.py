@@ -299,7 +299,7 @@ def publish_with(ftp,host,user,pw,remote,desired):
   try:ftp.voidcmd('TYPE I');remote_size=ftp.size(KEOGRAM_NAME)
   except (ftplib.error_perm,ftplib.error_reply,AttributeError):remote_size=None
   if remote_size!=keogram.stat().st_size:atomic_send(keogram,KEOGRAM_NAME)
- for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json')+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
+ for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json')+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
   local=OUT/name
   if local.is_file():atomic_send(local,name)
  if 'data.html' in {Path(n).name for n in remote_names()}:ftp.delete('data.html')
@@ -683,7 +683,7 @@ def generate(upload=False):
  if os.environ.get('DASHBOARD_WRITE_REDIRECTS','').lower() in ('1','true','yes','on'):atomic(OUT/'redirects.htaccess',redirects_htaccess())
  # Publish the canonical SQLite live-weather feed alongside the dashboard.
  # Browser polling can then refresh weather without rebuilding the page.
- for feed_name in ('weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json'):
+ for feed_name in ('weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json'):
   source=LD/feed_name
   target=OUT/feed_name
   if source.is_file():

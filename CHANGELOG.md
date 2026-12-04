@@ -1,3 +1,6 @@
+#### V2026.12.04.11
+- Daily history feed also carries ground temperature, so Daily by year and Monthly by year charts use all years
+
 #### V2026.12.04.10
 - Today in Harpenden and long-term daily statistics now use the full SQLite daily_summary history (2023 onward) via a new weather_daily_history.json feed; redeploy the publisher script to the Pi
 

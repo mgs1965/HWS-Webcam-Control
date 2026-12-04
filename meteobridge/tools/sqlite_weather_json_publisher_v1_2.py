@@ -1276,6 +1276,7 @@ DAILY_HISTORY_COLUMNS=(
  ('humidity_mean','humidity_avg'),('dew_point_mean','dew_avg_c'),
  ('pressure_min','pressure_min_hpa'),('pressure_max','pressure_max_hpa'),('pressure_mean','pressure_avg_hpa'),
  ('rain_mm','rain_mm'),('wind_gust_max_mph','wind_gust_mph'),('solar_max_wm2','solar_max_wm2'),('uv_max','uv_max'),
+ ('ground_temperature_mean','ground_temp_avg_c'),
 )
 def daily_history_data(c,now):
  """Every completed day in daily_summary (all years), keyed by date, for 'on this date' and long-term statistics."""

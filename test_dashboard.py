@@ -767,11 +767,11 @@ def test_long_daily_history_feeds_today_in_harpenden(tmp_path):
     import sqlite3
     pub = load_source_module('pub_history', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
     c = sqlite3.connect(':memory:')
-    c.execute('create table daily_summary(day text, temperature_min real, temperature_max real, temperature_mean real, humidity_mean real, dew_point_mean real, pressure_min real, pressure_max real, pressure_mean real, rain_mm real, wind_gust_max_mph real, solar_max_wm2 real, uv_max real)')
-    c.executemany('insert into daily_summary values(?,?,?,?,?,?,?,?,?,?,?,?,?)', [
-        ('2023-12-04', 1.0, 9.0, 5.0, 80, 2, 990, 1010, 1000, 6.5, 30, 100, 1),
-        ('2024-12-04', -2.0, 12.5, 5.0, 80, 2, 990, 1010, 1000, 0.0, 30, 100, 1),
-        ('2026-12-04', 0.0, 5.0, 2.0, 80, 2, 990, 1010, 1000, 1.0, 30, 100, 1)])
+    c.execute('create table daily_summary(day text, temperature_min real, temperature_max real, temperature_mean real, humidity_mean real, dew_point_mean real, pressure_min real, pressure_max real, pressure_mean real, rain_mm real, wind_gust_max_mph real, solar_max_wm2 real, uv_max real, ground_temperature_mean real)')
+    c.executemany('insert into daily_summary values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+        ('2023-12-04', 1.0, 9.0, 5.0, 80, 2, 990, 1010, 1000, 6.5, 30, 100, 1, 9.5),
+        ('2024-12-04', -2.0, 12.5, 5.0, 80, 2, 990, 1010, 1000, 0.0, 30, 100, 1, 9.5),
+        ('2026-12-04', 0.0, 5.0, 2.0, 80, 2, 990, 1010, 1000, 1.0, 30, 100, 1, 9.5)])
     now = int(datetime(2026, 12, 4, 12, tzinfo=timezone.utc).timestamp())
     feed = pub.daily_history_data(c, now)
     assert sorted(feed['days']) == ['2023-12-04', '2024-12-04'] and feed['days']['2023-12-04']['rain_mm'] == 6.5

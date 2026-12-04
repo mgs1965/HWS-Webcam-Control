@@ -320,8 +320,8 @@ class Element {
  addEventListener(event,fn){this.listeners[event]=fn}
  click(){this.listeners.click()}
 }
-const yearNode=new Element(),gridNode=new Element(),noteNode=new Element(),tabsNode=new Element(),categoriesNode=new Element();
-const elements={year:yearNode,grid:gridNode,note:noteNode,tabs:tabsNode,categories:categoriesNode};
+const yearNode=new Element(),gridNode=new Element(),noteNode=new Element(),tabsNode=new Element(),categoriesNode=new Element(),stnModeNode=new Element();
+const elements={stnmode:stnModeNode,year:yearNode,grid:gridNode,note:noteNode,tabs:tabsNode,categories:categoriesNode};
 const document={getElementById:id=>elements[id],createElement:()=>new Element(),
  querySelectorAll:s=>s==='#tabs button'?tabsNode.children:s==='#categories button'?categoriesNode.children:[]};
 const location={hash:'#meteobridge-year',protocol:'https:'},history={replaceState(a,b,h){location.hash=h}};
@@ -329,7 +329,7 @@ let drawn=[],csv;
 const chart=(title,unit,series,digits,times,data)=>{drawn.push({title,series,times,data});return new Element()};
 const HWS={csvButton(parent,label,name,fn){csv=fn}};
 """ + specs + script + r"""
-assert.equal(categories.children.length,2);
+assert.equal(categories.children.length,4);
 assert.equal(year.value,'2024');
 let cpu=drawn.find(c=>c.title==='Monthly CPU load');
 assert.equal(cpu.data.cpu_load_avg[0],10);
@@ -348,7 +348,7 @@ tabs.children[4].click();
 categories.children[0].click();
 assert.equal(location.hash,'#year');
 assert(drawn.some(c=>c.title==='Monthly rainfall'));
-categories.children[1].click();tabs.children[0].click();
+categories.children[2].click();tabs.children[0].click();
 assert.equal(location.hash,'#meteobridge-24h');
 assert.deepEqual(csv().rows[0].slice(0,2),['2024-01-01T00:00:00Z',10]);
 """
@@ -395,6 +395,7 @@ const D={metrics:{},station_status:{},system:{},events:[]},M=D.metrics,allEvents
 const fmt=v=>v==null?'Not available':String(v),age=fmt,duration=fmt,when=fmt;
 function appendDetail(target,label,value){target.children.push([label,value])}
 function details(id,rows){for(const [label,value] of rows)appendDetail($(id),label,value)}
+function renderStorage(){}
 """ + summary + r"""
 assert.equal($('overviewStatus').textContent,'Attention required');
 assert($('overviewIssues').children.some(e=>e.textContent==='Weather station status unavailable'));
@@ -409,21 +410,18 @@ assert.equal($('overviewStatus').textContent,'Attention required');
 assert($('overviewIssues').children.some(e=>e.textContent==='Camera state: WARNING'));
 
 function label(view){return {htmlFor:'view-'+view,attrs:{},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]}}}
-const top=['overview','webcam','meteobridge','pi','advanced'].map(label);
-const sub=['advanced','live','trends','events','reports','archive','weather','insights'].map(label);
-const radios=[...new Set(top.concat(sub).map(x=>x.htmlFor))].map(id=>{const e=$(id);e.value=id.slice(5);return e});
-document.querySelectorAll=selector=>selector==='#viewNav label'?top:selector==='#diagnosticNav label'?sub:radios;
+const top=['overview','webcam','meteobridge','pi','live','events','reports','weather','insights'].map(label);
+const radios=top.map(x=>{const e=$(x.htmlFor);e.value=x.htmlFor.slice(5);return e});
+document.querySelectorAll=selector=>selector==='#viewNav label'?top:radios;
 const listeners={},window={addEventListener(event,fn){listeners[event]=fn},setInterval(){}};
 const location={hash:'#meteobridge',protocol:'https:'},history={replaceState(a,b,hash){location.hash=hash}};
 const drawCharts=()=>{},drawReportChart=()=>{},C={};
 """ + navigation + r"""
-assert($('view-meteobridge').checked);assert($('diagnosticNav').hidden);
+assert($('view-meteobridge').checked);
 assert.equal(top[2].attrs['aria-current'],'page');
 selectView('pi');assert.equal(location.hash,'#pi');assert($('view-pi').checked);
-selectView('events');assert(!$('diagnosticNav').hidden);assert.equal(top[4].attrs['aria-current'],'page');
-assert.equal(sub.find(x=>x.htmlFor==='view-events').attrs['aria-current'],'page');
-location.hash='#webcam';listeners.hashchange();assert($('view-webcam').checked);assert($('diagnosticNav').hidden);
-location.hash='#trends';listeners.hashchange();assert($('view-trends').checked);assert(!$('diagnosticNav').hidden);
+selectView('events');assert.equal(top[5].attrs['aria-current'],'page');assert.equal(top[3].attrs['aria-current'],undefined);
+location.hash='#webcam';listeners.hashchange();assert($('view-webcam').checked);
 """
     subprocess.run(['node', '-e', harness], check=True)
 

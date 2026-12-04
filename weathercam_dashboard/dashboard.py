@@ -299,7 +299,7 @@ def publish_with(ftp,host,user,pw,remote,desired):
   try:ftp.voidcmd('TYPE I');remote_size=ftp.size(KEOGRAM_NAME)
   except (ftplib.error_perm,ftplib.error_reply,AttributeError):remote_size=None
   if remote_size!=keogram.stat().st_size:atomic_send(keogram,KEOGRAM_NAME)
- for name in ('latest.jpg','dashboard-data.json','weather-live.json')+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
+ for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json')+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
   local=OUT/name
   if local.is_file():atomic_send(local,name)
  if 'data.html' in {Path(n).name for n in remote_names()}:ftp.delete('data.html')
@@ -683,12 +683,15 @@ def generate(upload=False):
  if os.environ.get('DASHBOARD_WRITE_REDIRECTS','').lower() in ('1','true','yes','on'):atomic(OUT/'redirects.htaccess',redirects_htaccess())
  # Publish the canonical SQLite live-weather feed alongside the dashboard.
  # Browser polling can then refresh weather without rebuilding the page.
- live_weather=LD/'weather-live.json'
- if live_weather.is_file():
-  live_target=OUT/'weather-live.json'
-  live_tmp=live_target.with_name(live_target.name+'.tmp')
-  live_tmp.write_bytes(live_weather.read_bytes())
-  os.replace(live_tmp,live_target)
+ for feed_name in ('weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json'):
+  source=LD/feed_name
+  target=OUT/feed_name
+  if source.is_file():
+   temp=target.with_name(target.name+'.tmp')
+   temp.write_bytes(source.read_bytes())
+   os.replace(temp,target)
+  elif target.exists():
+   target.unlink()
  atomic(OUT/'dashboard-data.json',json.dumps(payload,indent=2))
  result=publish() if upload else 'generated'
  print(json.dumps({'result':result,'state':state,'mode':mode,'capture_age_seconds':capture_age,'health_records':len(health_rows),'telemetry_records':len(telemetry_rows)}))

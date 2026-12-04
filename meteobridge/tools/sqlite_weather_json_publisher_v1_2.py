@@ -1271,6 +1271,51 @@ def main():
 
   stations={'updated':iso(now),'stations':station_status(c,catalogue,now,a.stale_seconds)}
   samples=minute_series(c,minute_ids,now,a.minutes)
+
+  # Dedicated 24-hour Davis rainfall-rate observations.
+  # Preserve actual minute timestamps; never derive rainfall
+  # accumulation by summing rain-rate values.
+  rain_id=catalogue.get((0,'rain0rate'))
+  rain_samples=minute_series(
+   c,
+   {'rain_rate_mm_h':rain_id},
+   now,
+   1440
+  ) if rain_id is not None else []
+
+  rainfall_minute={
+   'source':'sqlite-v3',
+   'updated':iso(now),
+   'station_id':0,
+   'measurement':'rain_rate',
+   'unit':'mm/h',
+   'samples':rain_samples,
+  }
+
+  # Canonical completed-day rainfall, including unresolved NULL dates.
+  rain_days=[
+   {
+    'date':day,
+    'rain_mm':rain,
+    'completeness_pct':completeness,
+    'quality_flags':flags,
+   }
+   for day,rain,completeness,flags in c.execute(
+    '''
+    SELECT day,rain_mm,completeness_pct,quality_flags
+    FROM daily_summary
+    ORDER BY day
+    '''
+   )
+  ]
+
+  rainfall_daily={
+   'source':'sqlite-v3',
+   'updated':iso(now),
+   'unit':'mm',
+   'days':rain_days,
+  }
+
   minute={
       'source':'sqlite-v3',
       'updated':iso(now),
@@ -1304,6 +1349,8 @@ def main():
   atomic_json(a.out_dir/'weather_station.json',compat)
   atomic_json(a.out_dir/'weather-stations.json',stations)
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
+  atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
+  atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)
   atomic_json(a.out_dir/'weather_station_series.json',series)
   atomic_json(
     a.out_dir/'weather_station_daily_log.json',

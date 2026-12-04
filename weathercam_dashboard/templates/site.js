@@ -63,7 +63,7 @@ HWS.chart=function(box,o){const S=(o.series||[]).filter(s=>s.pts&&s.pts.length),
  else for(let i=0;i<5;i++){const x=x0+(x1-x0)*i/4;g+='<text x="'+X(x).toFixed(1)+'" y="'+(h-6)+'" text-anchor="'+(i===0?'start':i===4?'end':'middle')+'">'+esc(o.xfmt?o.xfmt(x):Math.round(x))+'</text>'}
  for(const s of S){if(o.bars){const bw=Math.max(pw/n-2,1);for(const p of s.pts){const y=Y(p[1]),y0=Y(Math.max(lo,0));g+='<rect x="'+(X(p[0])-bw/2).toFixed(1)+'" y="'+Math.min(y,y0).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+Math.max(Math.abs(y0-y),p[1]>0?1:0).toFixed(1)+'" fill="'+s.color+'"><title>'+esc((cats?cats[p[0]]:p[0])+': '+HWS.fmt(p[1],yd,o.unit))+'</title></rect>'}}
   else g+='<polyline fill="none" stroke="'+s.color+'" stroke-width="2" stroke-linejoin="round" points="'+s.pts.map(p=>X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ')+'"/>'}
- box.insertAdjacentHTML('beforeend',g+'</svg><p class="muted" style="margin:4px 0 0;font-size:12px">'+S.map(s=>'<span style="color:'+s.color+'">&#9632;</span> '+esc(s.name)+(o.unit?' ('+esc(HWS.label(o.unit).trim())+')':'')).join(' &nbsp; ')+'</p>')};
+ box.insertAdjacentHTML('beforeend',g+'</svg><p class="muted" style="margin:4px 0 0;font-size:12px">'+(o.legendFirstOnly?S.slice(0,1):S).map(s=>'<span style="color:'+s.color+'">&#9632;</span> '+esc(s.name)+(o.unit?' ('+esc(HWS.label(o.unit).trim())+')':'')).join(' &nbsp; ')+'</p>')};
 function zoomable(v){return !!v.querySelector('polyline,rect')&&!v.closest('#hws-zoom')&&(v.viewBox.baseVal.width>=250)}
 
 document.addEventListener('mouseover',e=>{const v=e.target.closest&&e.target.closest('svg');if(v&&zoomable(v))v.style.cursor='zoom-in'});

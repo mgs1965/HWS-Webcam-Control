@@ -506,7 +506,6 @@ def test_signal_graph_extrema_and_legacy_units(tmp_path):
 def test_publication_removes_only_retired_data_page(tmp_path):
     dash = _dash(tmp_path)
     dash.OUT = tmp_path
-    (tmp_path / 'weather-live.json').write_text('{"updated":"old"}')
     class FTP:
         directory = '/'
         deleted = []
@@ -619,7 +618,7 @@ def test_backfill_from_meteobridge_and_archive_merge(tmp_path):
     now = datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
     graphs = dash.graph_data(now, [], [], {'2026-11-21': {'temp_max_c': 5.0}}, None, archive)
     by_day = {d['date']: d for d in graphs['daily']}
-    assert by_day['2026-11-21']['temp_max_c'] == 5.0 and by_day['2026-11-20']['temp_max_c'] == 12.0 and by_day['2026-11-20']['rain_mm'] == 0.5
+    assert by_day['2026-11-21']['temp_max_c'] == 5.0 and by_day['2026-11-20']['temp_max_c'] == 12.0 and by_day['2026-11-20']['rain_mm'] is None  # archive rain is never used
 
 def test_meteobridge_sunshine_minutes_become_hours():
     import datetime as dt

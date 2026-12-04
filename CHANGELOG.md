@@ -1,3 +1,6 @@
+#### V2026.12.04.04
+- Meteobridge SQLite v3 live weather feed, rainfall history with provenance and intraday cumulative series, field-level station health, nightly QC status and logical indoor temperature mapping
+
 #### V2026.12.01.03
 - Reports tab: daily capture completeness graph now has a month selector to view history
 

@@ -727,7 +727,7 @@ def test_shared_site_layout_keogram_and_live_snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(dash, 'ROOT', tmp_path)
     dash.OUT.mkdir()
     (dash.OUT / 'data.html').write_text('Retired page')
-    (dash.OUT / 'weather-live.json').write_text('{"updated":"existing"}')
+    (tmp_path / 'weather-live.json').write_text('{"updated":"existing"}')
     (tmp_path / 'keogram').mkdir()
     (tmp_path / 'keogram' / 'keogram_20261122.png').write_bytes(b'keogram')
     weather = {'updated': datetime.now(timezone.utc).isoformat(), 'temperature_c': 8.5}

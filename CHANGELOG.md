@@ -1,3 +1,6 @@
+#### V2026.12.04.09
+- Stations graphs: rain accumulated is now estimated from each station's rain rate, because the collector does not write rain totals
+
 #### V2026.12.04.08
 - Stations graphs: Difference vs Davis view, CSV export for the Stations tab, and accumulated rain per station (publisher feed now includes rain_mm buckets; redeploy the publisher script to the Pi)
 

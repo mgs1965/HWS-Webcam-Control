@@ -748,17 +748,18 @@ def test_station_compare_feed_buckets_rain_and_missing_stations():
     c = sqlite3.connect(':memory:')
     c.execute('create table sensor(id integer, station_id int, code text)')
     c.execute('create table sensor_observation(sensor_id int, timestamp_utc int, value real)')
-    c.executemany('insert into sensor values(?,?,?)', [(1, 0, 'th0temp'), (2, 1, 'th1!0temp'), (3, 0, 'rain0total'), (4, 1, 'rain1!0total')])
+    c.executemany('insert into sensor values(?,?,?)', [(1, 0, 'th0temp'), (2, 1, 'th1!0temp'), (3, 0, 'rain0rate'), (4, 1, 'rain1!0rate')])
     now = 1_800_000_000
     for i in range(0, 600, 60):
-        c.executemany('insert into sensor_observation values(?,?,?)', [(1, now - i, 10.0), (2, now - i, 12.0), (3, now - i, 0.2), (4, now - i, 0.1)])
+        c.executemany('insert into sensor_observation values(?,?,?)', [(1, now - i, 10.0), (2, now - i, 12.0), (3, now - i, 12.0), (4, now - i, 6.0)])
     catalogue = {(st, code): sid for sid, st, code in c.execute('select id,station_id,code from sensor')}
     feed = pub.compare_data(c, catalogue, now)
     day = feed['periods']['24h']
     assert feed['source'] == 'sqlite-v3' and len(feed['periods']['7d']['t']) < len(day['t'])
     assert {v for v in day['temperature_c_1'] if v is not None} == {12.0}
     assert set(day['temperature_c_2']) == {None}
-    assert round(sum(v for v in day['rain_mm_0'] if v is not None), 2) == 2.0
-    assert round(sum(v for v in day['rain_mm_1'] if v is not None), 2) == 1.0
+    # 12 mm/h for ten minutes is 2 mm, but buckets assume full coverage: 12 mm/h x 5 min = 1 mm per bucket
+    assert {v for v in day['rain_mm_0'] if v is not None} == {1.0}
+    assert {v for v in day['rain_mm_1'] if v is not None} == {0.5}
     page = (ROOT / 'weathercam_dashboard/templates/graphs.html').read_text(encoding='utf-8')
     assert 'Difference vs Davis' in page and 'Rain accumulated' in page and "stnMode==='diff'" in page

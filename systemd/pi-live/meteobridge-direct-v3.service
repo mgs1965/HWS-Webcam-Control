@@ -1,0 +1,26 @@
+[Unit]
+Description=Harpenden Meteobridge direct SQLite v3 collector
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/weather
+EnvironmentFile=/etc/weathercam/dashboard.env
+ExecStartPre=/usr/bin/test -f /mnt/weathercam/weather/weather_collector.py
+ExecStartPre=/usr/bin/test -f /mnt/weathercam/data/harpenden_weather.db
+ExecStart=/usr/bin/python3 -u /mnt/weathercam/weather/weather_collector.py --env-file /mnt/weathercam/weather/systemd-empty.env --all-sensors --commit --interval 60 --db /mnt/weathercam/data/harpenden_weather.db
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=75
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=5
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

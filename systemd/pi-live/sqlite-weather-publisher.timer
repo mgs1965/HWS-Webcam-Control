@@ -1,0 +1,12 @@
+[Unit]
+Description=Publish Harpenden SQLite weather JSON every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=true
+Unit=sqlite-weather-publisher.service
+
+[Install]
+WantedBy=timers.target

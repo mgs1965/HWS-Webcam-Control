@@ -1,0 +1,15 @@
+[Unit]
+Description=Harpenden SQLite weather JSON publisher
+After=meteobridge-direct-v3.service
+Requires=meteobridge-direct-v3.service
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/weather
+ExecStart=/usr/bin/python3 /mnt/weathercam/weather/dashboard.py --db /mnt/weathercam/data/harpenden_weather.db --out-dir /mnt/weathercam/logs
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=5
+UMask=0077

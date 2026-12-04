@@ -93,7 +93,7 @@ Credentials must not be stored in the Git repository.
 
 The collector is operated by:
 
-    /mnt/weathercam/weather/weather_collector.py (live Pi deployment of meteobridge/tools/weather_collector_v3_3.py, run by meteobridge-direct-v3.service)
+    /mnt/weathercam/weather/weather_collector.py (live Pi deployment of meteobridge/tools/weather_collector_v3_3.py, run by meteobridge-direct-v3.service). `sqlite-weather-publisher.timer` runs the publisher every minute. Reference copies of these hand-installed units are in `systemd/pi-live/`
 
 The release ships the collector and JSON publisher sources under `meteobridge/tools/` for reference but `install.sh` does not install or start them. It only refreshes `weather_qc.py` and `finalise_daily_summary.py` in `/mnt/weathercam/weather/` (used by the daily-summary and weather-qc timers).
 

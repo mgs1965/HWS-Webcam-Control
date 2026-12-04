@@ -14,6 +14,11 @@ def weather_archive():
  except (OSError,ValueError):return {}
  days=data.get('days') if isinstance(data,dict) else None
  return {str(d)[:10]:v for d,v in days.items() if isinstance(v,dict)} if isinstance(days,dict) else {}
+def weather_daily_history():
+ """All completed days from the SQLite daily_summary table (published by the weather publisher)."""
+ data=jsonfile(LD/'weather_daily_history.json')
+ days=data.get('days') if isinstance(data,dict) and data.get('source')=='sqlite-v3' else None
+ return {str(d)[:10]:v for d,v in days.items() if isinstance(v,dict)} if isinstance(days,dict) else {}
 def weather_local_daily():
  path=Path(os.getenv('HWS_WEATHER_DAILY_LOG_PATH',str(LD/'weather_station_daily_log.json')))
  data=jsonfile(path)

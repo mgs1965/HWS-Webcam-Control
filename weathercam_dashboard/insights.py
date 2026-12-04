@@ -422,7 +422,7 @@ DAILY_GRAPH_FIELDS=(
  ('current_a','current_avg',None,None),('signal_min','signal_min',None,None),('signal_max','signal_max',None,None),
  ('base_board_temperature_c','base_board_temp_avg_c',None,None),('rf_board_temperature_c','rf_board_temp_avg_c',None,None),
 )
-def graph_data(now,wseries,scene,days,history=None,archive=None,local_daily=None):
+def graph_data(now,wseries,scene,days,history=None,archive=None,local_daily=None,daily_history=None):
  """Chart data for 24 h, 7 days, the current calendar month and daily history."""
  live=[(dt(p.get('t')),{k:num(p.get(k)) for k,_ in GRAPH_FIELDS}) for p in wseries or []]
  live=[(t,v) for t,v in live if t]
@@ -436,7 +436,7 @@ def graph_data(now,wseries,scene,days,history=None,archive=None,local_daily=None
   if not isinstance(r,dict):continue
   cleaned=dict(r);cleaned.pop('rain_mm',None)
   archive_rows.append((d,cleaned))
- sources=list((local_daily or {}).items())+[(str(r['date'])[:10],r) for r in (history or {}).get('daily') or [] if isinstance(r,dict) and r.get('date')]+archive_rows
+ sources=list((local_daily or {}).items())+[(str(r['date'])[:10],r) for r in (history or {}).get('daily') or [] if isinstance(r,dict) and r.get('date')]+list((daily_history or {}).items())+archive_rows
  for day,row in sources:
   entry=merged.setdefault(day,{})
   for key in ('temp_max_c','temp_min_c','rain_mm','humidity_avg','rain_max_mm_h')+DAILY_EXTRA:

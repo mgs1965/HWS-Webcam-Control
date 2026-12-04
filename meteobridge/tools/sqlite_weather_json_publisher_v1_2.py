@@ -5,6 +5,7 @@ Reads harpenden_weather.db using SQLite mode=ro and writes generated JSON only.
 Never contacts Meteobridge and never modifies SQLite. Initial release generates:
   weather-live.json          latest Davis canonical readings
   weather-stations.json      availability/latest observation for all 3 stations
+  weather_daily_history.json    every completed day from daily_summary (all years)
   weather_stations_compare.json 24h and 7d per-station series for overlay graphs
   weather_station.json       backwards-compatible current-weather subset
   weather_station_minute.json 90-minute Davis rolling series used by dashboard
@@ -1270,6 +1271,22 @@ def compare_data(c,catalogue,now):
   periods[name]=out
  return {'source':'sqlite-v3','updated':iso(now),'stations':[{'station_id':k,'name':v} for k,v in STATION_NAMES.items()],'periods':periods}
 
+DAILY_HISTORY_COLUMNS=(
+ ('temperature_min','temp_min_c'),('temperature_max','temp_max_c'),('temperature_mean','temp_avg_c'),
+ ('humidity_mean','humidity_avg'),('dew_point_mean','dew_avg_c'),
+ ('pressure_min','pressure_min_hpa'),('pressure_max','pressure_max_hpa'),('pressure_mean','pressure_avg_hpa'),
+ ('rain_mm','rain_mm'),('wind_gust_max_mph','wind_gust_mph'),('solar_max_wm2','solar_max_wm2'),('uv_max','uv_max'),
+)
+def daily_history_data(c,now):
+ """Every completed day in daily_summary (all years), keyed by date, for 'on this date' and long-term statistics."""
+ today=dt.datetime.fromtimestamp(now,UTC).date().isoformat()
+ names=[c_ for c_,_ in DAILY_HISTORY_COLUMNS]
+ days={}
+ for row in c.execute('SELECT day,%s FROM daily_summary WHERE day<? ORDER BY day'%','.join(names),(today,)):
+  record={out:round(v,2) for (_,out),v in zip(DAILY_HISTORY_COLUMNS,row[1:]) if finite(v)}
+  if record:days[str(row[0])[:10]]=record
+ return {'source':'sqlite-v3','updated':iso(now),'days':days}
+
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('--db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather.db'))
@@ -1421,6 +1438,7 @@ def main():
   atomic_json(a.out_dir/'weather_station.json',compat)
   atomic_json(a.out_dir/'weather-stations.json',stations)
   atomic_json(a.out_dir/'weather_stations_compare.json',compare_data(c,catalogue,now))
+  atomic_json(a.out_dir/'weather_daily_history.json',daily_history_data(c,now))
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)

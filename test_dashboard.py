@@ -761,3 +761,24 @@ def test_station_compare_feed_buckets_rain_and_missing_stations():
     assert {v for v in day['rain_mm_1'] if v is not None} == {0.5}
     page = (ROOT / 'weathercam_dashboard/templates/graphs.html').read_text(encoding='utf-8')
     assert 'Difference vs Davis' in page and 'Rain accumulated' in page and "stnMode==='diff'" in page
+
+
+def test_long_daily_history_feeds_today_in_harpenden(tmp_path):
+    import sqlite3
+    pub = load_source_module('pub_history', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    c = sqlite3.connect(':memory:')
+    c.execute('create table daily_summary(day text, temperature_min real, temperature_max real, temperature_mean real, humidity_mean real, dew_point_mean real, pressure_min real, pressure_max real, pressure_mean real, rain_mm real, wind_gust_max_mph real, solar_max_wm2 real, uv_max real)')
+    c.executemany('insert into daily_summary values(?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+        ('2023-12-04', 1.0, 9.0, 5.0, 80, 2, 990, 1010, 1000, 6.5, 30, 100, 1),
+        ('2024-12-04', -2.0, 12.5, 5.0, 80, 2, 990, 1010, 1000, 0.0, 30, 100, 1),
+        ('2026-12-04', 0.0, 5.0, 2.0, 80, 2, 990, 1010, 1000, 1.0, 30, 100, 1)])
+    now = int(datetime(2026, 12, 4, 12, tzinfo=timezone.utc).timestamp())
+    feed = pub.daily_history_data(c, now)
+    assert sorted(feed['days']) == ['2023-12-04', '2024-12-04'] and feed['days']['2023-12-04']['rain_mm'] == 6.5
+    dash = _dash(tmp_path)
+    (tmp_path / 'weather_daily_history.json').write_text(json.dumps(feed))
+    history = dash.weather_daily_history()
+    graphs = dash.graph_data(datetime(2026, 12, 4, 12, tzinfo=timezone.utc), [], [], {}, None, {}, {}, history)
+    today = dash.today_in_harpenden(datetime(2026, 12, 4, 12, tzinfo=timezone.utc), graphs['daily'])
+    assert today['years'] == 2 and today['hottest'] == {'value': 12.5, 'year': '2024'}
+    assert today['coldest']['year'] == '2024' and today['wettest'] == {'value': 6.5, 'year': '2023'}

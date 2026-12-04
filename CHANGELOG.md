@@ -1,3 +1,6 @@
+#### V2026.12.04.08
+- Stations graphs: Difference vs Davis view, CSV export for the Stations tab, and accumulated rain per station (publisher feed now includes rain_mm buckets; redeploy the publisher script to the Pi)
+
 #### V2026.12.04.07
 - Graphs page: new Stations tab overlays Davis, Wittboy and Tempest (temperature, humidity, pressure, wind, gust, rain rate, solar, UV) from a new weather_stations_compare.json feed written by the SQLite publisher
 

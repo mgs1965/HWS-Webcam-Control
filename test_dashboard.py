@@ -740,3 +740,25 @@ def test_telemetry_reads_compressed_previous_month(tmp_path):
         handle.write('capture_time,brightness_raw\n%s,10\n' % stamp)
     (tmp_path / 'camera_telemetry_v4_202612.csv').write_text('capture_time,brightness_raw\n%s,11\n' % datetime.now(timezone.utc).isoformat())
     assert [row['brightness_raw'] for row in dashboard.telemetry()] == ['10', '11']
+
+
+def test_station_compare_feed_buckets_rain_and_missing_stations():
+    import sqlite3
+    pub = load_source_module('pub_compare', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    c = sqlite3.connect(':memory:')
+    c.execute('create table sensor(id integer, station_id int, code text)')
+    c.execute('create table sensor_observation(sensor_id int, timestamp_utc int, value real)')
+    c.executemany('insert into sensor values(?,?,?)', [(1, 0, 'th0temp'), (2, 1, 'th1!0temp'), (3, 0, 'rain0total'), (4, 1, 'rain1!0total')])
+    now = 1_800_000_000
+    for i in range(0, 600, 60):
+        c.executemany('insert into sensor_observation values(?,?,?)', [(1, now - i, 10.0), (2, now - i, 12.0), (3, now - i, 0.2), (4, now - i, 0.1)])
+    catalogue = {(st, code): sid for sid, st, code in c.execute('select id,station_id,code from sensor')}
+    feed = pub.compare_data(c, catalogue, now)
+    day = feed['periods']['24h']
+    assert feed['source'] == 'sqlite-v3' and len(feed['periods']['7d']['t']) < len(day['t'])
+    assert {v for v in day['temperature_c_1'] if v is not None} == {12.0}
+    assert set(day['temperature_c_2']) == {None}
+    assert round(sum(v for v in day['rain_mm_0'] if v is not None), 2) == 2.0
+    assert round(sum(v for v in day['rain_mm_1'] if v is not None), 2) == 1.0
+    page = (ROOT / 'weathercam_dashboard/templates/graphs.html').read_text(encoding='utf-8')
+    assert 'Difference vs Davis' in page and 'Rain accumulated' in page and "stnMode==='diff'" in page

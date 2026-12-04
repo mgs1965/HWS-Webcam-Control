@@ -1238,6 +1238,7 @@ def one_hour_changes(c, catalogue, now):
 
     return result
 
+# rain*total sensors store the rain of each one-minute sample (sum1), so SUM gives bucket totals.
 # Same quantity from each station: field -> (aggregate, codes for stations 0,1,2).
 COMPARE_FIELDS={
  'temperature_c':('AVG',('th0temp','th1!0temp','th2!0temp')),
@@ -1248,6 +1249,7 @@ COMPARE_FIELDS={
  'rain_rate_mm_h':('MAX',('rain0rate','rain1!0rate','rain2!0rate')),
  'solar_radiation_wm2':('AVG',('sol0rad','sol1!0rad','sol2!0rad')),
  'uv_index':('AVG',('uv0index','uv1!0index','uv2!0index')),
+ 'rain_mm':('SUM',('rain0total','rain1!0total','rain2!0total')),
 }
 COMPARE_PERIODS={'24h':(24*3600,300),'7d':(7*24*3600,3600)}
 def compare_data(c,catalogue,now):

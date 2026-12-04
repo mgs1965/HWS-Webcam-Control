@@ -1,0 +1,14 @@
+[Unit]
+Description=Publish Harpenden SQLite weather JSON for the dashboard
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=mgs
+WorkingDirectory=/mnt/weathercam/weather
+ExecStartPre=/usr/bin/test -f /mnt/weathercam/data/harpenden_weather.db
+ExecStart=/usr/bin/python3 /mnt/weathercam/weather/sqlite_weather_json_publisher_v1_2.py --db /mnt/weathercam/data/harpenden_weather.db --out-dir /mnt/weathercam/logs
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+TimeoutStartSec=2min

@@ -1,3 +1,6 @@
+#### V2026.12.04.05
+- Ship the SQLite v3 weather backend: collector, JSON publisher, nightly summary and QC scripts and schema are now in the release, and install.sh installs their scripts and systemd units (replaces the stale meteobridge-direct-v3 unit)
+
 #### V2026.12.04.04
 - Meteobridge SQLite v3 live weather feed, rainfall history with provenance and intraday cumulative series, field-level station health, nightly QC status and logical indoor temperature mapping
 

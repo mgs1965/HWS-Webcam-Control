@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish Harpenden SQLite weather JSON every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:30
+AccuracySec=5s
+Unit=weathercam-weather-publisher.service
+
+[Install]
+WantedBy=timers.target

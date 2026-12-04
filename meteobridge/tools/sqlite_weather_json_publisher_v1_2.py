@@ -1292,19 +1292,31 @@ def main():
    'samples':rain_samples,
   }
 
-  # Canonical completed-day rainfall, including unresolved NULL dates.
+  # Canonical completed-day rainfall with provenance.
+  # Missing provenance remains NULL; never infer authority.
   rain_days=[
    {
     'date':day,
     'rain_mm':rain,
     'completeness_pct':completeness,
     'quality_flags':flags,
+    'rainfall_source':classification,
+    'rainfall_confidence':confidence,
    }
-   for day,rain,completeness,flags in c.execute(
+   for day,rain,completeness,flags,classification,confidence
+   in c.execute(
     '''
-    SELECT day,rain_mm,completeness_pct,quality_flags
-    FROM daily_summary
-    ORDER BY day
+    SELECT
+     d.day,
+     d.rain_mm,
+     d.completeness_pct,
+     d.quality_flags,
+     p.classification,
+     p.confidence
+    FROM daily_summary d
+    LEFT JOIN rainfall_provenance p
+      ON p.day_utc=d.day
+    ORDER BY d.day
     '''
    )
   ]

@@ -1,0 +1,60 @@
+id,station_id,code,measurement,unit,role,is_derived,is_active,confidence,notes
+13,0,rain0rate,rain_rate,mm/h,primary,0,1,confirmed,
+12,0,rain0total,rain_total,mm,primary,0,1,confirmed,
+17,0,sol0rad,solar_radiation,W/m2,primary,0,1,confirmed,
+3,0,t3temp,ground_temperature,degC,primary,0,1,confirmed,"Confirmed outside ground-level temperature"
+2,0,th0hum,relative_humidity,percent,primary,0,1,confirmed,"Primary outdoor relative humidity"
+1,0,th0temp,air_temperature,degC,primary,0,1,confirmed,"Primary outdoor air temperature"
+5,0,th10hum,soil_wetness,cbar,primary,0,1,confirmed,"Soil wetness sensor located inside greenhouse; measurement in centibars"
+4,0,th10temp,soil_temperature,degC,primary,0,1,confirmed,"Soil temperature sensor located inside greenhouse"
+7,0,th11hum,soil_moisture_unused,,inactive,0,0,confirmed,"Unused paired moisture channel"
+6,0,th11temp,greenhouse_temperature,degC,primary,0,1,confirmed,"Greenhouse air temperature sensor"
+9,0,th12hum,unused_moisture,,inactive,0,0,confirmed,"Inactive channel"
+8,0,th12temp,unused_temperature,,inactive,0,0,confirmed,"Inactive channel"
+11,0,th13hum,unused_moisture,,inactive,0,0,confirmed,"Inactive/transient channel"
+10,0,th13temp,unused_temperature,,inactive,0,0,confirmed,"Inactive/transient channel"
+20,0,thb0hum,indoor_humidity,percent,primary,0,1,confirmed,
+21,0,thb0press,station_pressure,hPa,primary,0,1,confirmed,
+22,0,thb0seapress,sea_level_pressure,hPa,derived,1,1,confirmed,
+19,0,thb0temp,indoor_temperature,degC,primary,0,1,confirmed,
+18,0,uv0index,uv_index,index,primary,0,1,confirmed,
+15,0,wind0avgwind,wind_average,mph,primary,0,1,confirmed,
+16,0,wind0dir,wind_direction,degree,primary,0,1,confirmed,
+14,0,wind0wind,wind_speed,mph,primary,0,1,confirmed,
+41,1,lgt1!0dist,lightning_distance,km,primary,0,1,confirmed,
+42,1,lgt1!0energy,lightning_energy,meteobridge_raw_integer,primary,0,1,confirmed,"Unverified native lightning energy"
+43,1,lgt1!0total,lightning_count,count,primary,0,1,confirmed,
+30,1,rain1!0rate,rain_rate,mm/h,primary,0,1,confirmed,
+29,1,rain1!0total,rain_total,mm,primary,0,1,confirmed,
+32,1,rain1!1rate,rain_rate,mm/h,alternate,0,1,confirmed,"Additional Meteobridge Wittboy rain representation"
+31,1,rain1!1total,rain_total,mm,alternate,0,1,confirmed,"Additional Meteobridge Wittboy rain representation"
+39,1,sol1!0rad,solar_radiation,W/m2,primary,0,1,confirmed,
+24,1,th1!0hum,relative_humidity,percent,primary,0,1,confirmed,"Wittboy outside humidity"
+23,1,th1!0temp,air_temperature,degC,primary,0,1,confirmed,"Wittboy outside temperature"
+26,1,thb1!0hum,indoor_humidity,percent,primary,0,1,confirmed,"Wittboy indoor humidity"
+27,1,thb1!0press,station_pressure,hPa,primary,0,1,confirmed,
+28,1,thb1!0seapress,sea_level_pressure,hPa,derived,1,1,confirmed,
+25,1,thb1!0temp,indoor_temperature,degC,primary,0,1,confirmed,"Wittboy indoor temperature"
+40,1,uv1!0index,uv_index,index,primary,0,1,confirmed,
+37,1,wind1!0avgwind,wind_average,mph,alternate,0,1,confirmed,"Instance-qualified Wittboy representation"
+38,1,wind1!0dir,wind_direction,degree,alternate,0,1,confirmed,"Instance-qualified Wittboy representation"
+36,1,wind1!0wind,wind_speed,mph,alternate,0,1,confirmed,"Instance-qualified Wittboy representation"
+34,1,wind1avgwind,wind_average,mph,primary,0,1,confirmed,
+35,1,wind1dir,wind_direction,degree,primary,0,1,confirmed,
+33,1,wind1wind,wind_speed,mph,primary,0,1,confirmed,
+57,2,lgt2!0dist,lightning_distance,km,primary,0,1,confirmed,
+58,2,lgt2!0energy,lightning_energy,meteobridge_raw_integer,primary,0,1,confirmed,"Unverified native lightning energy"
+59,2,lgt2!0total,lightning_count,count,primary,0,1,confirmed,
+51,2,rain2!0rate,rain_rate,mm/h,primary,0,1,confirmed,
+50,2,rain2!0total,rain_total,mm,primary,0,1,confirmed,
+55,2,sol2!0rad,solar_radiation,W/m2,primary,0,1,confirmed,
+45,2,th2!0hum,relative_humidity,percent,primary,0,1,confirmed,"Tempest outside humidity"
+44,2,th2!0temp,air_temperature,degC,primary,0,1,confirmed,"Tempest outside temperature"
+47,2,thb2!0hum,relative_humidity,percent,alternate,0,1,high,"Retained Tempest THB humidity; appears to duplicate outdoor humidity"
+48,2,thb2!0press,station_pressure,hPa,primary,0,1,confirmed,
+49,2,thb2!0seapress,sea_level_pressure,hPa,derived,1,1,confirmed,
+46,2,thb2!0temp,air_temperature,degC,alternate,0,1,high,"Retained Tempest THB temperature; appears to duplicate outdoor temperature"
+56,2,uv2!0index,uv_index,index,primary,0,1,confirmed,
+53,2,wind2!0avgwind,wind_average,mph,primary,0,1,confirmed,
+54,2,wind2!0dir,wind_direction,degree,primary,0,1,confirmed,
+52,2,wind2!0wind,wind_speed,mph,primary,0,1,confirmed,

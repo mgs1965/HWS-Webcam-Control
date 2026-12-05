@@ -178,6 +178,8 @@ def validate_schema(connection):
         "weather_daily",
         "daily_summary",
         "monthly_summary",
+        "rainfall_provenance",
+        "source_system",
         "quality_flag",
     }
 
@@ -567,6 +569,103 @@ def build_daily_summary(
     }
 
     return summary
+
+
+def register_rainfall_provenance(connection, daily):
+    """Register independently reconciled authoritative daily rainfall.
+
+    Existing provenance is never overwritten.
+    This function runs inside the finaliser transaction.
+    """
+    day = daily["day"]
+    rain = daily["rain_mm"]
+
+    if rain is None:
+        return False
+
+    if not finite(rain) or rain < 0:
+        raise RuntimeError(
+            f"Invalid authoritative rainfall for {day}"
+        )
+
+    source = connection.execute(
+        """
+        SELECT id
+        FROM source_system
+        WHERE code='METEOBRIDGE_LIVE'
+        """
+    ).fetchone()
+
+    if source is None:
+        raise RuntimeError(
+            "METEOBRIDGE_LIVE source not found"
+        )
+
+    authoritative = connection.execute(
+        """
+        SELECT rain_today_mm
+        FROM weather_daily
+        WHERE day_utc=?
+        """,
+        (day,),
+    ).fetchone()
+
+    if (
+        authoritative is None
+        or authoritative["rain_today_mm"] is None
+    ):
+        return False
+
+    observed = authoritative["rain_today_mm"]
+
+    if not finite(observed) or observed < 0:
+        raise RuntimeError(
+            f"Invalid Meteobridge rainfall for {day}"
+        )
+
+    if abs(float(observed) - float(rain)) > 0.000001:
+        raise RuntimeError(
+            f"Rainfall reconciliation failed for {day}: "
+            f"daily_summary={rain}, weather_daily={observed}"
+        )
+
+    audit_date = (
+        dt.date.fromisoformat(day)
+        + dt.timedelta(days=1)
+    ).isoformat()
+
+    cursor = connection.execute(
+        """
+        INSERT INTO rainfall_provenance(
+            day_utc,
+            classification,
+            source_system_id,
+            method,
+            observation_count,
+            confidence,
+            audit_reference,
+            notes
+        )
+        VALUES(
+            ?,
+            'AUTHORITATIVE_DAILY',
+            ?,
+            'Meteobridge weather_daily sumday',
+            NULL,
+            'AUTHORITATIVE',
+            ?,
+            'Registered by nightly finaliser'
+        )
+        ON CONFLICT(day_utc) DO NOTHING
+        """,
+        (
+            day,
+            source["id"],
+            "nightly-" + audit_date,
+        ),
+    )
+
+    return cursor.rowcount == 1
 
 
 def existing_daily_summary(connection, day_text):
@@ -1149,6 +1248,11 @@ def main():
             )
 
             upsert_daily_summary(
+                connection,
+                daily,
+            )
+
+            provenance_added = register_rainfall_provenance(
                 connection,
                 daily,
             )

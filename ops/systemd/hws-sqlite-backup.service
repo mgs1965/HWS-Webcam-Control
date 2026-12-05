@@ -1,0 +1,16 @@
+[Unit]
+Description=HWS consistent SQLite v3 backup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+EnvironmentFile=-/etc/weathercam/sqlite-backup.env
+ExecStart=/bin/bash /mnt/weathercam/HWS-Webcam-Control/ops/hws-sqlite-backup.sh
+Nice=15
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=2h
+NoNewPrivileges=true
+PrivateTmp=true

@@ -28,8 +28,25 @@ mv -- "$tmp/$base.sha256" "$OUT/$base.sha256"
 # Optional remote copy: must be a mounted independent filesystem, not a directory on the source disk.
 # Remote replication is required before this can be called off-device protected.
 if [[ -n $REMOTE ]]; then
-  [[ -d $REMOTE && -w $REMOTE ]] || { echo 'Remote destination unavailable' >&2; exit 1; }
-  [[ $(stat -c %d "$REMOTE") != $(stat -c %d "$OUT") ]] || { echo 'Remote is on same filesystem' >&2; exit 1; }
+  [[ -d $REMOTE && -w $REMOTE ]] || {
+    echo 'Remote destination unavailable' >&2
+    exit 1
+  }
+
+  # Require the intended mounted NAS, not merely another filesystem.
+  mount_source=$(findmnt -n -M "$REMOTE" -o SOURCE)
+  mount_type=$(findmnt -n -M "$REMOTE" -o FSTYPE)
+
+  if [[ "$mount_source" != "//192.168.0.105/hwsbackup" ||
+        "$mount_type" != "cifs" ]]; then
+    echo "Invalid NAS mount: $mount_source ($mount_type)" >&2
+    exit 1
+  fi
+
+  [[ $(stat -c %d "$REMOTE") != $(stat -c %d "$OUT") ]] || {
+    echo 'Remote is on same filesystem' >&2
+    exit 1
+  }
   cp -- "$OUT/$base" "$REMOTE/.$base.part"
   cp -- "$OUT/$base.sha256" "$REMOTE/.$base.sha256.part"
   (cd "$REMOTE" && sha256sum -c ".$base.sha256.part" >/dev/null) 2>/dev/null || {

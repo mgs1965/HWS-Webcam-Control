@@ -57,6 +57,61 @@ if [[ -n $REMOTE ]]; then
   mv -- "$REMOTE/.$base.sha256.part" "$REMOTE/$base.sha256"
   (cd "$REMOTE" && sha256sum -c "$base.sha256")
 fi
+# NAS retention: keep the newest configured number of backups.
+# Only run after successful remote checksum verification.
+# Default is dry-run until explicitly enabled.
+prune_remote() {
+  local keep=${HWS_SQLITE_REMOTE_KEEP:-30}
+  local apply=${HWS_SQLITE_REMOTE_PRUNE:-0}
+
+  [[ "$keep" =~ ^[0-9]+$ ]] &&
+    ((keep >= 2 && keep <= 365)) || {
+      echo "Invalid NAS retention count" >&2
+      return 1
+    }
+
+  [[ "$apply" == 0 || "$apply" == 1 ]] || {
+    echo "Invalid NAS prune setting" >&2
+    return 1
+  }
+
+  [[ -n "$REMOTE" ]] || return 0
+
+  # Never prune unless the exact expected NAS is mounted.
+  [[ "$(findmnt -n -M "$REMOTE" -o SOURCE)" == "//192.168.0.105/hwsbackup" ]] || return 1
+
+  [[ "$(findmnt -n -M "$REMOTE" -o FSTYPE)" == "cifs" ]] || return 1
+
+  local files=()
+  local i name
+
+  mapfile -t files < <(
+    find "$REMOTE" -maxdepth 1 -type f       -name 'harpenden_weather-*.db.gz'       -printf '%f\n' | sort -r
+  )
+
+  echo "NAS backups: ${#files[@]}"
+  echo "NAS retention: $keep"
+
+  for ((i=keep; i<${#files[@]}; i++)); do
+    name=${files[i]}
+
+    # Only manage archives using our timestamped naming convention.
+    [[ "$name" =~ ^harpenden_weather-[0-9]{8}T[0-9]{6}Z\.db\.gz$ ]] ||
+      continue
+
+    if [[ "$apply" == 1 ]]; then
+      rm -- "$REMOTE/$name"
+      rm -f -- "$REMOTE/$name.sha256"
+      echo "PRUNED: $name"
+    else
+      echo "DRY RUN: would remove $name"
+    fi
+  done
+}
+
+# Prune NAS archives after successful backup verification.
+prune_remote
+
 # Prune only after all required operations succeeded. Never delete test files or the newest backup.
 mapfile -t files < <(find "$OUT" -maxdepth 1 -type f -name 'harpenden_weather-*.db.gz' -printf '%f\n' | sort -r)
 for ((i=KEEP;i<${#files[@]};i++)); do

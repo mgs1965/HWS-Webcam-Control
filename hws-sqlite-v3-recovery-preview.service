@@ -1,0 +1,26 @@
+[Unit]
+Description=HWS SQLite v3 recovery orchestration preview
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+
+WorkingDirectory=/mnt/weathercam/HWS-Webcam-Control
+
+ExecStart=/usr/bin/python3 /mnt/weathercam/HWS-Webcam-Control/sqlite_v3_recovery_orchestrator.py --dynamic-window
+
+TimeoutStartSec=120
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/run/hws-recovery
+RuntimeDirectory=hws-recovery
+RuntimeDirectoryMode=0750
+ProtectHome=yes
+
+StandardOutput=journal
+StandardError=journal

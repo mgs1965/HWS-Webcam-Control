@@ -9,6 +9,10 @@ from pathlib import Path
 from sqlite_v3_recovery_production_snapshot import capture
 from sqlite_v3_recovery_production_verify_insertions import verify
 from sqlite_v3_recovery_production_finalise import finalise_production
+from sqlite_v3_recovery_production_evidence_coordinator import assess
+from sqlite_v3_recovery_stage7_reconcile_coordinator import reconcile as reconcile_stage7
+from sqlite_v3_recovery_stage7_lock import execution_lock
+from sqlite_v3_recovery_stage7_worker_finalise import prepare_finalisation
 
 
 def main():
@@ -128,108 +132,158 @@ def main():
 
             cp.commit()
 
-        # Capture the missing observations and register attempt.
-        snapshot = capture(
-            weather_path,
-            checkpoint_path,
-            checkpoint_id,
-            1,
-            "thb1!0temp",
-            hour,
-            6,
-        )
+        lock_path = base / "stage7-execution.lock"
 
-        assert len(snapshot["missing"]) == 6
-        assert snapshot["attempt_number"] == 1
+        with execution_lock(lock_path):
+            # Capture the missing observations and register attempt.
+            snapshot = capture(
+                weather_path,
+                checkpoint_path,
+                checkpoint_id,
+                1,
+                "thb1!0temp",
+                hour,
+                6,
+            )
 
-        print("PASS: Atomic snapshot and attempt registration")
+            assert len(snapshot["missing"]) == 6
+            assert snapshot["attempt_number"] == 1
 
-        start = datetime.fromtimestamp(
-            hour, timezone.utc
-        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            print("PASS: Atomic snapshot and attempt registration")
 
-        end = datetime.fromtimestamp(
-            hour + 3540, timezone.utc
-        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            start = datetime.fromtimestamp(
+                hour, timezone.utc
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Simulate recovery and collector commits.
-        with sqlite3.connect(weather_path) as db:
-            db.executemany("""
-                INSERT INTO import_batch
-                VALUES(?,?,?,?,?,?,?)
-            """, [
-                (
-                    101, 4, "meteobridge:database-ui:minute",
-                    start, end, "completed", 3
-                ),
-                (
-                    102, 3, "meteobridge:template.cgi:v3.3",
-                    None, None, "completed", 2
-                ),
-            ])
+            end = datetime.fromtimestamp(
+                hour + 3540, timezone.utc
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-            db.executemany("""
-                INSERT INTO sensor_observation
-                VALUES(?,?,?,1)
-            """, [
-                (timestamps[0], 23, 101),
-                (timestamps[1], 23, 101),
-                (timestamps[2], 23, 101),
-                (timestamps[3], 23, 102),
-                (timestamps[4], 23, 102),
-            ])
+            # Simulate recovery and collector commits.
+            with sqlite3.connect(weather_path) as db:
+                db.executemany("""
+                    INSERT INTO import_batch
+                    VALUES(?,?,?,?,?,?,?)
+                """, [
+                    (
+                        101, 4, "meteobridge:database-ui:minute",
+                        start, end, "completed", 3
+                    ),
+                    (
+                        102, 3, "meteobridge:template.cgi:v3.3",
+                        None, None, "completed", 2
+                    ),
+                ])
 
-            db.commit()
+                db.executemany("""
+                    INSERT INTO sensor_observation
+                    VALUES(?,?,?,1)
+                """, [
+                    (timestamps[0], 23, 101),
+                    (timestamps[1], 23, 101),
+                    (timestamps[2], 23, 101),
+                    (timestamps[3], 23, 102),
+                    (timestamps[4], 23, 102),
+                ])
 
-        print("PASS: Simulated recovery and collector commits")
+                db.commit()
 
-        evidence = verify(
-            weather_path,
-            checkpoint_path,
-            snapshot["attempt_id"],
-            101,
-        )
+            print("PASS: Simulated recovery and collector commits")
 
-        assert evidence["recovery_inserted"] == 3
-        assert evidence["other_inserted"] == 2
-        assert evidence["remaining_missing"] == 1
+            evidence = verify(
+                weather_path,
+                checkpoint_path,
+                snapshot["attempt_id"],
+                101,
+            )
 
-        print("PASS: Independent insertion provenance")
+            assert evidence["recovery_inserted"] == 3
+            assert evidence["other_inserted"] == 2
+            assert evidence["remaining_missing"] == 1
 
-        with sqlite3.connect(checkpoint_path) as cp:
-            cp.execute("PRAGMA foreign_keys=ON")
-            cp.execute("BEGIN IMMEDIATE")
+            print("PASS: Independent insertion provenance")
 
-            try:
-                decision = finalise_production(
-                    cp,
-                    checkpoint_id,
-                    snapshot["attempt_id"],
-                    101,
-                    before=6,
-                    after=evidence["remaining_missing"],
-                    recovery_inserted=evidence["recovery_inserted"],
-                    other_inserted=evidence["other_inserted"],
-                    other_verified=True,
-                )
+            assessment = assess(
+                weather_path=weather_path,
+                checkpoint_path=checkpoint_path,
+                checkpoint_id=checkpoint_id,
+                attempt_id=snapshot["attempt_id"],
+                recovery_batch_id=101,
+                before=6,
+                attempts=1,
+            )
 
-                cp.commit()
+            assert assessment["decision"].status == "PARTIAL"
+            assert assessment["decision"].inserted == 3
+            assert assessment["decision"].remaining == 1
+            assert assessment["execution_enabled"] is False
+            assert assessment["evidence"] == evidence
 
-            except BaseException:
-                cp.rollback()
-                raise
+            print("PASS: Stage 7 trusted evidence assessment")
 
-            row = cp.execute("""
-                SELECT status,remaining_missing,inserted_total
-                FROM recovery_checkpoint
-                WHERE id=?
-            """, (checkpoint_id,)).fetchone()
+            reconciliation, reason = reconcile_stage7(
+                weather_path,
+                checkpoint_path,
+                checkpoint_id,
+            )
 
-            assert row == ("PARTIAL", 1, 3)
-            assert decision.inserted == 3
+            assert reconciliation == "VERIFIED", (
+                reconciliation,
+                reason,
+            )
 
-            print("PASS: Atomic checkpoint finalisation")
-            print("PASS: Recovery-only accounting")
+            print("PASS: Stage 7 mixed-source reconciliation")
+
+            preview = prepare_finalisation(
+                weather_path,
+                checkpoint_path,
+                checkpoint_id,
+                snapshot["attempt_id"],
+                101,
+            )
+
+            assert preview["finalisation_enabled"] is False
+            assert preview["decision"].status == "PARTIAL"
+            assert preview["decision"].inserted == 3
+            assert preview["decision"].remaining == 1
+            assert preview["evidence"]["other_inserted"] == 2
+
+            print("PASS: Stage 7 worker finalisation preview")
+
+            with sqlite3.connect(checkpoint_path) as cp:
+                cp.execute("PRAGMA foreign_keys=ON")
+                cp.execute("BEGIN IMMEDIATE")
+
+                try:
+                    decision = finalise_production(
+                        cp,
+                        checkpoint_id,
+                        snapshot["attempt_id"],
+                        101,
+                        before=6,
+                        after=evidence["remaining_missing"],
+                        recovery_inserted=evidence["recovery_inserted"],
+                        other_inserted=evidence["other_inserted"],
+                        other_verified=True,
+                    )
+
+                    cp.commit()
+
+                except BaseException:
+                    cp.rollback()
+                    raise
+
+                row = cp.execute("""
+                    SELECT status,remaining_missing,inserted_total
+                    FROM recovery_checkpoint
+                    WHERE id=?
+                """, (checkpoint_id,)).fetchone()
+
+                assert row == ("PARTIAL", 1, 3)
+                assert decision.inserted == 3
+
+                print("PASS: Atomic checkpoint finalisation")
+                print("PASS: Recovery-only accounting")
 
     print()
     print("PRODUCTION INTEGRATION REHEARSAL PASSED")

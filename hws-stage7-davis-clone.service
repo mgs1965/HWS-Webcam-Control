@@ -1,0 +1,21 @@
+[Unit]
+Description=HWS Stage 7 Davis Clone Recovery Rehearsal
+ConditionPathExists=/tmp/hws-stage7-davis-execution-omm5c5cd/weather.db
+ConditionPathExists=/tmp/hws-stage7-davis-execution-omm5c5cd/checkpoints.db
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+WorkingDirectory=/opt/hws-recovery
+EnvironmentFile=/etc/weathercam/dashboard.env
+LoadCredential=stage7-authorisation:/etc/weathercam/stage7-clone-authorisation.conf
+
+ExecStartPre=+/usr/bin/python3 /opt/hws-recovery/sqlite_v3_recovery_stage7_authorisation.py
+
+ExecStart=/usr/bin/python3 -c 'import sqlite_v3_recovery_stage7_guarded_execution as g; g.execute_single_use_clone()'
+
+TimeoutStartSec=180
+Restart=no
+NoNewPrivileges=yes
+PrivateTmp=no

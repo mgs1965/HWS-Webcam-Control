@@ -186,10 +186,15 @@ def main():
         # Authorisation is checked before checkpoint access.
         check_authorisation()
 
-        # No execution implementation exists yet.
-        raise RuntimeError(
-            "Production execution path not implemented"
+        from sqlite_v3_recovery_production_lock import (
+            controller_lock,
         )
+
+        with controller_lock():
+            # No execution implementation exists yet.
+            raise RuntimeError(
+                "Production execution path not implemented"
+            )
 
     if args.checkpoint <= 0:
         parser.error("Checkpoint ID must be positive")

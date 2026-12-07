@@ -17,8 +17,8 @@ TimeoutStartSec=120
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/run/hws-recovery
-RuntimeDirectory=hws-recovery
+ReadWritePaths=/run/hws-recovery-preview
+RuntimeDirectory=hws-recovery-preview
 RuntimeDirectoryMode=0750
 ProtectHome=yes
 

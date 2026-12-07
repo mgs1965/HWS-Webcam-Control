@@ -28,7 +28,7 @@ END = "2026-12-04T16:00:00Z"
 MAX_REQUESTS = 10
 
 ORCHESTRATOR_LOCK = Path(
-    "/run/hws-recovery/orchestrator.lock"
+    "/run/hws-recovery-preview/orchestrator.lock"
 )
 
 

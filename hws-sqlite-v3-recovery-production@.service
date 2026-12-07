@@ -23,9 +23,9 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
 
-ReadWritePaths=/run/hws-recovery
+ReadWritePaths=/run/hws-recovery-production
 
-RuntimeDirectory=hws-recovery
+RuntimeDirectory=hws-recovery-production
 RuntimeDirectoryMode=0750
 
 StandardOutput=journal

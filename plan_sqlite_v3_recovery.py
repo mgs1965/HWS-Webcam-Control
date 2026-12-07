@@ -54,6 +54,11 @@ def main():
     p.add_argument("--db", default=DEFAULT_DB)
     p.add_argument("--hours", type=int, default=6)
     p.add_argument(
+        "--clone-rehearsal",
+        action="store_true",
+        help="Evaluate frozen clone health at --as-of time"
+    )
+    p.add_argument(
         "--as-of",
         help="Analysis time in UTC, e.g. 2026-12-05T17:02:00Z"
     )
@@ -87,6 +92,26 @@ def main():
 
     if not path.is_file():
         raise SystemExit("Database missing")
+
+    if a.clone_rehearsal:
+        if not a.as_of:
+            p.error("--clone-rehearsal requires --as-of")
+
+        allowed = Path(
+            "/mnt/weathercam/meteobridge-analysis"
+        ).resolve()
+
+        if allowed not in path.parents:
+            p.error(
+                "Clone rehearsal requires analysis directory"
+            )
+
+        production = Path(
+            "/mnt/weathercam/data/harpenden_weather.db"
+        ).resolve()
+
+        if path == production:
+            p.error("Production database prohibited")
 
     supported = load_supported()
 
@@ -141,7 +166,11 @@ def main():
 
         # Collector health is assessed against actual current
         # UTC time, not the historical analysis --as-of time.
-        health = classify(latest, real_now)
+        health_now = (
+            now if a.clone_rehearsal else real_now
+        )
+
+        health = classify(latest, health_now)
 
         print("===== COLLECTOR HEALTH GATE =====")
         print("Status:", health)
@@ -185,7 +214,7 @@ def main():
             ).fetchone()
 
             station_health[station] = classify(
-                row[0], real_now
+                row[0], health_now
             )
 
         print("Station health:", station_health)

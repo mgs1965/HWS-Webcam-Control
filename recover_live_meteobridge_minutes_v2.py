@@ -283,8 +283,46 @@ def compare(existing, recovered, tolerance=1e-6):
     return "conflict"
 
 
+PRODUCTION_WEATHER = Path(
+    "/mnt/weathercam/data/harpenden_weather.db"
+)
+
+
+def reject_direct_production_commit(db_path, commit):
+    """Fail closed for direct production recovery writes."""
+
+    destination = Path(db_path).resolve()
+    production = PRODUCTION_WEATHER.resolve()
+
+    if not commit:
+        return
+
+    if destination == production:
+        raise RuntimeError(
+            "Direct production recovery commits are prohibited"
+        )
+
+    # Reject hard links to the production database.
+    if destination.exists() and production.exists():
+        destination_info = destination.stat()
+        production_info = production.stat()
+
+        if (
+            destination_info.st_dev == production_info.st_dev
+            and destination_info.st_ino == production_info.st_ino
+        ):
+            raise RuntimeError(
+                "Direct production recovery commits are prohibited"
+            )
+
+
 def main():
     a = parse_args()
+
+    reject_direct_production_commit(
+        a.db,
+        a.commit,
+    )
 
     if a.start > a.end:
         raise SystemExit("start must not be after end")
@@ -636,6 +674,7 @@ def main():
     batch_id = cursor.lastrowid
 
     inserted = 0
+    late_duplicates = 0
 
     try:
         for (
@@ -679,6 +718,9 @@ def main():
 
             inserted += cursor.rowcount
 
+            if cursor.rowcount == 0:
+                late_duplicates += 1
+
         completed_at = datetime.now(
             timezone.utc
         ).strftime("%Y-%m-%d %H:%M:%S")
@@ -700,6 +742,7 @@ def main():
                 "Direct Meteobridge PRO2 minute recovery; "
                 f"inserted={inserted}; "
                 f"duplicates={stats['duplicate']}; "
+                f"late_duplicates={late_duplicates}; "
                 f"conflicts={stats['conflict']}; "
                 f"sentinels={stats['sentinel']}",
                 batch_id,

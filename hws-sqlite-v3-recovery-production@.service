@@ -1,0 +1,32 @@
+[Unit]
+Description=HWS controlled production recovery checkpoint %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+
+WorkingDirectory=/opt/hws-recovery
+
+# Run the authorisation check with root privileges.
+# Exit 1-254 skips ExecStart without running recovery.
+ExecCondition=+/usr/bin/python3 -B /opt/hws-recovery/sqlite_v3_recovery_production_authorisation.py
+
+ExecStart=/usr/bin/python3 -B /opt/hws-recovery/sqlite_v3_recovery_production_execute.py --checkpoint %i
+
+TimeoutStartSec=240
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+ReadWritePaths=/run/hws-recovery
+
+RuntimeDirectory=hws-recovery
+RuntimeDirectoryMode=0750
+
+StandardOutput=journal
+StandardError=journal

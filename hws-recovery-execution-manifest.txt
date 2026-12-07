@@ -1,0 +1,8 @@
+# HWS Stage 6 production execution dependencies
+# NOT AUTHORISED FOR PRODUCTION EXECUTION
+
+recover_live_meteobridge_minutes_v2.py
+sqlite_v3_recovery_atomic_start.py
+sqlite_v3_recovery_finalise.py
+sqlite_v3_recovery_retry.py
+sqlite_v3_recovery_resume.py

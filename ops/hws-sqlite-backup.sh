@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 umask 077
 DB=${HWS_SQLITE_DB:-/mnt/weathercam/data/harpenden_weather.db}
+PREFIX=${HWS_SQLITE_BACKUP_PREFIX:-harpenden_weather}
+[[ $PREFIX =~ ^[a-zA-Z0-9_]+$ ]] || {
+  echo 'Invalid backup prefix' >&2
+  exit 2
+}
 OUT=${HWS_SQLITE_BACKUP_DIR:-/mnt/weathercam/backups/sqlite}
 KEEP=${HWS_SQLITE_BACKUP_KEEP:-14}
 LOCK=${HWS_SQLITE_BACKUP_LOCK:-/mnt/weathercam/backups/sqlite/.backup.lock}
@@ -12,7 +17,7 @@ mkdir -p "$OUT"
 exec 9>"$LOCK"
 flock -n 9 || { echo 'Backup already running' >&2; exit 1; }
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-base="harpenden_weather-${stamp}.db.gz"
+base="${PREFIX}-${stamp}.db.gz"
 tmp=$(mktemp -d "$OUT/.backup-${stamp}.XXXXXXXX")
 trap 'rc=$?; rm -rf -- "$tmp"; if ((rc)); then echo "SQLite backup FAILED rc=$rc" >&2; fi' EXIT
 snapshot="$tmp/snapshot.db"
@@ -86,7 +91,7 @@ prune_remote() {
   local i name
 
   mapfile -t files < <(
-    find "$REMOTE" -maxdepth 1 -type f       -name 'harpenden_weather-*.db.gz'       -printf '%f\n' | sort -r
+    find "$REMOTE" -maxdepth 1 -type f       -name "${PREFIX}-*.db.gz"       -printf '%f\n' | sort -r
   )
 
   echo "NAS backups: ${#files[@]}"
@@ -96,7 +101,7 @@ prune_remote() {
     name=${files[i]}
 
     # Only manage archives using our timestamped naming convention.
-    [[ "$name" =~ ^harpenden_weather-[0-9]{8}T[0-9]{6}Z\.db\.gz$ ]] ||
+    [[ "$name" =~ ^${PREFIX}-[0-9]{8}T[0-9]{6}Z\.db\.gz$ ]] ||
       continue
 
     if [[ "$apply" == 1 ]]; then
@@ -113,7 +118,7 @@ prune_remote() {
 prune_remote
 
 # Prune only after all required operations succeeded. Never delete test files or the newest backup.
-mapfile -t files < <(find "$OUT" -maxdepth 1 -type f -name 'harpenden_weather-*.db.gz' -printf '%f\n' | sort -r)
+mapfile -t files < <(find "$OUT" -maxdepth 1 -type f -name "${PREFIX}-*.db.gz" -printf '%f\n' | sort -r)
 for ((i=KEEP;i<${#files[@]};i++)); do
   rm -f -- "$OUT/${files[i]}" "$OUT/${files[i]}.sha256"
 done

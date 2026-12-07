@@ -1,0 +1,9 @@
+# Stage 6 production integration modules
+# Production execution remains disabled
+
+sqlite_v3_recovery_production_snapshot.py
+sqlite_v3_recovery_production_transitions.py
+sqlite_v3_recovery_production_verify_insertions.py
+sqlite_v3_recovery_production_finalise.py
+sqlite_v3_recovery_production_execute.py
+sqlite_v3_recovery_production_rollback_check.py

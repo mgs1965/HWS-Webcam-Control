@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily HWS recovery checkpoint backup at 03:20 UTC
+
+[Timer]
+OnCalendar=*-*-* 03:20:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=hws-recovery-checkpoint-backup.service
+
+[Install]
+WantedBy=timers.target

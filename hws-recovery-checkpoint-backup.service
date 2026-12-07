@@ -1,0 +1,27 @@
+[Unit]
+Description=HWS recovery checkpoint SQLite backup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+
+Environment=HWS_SQLITE_DB=/mnt/weathercam/data/hws_recovery_checkpoints.db
+Environment=HWS_SQLITE_BACKUP_DIR=/mnt/weathercam/backups/sqlite
+Environment=HWS_SQLITE_BACKUP_PREFIX=hws_recovery_checkpoints
+Environment=HWS_SQLITE_BACKUP_LOCK=/mnt/weathercam/backups/sqlite/.checkpoint-backup.lock
+Environment=HWS_SQLITE_BACKUP_KEEP=14
+Environment=HWS_SQLITE_BACKUP_REMOTE=/mnt/weathercam/nas-backups
+Environment=HWS_SQLITE_REMOTE_KEEP=30
+Environment=HWS_SQLITE_REMOTE_PRUNE=0
+
+ExecStart=/bin/bash /mnt/weathercam/HWS-Webcam-Control/ops/hws-sqlite-backup.sh
+
+Nice=15
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=30min
+
+NoNewPrivileges=yes
+PrivateTmp=yes

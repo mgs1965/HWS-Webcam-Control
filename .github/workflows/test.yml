@@ -17,8 +17,38 @@ jobs:
         run: for f in *.sh; do bash -n "$f"; done
       - name: Verify release contents
         run: python3 verify.py
+      - name: Stage 8 guarded safety tests
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -B - <<'PY'
+          import os
+
+          identities = {
+              name: getattr(os, name)()
+              for name in ("getuid", "geteuid", "getgid", "getegid")
+          }
+          print("Stage 8 CI account:", identities, flush=True)
+          if any(value in (0, 1000) for value in identities.values()):
+              raise SystemExit("Stage 8 CI requires genuine non-root, non-1000 UID/GID")
+          PY
+          python3 -B -m pytest -q -p no:cacheprovider \
+            test_stage8_safety.py test_stage8_prepare_clone.py \
+            test_stage8_test_isolation.py test_stage8_test_fixtures.py \
+            test_stage8_test_integration.py \
+            test_stage8_deployment.py test_stage8_installer.py
       - name: Unit tests
-        run: python3 -m pytest -q
+        # Stage 7 collection imports the engine; Stage 8 needs a clean process.
+        run: |
+          python3 -m pytest -q \
+            --ignore=test_stage8_safety.py \
+            --ignore=test_stage8_prepare_clone.py \
+            --ignore=test_stage8_test_isolation.py \
+            --ignore=test_stage8_test_fixtures.py \
+            --ignore=test_stage8_test_integration.py \
+            --ignore=test_stage8_deployment.py \
+            --ignore=test_stage8_installer.py
       - name: Headless Chrome page smoke test
         run: python3 -m unittest test_site_smoke -v
         env:

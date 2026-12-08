@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Fixture-only Stage 8 safety tests. Run directly with python3 -B.
-
-The audit hook is installed before importing recovery code. It refuses database
-access and writes outside the one disposable root, sockets, and real processes.
-No existing test modules are discovered or executed.
-"""
+"""Fixture-only Stage 8 safety tests, discoverable by unittest and pytest."""
 
 import errno
 import hashlib
@@ -20,56 +15,40 @@ import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
-from urllib.parse import unquote, urlsplit
+from hws_stage8_test_fixtures import GuardedStage8TestCase
 
 
 ROOT = None
-SQLITE_OPENS = []
-BLOCKED = []
+class Stage8SafetyTests(GuardedStage8TestCase):
+    MODULES = {
+        "config_module": "sqlite_v3_recovery_stage8_config",
+        "lifecycle": "sqlite_v3_recovery_stage8_lifecycle",
+        "worker": "sqlite_v3_recovery_stage8_subprocess",
+        "failure": "sqlite_v3_recovery_stage8_failure",
+        "verification": "sqlite_v3_recovery_stage8_verification",
+        "registered": "sqlite_v3_recovery_stage8_registered",
+        "handoff": "sqlite_v3_recovery_stage8_guarded_handoff",
+        "adapter": "sqlite_v3_recovery_stage8_clone_adapter",
+        "coordinator": "sqlite_v3_recovery_stage8_coordinator",
+        "service_auth": "sqlite_v3_recovery_stage8_service_authorisation",
+        "root_auth": "sqlite_v3_recovery_stage8_authorisation",
+        "service_entry": "sqlite_v3_recovery_stage8_service",
+        "deployment": "sqlite_v3_recovery_stage8_deployment",
+        "finaliser": "sqlite_v3_recovery_production_finalise",
+        "guarded": "sqlite_v3_recovery_stage7_guarded_execution",
+        "stage7_paths": "sqlite_v3_recovery_stage7_execution_coordinator",
+        "lock_module": "sqlite_v3_recovery_stage7_lock",
+    }
 
-
-def contained(path):
-    try:
-        Path(path).resolve().relative_to(ROOT)
-    except (TypeError, ValueError):
-        return False
-    return True
-
-
-def safety_audit(event, args):
-    if event == "sqlite3.connect":
-        name = os.fsdecode(args[0])
-        path = unquote(urlsplit(name).path) if name.startswith("file:") else name
-        if not contained(path):
-            BLOCKED.append(event)
-            raise AssertionError("SQLite access outside disposable fixture prohibited")
-        SQLITE_OPENS.append(path)
-    elif event.startswith(("socket.", "subprocess.", "os.exec", "os.spawn")) or event in (
-        "os.system", "os.fork", "os.forkpty", "os.kill", "os.killpg",
-    ):
-        BLOCKED.append(event)
-        raise AssertionError(f"Network/process operation prohibited: {event}")
-    elif event == "open":
-        path, mode, flags = args
-        writing = flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC)
-        if writing and not isinstance(path, int) and not contained(path):
-            raise AssertionError("Write outside disposable fixture prohibited")
-    elif event in ("os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate"):
-        path = args[0]
-        dir_fd = args[-1] if event in ("os.remove", "os.rmdir", "os.mkdir") else None
-        # shutil uses directory-relative descriptors to remove its own fixtures.
-        if isinstance(dir_fd, int) and dir_fd >= 0:
-            path = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / path
-        if not isinstance(path, int) and not contained(path):
-            raise AssertionError("Filesystem mutation outside disposable fixture prohibited")
-    elif event in ("os.rename", "os.link", "os.symlink"):
-        for path in args[:2]:
-            if not contained(path):
-                raise AssertionError("Filesystem alias outside disposable fixture prohibited")
-
-
-class Stage8SafetyTests(unittest.TestCase):
     def setUp(self):
+        super().setUp()
+        scope = sys.modules[__name__]
+        for name, value in (
+            ("HOUR", config_module.APPROVED_HOUR),
+            ("MISSING", config_module.APPROVED_HOUR + 24 * 60),
+            ("execution_lock", lock_module.execution_lock),
+        ):
+            self.stack.enter_context(patch.object(scope, name, value, create=True))
         self.starting_batch = 8337
         self.base = Path(tempfile.mkdtemp(prefix="clone-", dir=ROOT))
         self.weather = self.base / "weather.db"
@@ -132,8 +111,6 @@ class Stage8SafetyTests(unittest.TestCase):
         self.config = config_module.RehearsalConfig(
             self.base, "ea234f14-c9c8-4f4d-8db6-d5e8b3cf49ad",
         )
-        self.stack = ExitStack()
-        self.addCleanup(self.stack.close)
         self.engine = self.base / "mock-engine.py"
         self.engine.write_bytes(b"# Fixture engine; never executed.\n")
         self.engine_lock = self.base / "engine.lock"
@@ -143,19 +120,7 @@ class Stage8SafetyTests(unittest.TestCase):
         self.stack.enter_context(patch.object(
             worker, "EXPECTED_HASH", hashlib.sha256(self.engine.read_bytes()).hexdigest(),
         ))
-        # The only bypass is the root-owned engine stat; all clone identity,
-        # lease, command, fingerprint and database checks remain real.
-        real_lstat = Path.lstat
-
-        def fixture_lstat(path):
-            info = real_lstat(path)
-            if path == self.engine:
-                values = list(info)
-                values[4:6] = [0, 0]
-                return os.stat_result(values)
-            return info
-
-        self.stack.enter_context(patch.object(Path, "lstat", fixture_lstat))
+        self.identities.root_artifacts.add(self.engine)
 
     def commit_recovery(self):
         recovery_batch = self.starting_batch + 1
@@ -1385,39 +1350,9 @@ class Stage8SafetyTests(unittest.TestCase):
 
 
 def main():
-    global ROOT, HOUR, MISSING
-    global config_module, lifecycle, worker, failure, verification, registered
-    global handoff, adapter, coordinator, service_auth, finaliser, guarded, execution_lock
-    global stage7_paths, root_auth, service_entry, deployment
-    sys.dont_write_bytecode = True
-    # Pin tempfile to /tmp rather than inheriting a possibly unsafe TMPDIR.
-    with tempfile.TemporaryDirectory(prefix="hws-stage8-tests-", dir="/tmp") as tmp:
-        ROOT = Path(tmp)
-        sys.addaudithook(safety_audit)
-        import sqlite_v3_recovery_stage8_config as config_module
-        import sqlite_v3_recovery_stage8_lifecycle as lifecycle
-        import sqlite_v3_recovery_stage8_subprocess as worker
-        import sqlite_v3_recovery_stage8_failure as failure
-        import sqlite_v3_recovery_stage8_verification as verification
-        import sqlite_v3_recovery_stage8_registered as registered
-        import sqlite_v3_recovery_stage8_guarded_handoff as handoff
-        import sqlite_v3_recovery_stage8_clone_adapter as adapter
-        import sqlite_v3_recovery_stage8_coordinator as coordinator
-        import sqlite_v3_recovery_stage8_service_authorisation as service_auth
-        import sqlite_v3_recovery_stage8_authorisation as root_auth
-        import sqlite_v3_recovery_stage8_service as service_entry
-        import sqlite_v3_recovery_stage8_deployment as deployment
-        import sqlite_v3_recovery_production_finalise as finaliser
-        import sqlite_v3_recovery_stage7_guarded_execution as guarded
-        import sqlite_v3_recovery_stage7_execution_coordinator as stage7_paths
-        from sqlite_v3_recovery_stage7_lock import execution_lock
-        HOUR = config_module.APPROVED_HOUR
-        MISSING = HOUR + 24 * 60
-        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Stage8SafetyTests)
-        result = unittest.TextTestRunner(verbosity=2).run(suite)
-        print(f"SQLite opens confined to disposable fixture: {len(SQLITE_OPENS)}")
-        print("Real subprocesses and socket operations blocked by audit hook.")
-        return 0 if result.wasSuccessful() else 1
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(Stage8SafetyTests)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    return 0 if result.wasSuccessful() else 1
 
 
 if __name__ == "__main__":

@@ -1,48 +1,18 @@
 #!/usr/bin/env python3
-"""Disposable fixture-only tests for the Stage 8 clone preparation utility.
-
-Run directly with python3 -B. All databases live under one temp directory;
-sockets and subprocesses are blocked.
-"""
+"""Disposable clone-preparation tests, discoverable by unittest and pytest."""
 
 import os
 import sqlite3
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
+from hws_stage8_test_fixtures import GuardedStage8TestCase
+
+
 ROOT = None
-
-
-def audit(event, args):
-    if event == "sqlite3.connect":
-        name = os.fsdecode(args[0])
-        path = unquote(urlsplit(name).path) if name.startswith("file:") else name
-        Path(path).resolve().relative_to(ROOT)
-    elif event.startswith(("socket.", "subprocess.", "os.exec", "os.spawn")) or event in (
-        "os.system", "os.fork", "os.forkpty", "os.kill", "os.killpg",
-    ):
-        raise AssertionError(f"Prohibited operation: {event}")
-    elif event == "open":
-        path, mode, flags = args
-        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC):
-            if not isinstance(path, int):
-                # The utility's O_EXCL reservations use a pinned directory fd.
-                if Path(path).is_absolute():
-                    Path(path).resolve().relative_to(ROOT)
-    elif event in ("os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate"):
-        path = args[0]
-        dir_fd = args[-1] if event in ("os.remove", "os.rmdir", "os.mkdir") else None
-        if isinstance(dir_fd, int) and dir_fd >= 0:
-            path = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / path
-        if not isinstance(path, int):
-            Path(path).resolve().relative_to(ROOT)
-    elif event in ("os.rename", "os.link", "os.symlink"):
-        for path in args[:2]:
-            Path(path).resolve().relative_to(ROOT)
 
 
 def make_weather(path, latest_batch, missing=(None,), hour=1796266800):
@@ -64,8 +34,11 @@ def make_weather(path, latest_batch, missing=(None,), hour=1796266800):
         )
 
 
-class PrepareCloneTests(unittest.TestCase):
+class PrepareCloneTests(GuardedStage8TestCase):
+    MODULES = {"util": "sqlite_v3_recovery_prepare_stage8_clone"}
+
     def setUp(self):
+        super().setUp()
         self.parent = Path(tempfile.mkdtemp(prefix="hws-stage8-tests-", dir=ROOT))
         self.source = self.parent / "source.db"
         self.base = self.parent / "clone"
@@ -394,15 +367,10 @@ class PrepareCloneTests(unittest.TestCase):
 
 
 def main():
-    global ROOT, util
-    with tempfile.TemporaryDirectory(prefix="hws-stage8-prep-") as tmp:
-        ROOT = Path(tmp).resolve()
-        sys.addaudithook(audit)
-        import sqlite_v3_recovery_prepare_stage8_clone as util
-        result = unittest.TextTestRunner(verbosity=2).run(
-            unittest.defaultTestLoader.loadTestsFromTestCase(PrepareCloneTests)
-        )
-        return 0 if result.wasSuccessful() else 1
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(PrepareCloneTests)
+    )
+    return 0 if result.wasSuccessful() else 1
 
 
 if __name__ == "__main__":

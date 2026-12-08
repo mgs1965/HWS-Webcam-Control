@@ -39,8 +39,10 @@ if [[ -n $REMOTE ]]; then
   }
 
   # Require the intended mounted NAS, not merely another filesystem.
-  mount_source=$(findmnt -n -M "$REMOTE" -o SOURCE)
-  mount_type=$(findmnt -n -M "$REMOTE" -o FSTYPE)
+  mount_source=$(findmnt -rn -t cifs -o TARGET,SOURCE |
+    awk -v target="$REMOTE" '$1 == target {print $2}')
+  mount_type=$(findmnt -rn -t cifs -o TARGET,FSTYPE |
+    awk -v target="$REMOTE" '$1 == target {print $2}')
 
   if [[ "$mount_source" != "//192.168.0.105/hwsbackup" ||
         "$mount_type" != "cifs" ]]; then
@@ -83,9 +85,15 @@ prune_remote() {
   [[ -n "$REMOTE" ]] || return 0
 
   # Never prune unless the exact expected NAS is mounted.
-  [[ "$(findmnt -n -M "$REMOTE" -o SOURCE)" == "//192.168.0.105/hwsbackup" ]] || return 1
+  [[ "$(
+    findmnt -rn -t cifs -o TARGET,SOURCE |
+      awk -v target="$REMOTE" '$1 == target {print $2}'
+  )" == "//192.168.0.105/hwsbackup" ]] || return 1
 
-  [[ "$(findmnt -n -M "$REMOTE" -o FSTYPE)" == "cifs" ]] || return 1
+  [[ "$(
+    findmnt -rn -t cifs -o TARGET,FSTYPE |
+      awk -v target="$REMOTE" '$1 == target {print $2}'
+  )" == "cifs" ]] || return 1
 
   local files=()
   local i name

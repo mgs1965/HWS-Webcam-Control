@@ -1,4 +1,6 @@
 # Python sources and this manifest deploy to /opt/hws-recovery/<filename>.
+# The versioned installer and stage8-deployment-inventory.txt are operator-side
+# release inputs, not runtime deployment artifacts. The validator stays deployed.
 # Deploy hws-stage8-davis-clone.service ONLY as:
 # /etc/systemd/system/hws-stage8-davis-clone@.service
 # The unit instance is the separately approved canonical authorisation UUID.

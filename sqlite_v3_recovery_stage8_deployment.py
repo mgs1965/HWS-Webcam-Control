@@ -15,6 +15,7 @@ UNIT_DESTINATION = Path("/etc/systemd/system/hws-stage8-davis-clone@.service")
 MANIFEST = "hws-stage8-deployment-manifest.txt"
 ENGINE = "recover_live_meteobridge_minutes_v2.py"
 ENGINE_LOCK = Path("/mnt/weathercam/meteobridge-analysis/sqlite-v3-recovery.lock")
+SOURCE_ONLY_INSTALLER = "sqlite_v3_recovery_stage8_installer.py"
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,11 @@ def validate_manifest(source_root=None, manifest_path=None):
             raise RuntimeError(f"Invalid deployment source: {name}")
         if not (source_root / name).is_file():
             raise RuntimeError(f"Deployment source missing: {name}")
-    pending = {path.name for path in source_root.glob("sqlite_v3_recovery_stage8_*.py")}
+    # Exclude operator tooling only as a root; imported dependencies remain required.
+    pending = {
+        path.name for path in source_root.glob("sqlite_v3_recovery_stage8_*.py")
+        if path.name != SOURCE_ONLY_INSTALLER
+    }
     if "sqlite_v3_recovery_stage8_service.py" not in pending:
         raise RuntimeError("Stage 8 service entrypoint missing")
     pending.add(ENGINE)

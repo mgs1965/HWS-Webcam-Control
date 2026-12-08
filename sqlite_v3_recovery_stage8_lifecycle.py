@@ -12,7 +12,9 @@ from sqlite_v3_recovery_stage7_lock import execution_lock
 from sqlite_v3_recovery_stage7_worker_finalise import validate_lock_lease
 from sqlite_v3_recovery_stage8_config import require_config
 from sqlite_v3_recovery_stage8_subprocess import prepare_subprocess
-from sqlite_v3_recovery_stage8_registered import validate_registered_stage8
+from sqlite_v3_recovery_stage8_registered import (
+    read_starting_batch, validate_registered_stage8,
+)
 from sqlite_v3_recovery_stage8_verification import reconcile_stage8, verify_stage8
 
 EXECUTION_ENABLED = False
@@ -28,8 +30,12 @@ def prepare_lifecycle(config=None):
     lock = config.lock
 
     with execution_lock(lock) as lease:
-        validate_registered_stage8(lease, lock, config)
+        registered = validate_registered_stage8(lease, lock, config)
         prepared = prepare_subprocess(lease, lock, config)
+        validate_registered_stage8(
+            lease, lock, config,
+            expected_starting_batch=registered["starting_batch"],
+        )
 
         if prepared["execution_enabled"] is not False:
             raise RuntimeError("Unsafe subprocess preparation")
@@ -39,7 +45,7 @@ def prepare_lifecycle(config=None):
         return {
             "checkpoint_id": 1,
             "attempt_id": 1,
-            "starting_batch": 8337,
+            "starting_batch": registered["starting_batch"],
             "command": prepared["command"],
             "execution_enabled": False,
             "mode": "STAGE8_LIFECYCLE_VALIDATION_ONLY",
@@ -107,7 +113,9 @@ def finalise_verified_stage8(recovery_batch_id, lease, lock_path, config=None):
     return _finalise_verified(recovery_batch_id, lease, lock_path, config)
 
 
-def _finalise_verified(recovery_batch_id, lease, lock_path, config):
+def _finalise_verified(
+    recovery_batch_id, lease, lock_path, config, *, expected_starting_batch=None,
+):
     from sqlite_v3_recovery_production_finalise import finalise_production
 
     config = require_config(config)
@@ -120,7 +128,9 @@ def _finalise_verified(recovery_batch_id, lease, lock_path, config):
         with config.connect("checkpoints", writable=True) as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                require_claim(db, config)
+                require_claim(
+                    db, config, expected_starting_batch=expected_starting_batch,
+                )
                 verified = verify_recovery_evidence(
                     recovery_batch_id, lease, lock_path, config,
                 )
@@ -213,7 +223,7 @@ def execute_single_use_stage8(config=None):
         EXECUTION_ENABLED = False
 
 
-def claim_authorisation(config, lease):
+def claim_authorisation(config, lease, *, expected_starting_batch=None):
     """Commit a fail-closed claim before invoking any runner.
 
     Crashes and failed workers consume the claim too; a retry needs a separately
@@ -223,18 +233,36 @@ def claim_authorisation(config, lease):
     validate_lock_lease(lease, config.lock)
     with config.connect("checkpoints", writable=True) as db:
         db.execute("BEGIN IMMEDIATE")
+        if db.execute("""
+            SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='stage8_execution_claim'
+        """).fetchone() is not None:
+            if db.execute("""
+                SELECT 1 FROM stage8_execution_claim
+                WHERE authorisation_id=? OR attempt_id=1
+            """, (config.authorisation_id,)).fetchone() is not None:
+                raise RuntimeError("Stage 8 authorisation replay or duplicate execution")
+        registered = validate_registered_stage8(
+            lease, config.lock, config,
+            expected_starting_batch=expected_starting_batch,
+        )
+        starting_batch = registered["starting_batch"]
         db.execute("""
             CREATE TABLE IF NOT EXISTS stage8_execution_claim(
                 authorisation_id TEXT PRIMARY KEY,
                 attempt_id INTEGER NOT NULL UNIQUE,
                 rehearsal_base TEXT NOT NULL,
-                state TEXT NOT NULL CHECK(state IN ('CLAIMED','COMPLETE','FAILED'))
+                state TEXT NOT NULL CHECK(state IN ('CLAIMED','COMPLETE','FAILED')),
+                starting_batch_id INTEGER NOT NULL
+                    CHECK(typeof(starting_batch_id)='integer' AND starting_batch_id>0)
             )
         """)
         try:
             db.execute(
-                "INSERT INTO stage8_execution_claim VALUES (?,1,?,'CLAIMED')",
-                (config.authorisation_id, str(config.base)),
+                """INSERT INTO stage8_execution_claim
+                   (authorisation_id,attempt_id,rehearsal_base,state,starting_batch_id)
+                   VALUES (?,1,?,'CLAIMED',?)""",
+                (config.authorisation_id, str(config.base), starting_batch),
             )
         except sqlite3.IntegrityError as exc:
             raise RuntimeError("Stage 8 authorisation replay or duplicate execution") from exc
@@ -244,18 +272,23 @@ def claim_authorisation(config, lease):
     config.validate()
 
 
-def require_claim(db, config):
+def require_claim(db, config, *, expected_starting_batch=None):
     if db.execute("""
         SELECT 1 FROM sqlite_master
         WHERE type='table' AND name='stage8_execution_claim'
     """).fetchone() is None:
         raise RuntimeError("Active single-use authorisation claim required")
+    starting_batch = read_starting_batch(
+        db, expected_starting_batch=expected_starting_batch,
+    )
     row = db.execute("""
-        SELECT attempt_id,rehearsal_base,state FROM stage8_execution_claim
+        SELECT attempt_id,rehearsal_base,state,starting_batch_id
+        FROM stage8_execution_claim
         WHERE authorisation_id=?
     """, (config.authorisation_id,)).fetchone()
-    if row != (1, str(config.base), "CLAIMED"):
+    if row != (1, str(config.base), "CLAIMED", starting_batch):
         raise RuntimeError("Active single-use authorisation claim required")
+    return starting_batch
 
 
 def finish_claim(db, config, status):
@@ -281,12 +314,17 @@ def _execute_lifecycle(config, runner=None):
     from sqlite_v3_recovery_stage8_failure import _transition_failed
 
     with execution_lock(config.lock) as lease:
-        validate_registered_stage8(lease, config.lock, config)
-        if reconcile_stage8(config, lease, config.lock)["decision"] != "NO_BATCH":
+        registered = validate_registered_stage8(lease, config.lock, config)
+        starting_batch = registered["starting_batch"]
+        if reconcile_stage8(
+            config, lease, config.lock, expected_starting_batch=starting_batch,
+        )["decision"] != "NO_BATCH":
             raise RuntimeError("Attempt already has a recovery batch")
         # Validate engine identity before consuming authorisation.
         if runner is not None:
-            prepare_subprocess(lease, config.lock, config)
+            prepare_subprocess(
+                lease, config.lock, config, expected_starting_batch=starting_batch,
+            )
         else:
             from sqlite_v3_recovery_stage8_service_authorisation import (
                 check_service_authorisation,
@@ -295,15 +333,22 @@ def _execute_lifecycle(config, runner=None):
                 prepare_subprocess_for_execution,
             )
             check_service_authorisation(config)
-            prepare_subprocess_for_execution(lease, config.lock, config)
-        claim_authorisation(config, lease)
+            prepare_subprocess_for_execution(
+                lease, config.lock, config, expected_starting_batch=starting_batch,
+            )
+        claim_authorisation(
+            config, lease, expected_starting_batch=starting_batch,
+        )
         try:
             if runner is not None:
                 outcome = execute_guarded_mock(
                     lease, config.lock, runner=runner, config=config,
+                    expected_starting_batch=starting_batch,
                 )
             else:
-                outcome = run_guarded_subprocess(lease, config.lock, config)
+                outcome = run_guarded_subprocess(
+                    lease, config.lock, config, expected_starting_batch=starting_batch,
+                )
         except subprocess.TimeoutExpired:
             if runner is None:
                 raise
@@ -321,15 +366,21 @@ def _execute_lifecycle(config, runner=None):
                 "returncode": None, "launch_error": str(exc),
             }
         validate_lock_lease(lease, config.lock)
-        reconciliation = reconcile_stage8(config, lease, config.lock)
+        reconciliation = reconcile_stage8(
+            config, lease, config.lock, expected_starting_batch=starting_batch,
+        )
         if reconciliation["decision"] == "NO_BATCH":
             if outcome["status"] == "VERIFY_REQUIRED":
                 raise RuntimeError("Successful subprocess produced no recovery batch")
-            failed = _transition_failed(config, lease, config.lock)
+            failed = _transition_failed(
+                config, lease, config.lock, expected_starting_batch=starting_batch,
+            )
             return {**failed, "subprocess": outcome, "execution_enabled": False}
         batch_id = reconciliation["batch_id"]
         # A nonzero exit or timeout cannot turn a committed batch into FAILED.
-        finalised = _finalise_verified(batch_id, lease, config.lock, config)
+        finalised = _finalise_verified(
+            batch_id, lease, config.lock, config, expected_starting_batch=starting_batch,
+        )
         return {
             **finalised, "subprocess": outcome,
             "execution_enabled": False,

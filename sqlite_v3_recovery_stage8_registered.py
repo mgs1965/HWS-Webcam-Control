@@ -16,7 +16,45 @@ from sqlite_v3_recovery_stage7_worker_finalise import (
 EXECUTION_ENABLED = False
 
 
-def validate_registered_stage8(lease, lock_path, config=None, *, before_execution=True):
+def read_starting_batch(db, *, expected_starting_batch=None):
+    """Read the fixed attempt's boundary and enforce any durable execution pin."""
+    row = db.execute("""
+        SELECT starting_batch_id FROM recovery_attempt
+        WHERE id=1 AND checkpoint_id=1
+    """).fetchone()
+    if row is None or type(row[0]) is not int or row[0] <= 0:
+        raise RuntimeError("Registered starting batch must be a positive integer")
+    starting_batch = row[0]
+    if db.execute("""
+        SELECT 1 FROM sqlite_master
+        WHERE type='table' AND name='stage8_execution_claim'
+    """).fetchone() is not None:
+        columns = {
+            entry[1] for entry in db.execute("PRAGMA table_info(stage8_execution_claim)")
+        }
+        if "starting_batch_id" not in columns:
+            raise RuntimeError("Unpinned legacy Stage 8 claim requires manual review")
+        claims = db.execute("""
+            SELECT starting_batch_id FROM stage8_execution_claim WHERE attempt_id=1
+        """).fetchall()
+        if claims and (
+            len(claims) != 1
+            or type(claims[0][0]) is not int
+            or claims[0][0] != starting_batch
+        ):
+            raise RuntimeError("Registered starting batch changed after execution claim")
+    if expected_starting_batch is not None:
+        if type(expected_starting_batch) is not int or expected_starting_batch <= 0:
+            raise ValueError("Expected starting batch must be a positive integer")
+        if starting_batch != expected_starting_batch:
+            raise RuntimeError("Registered starting batch changed during attempt")
+    return starting_batch
+
+
+def validate_registered_stage8(
+    lease, lock_path, config=None, *,
+    before_execution=True, expected_starting_batch=None,
+):
     """Validate exact registered Stage 8 attempt under lock."""
 
     if EXECUTION_ENABLED:
@@ -45,11 +83,14 @@ def validate_registered_stage8(lease, lock_path, config=None, *, before_executio
             FROM recovery_attempt_missing_snapshot
             WHERE attempt_id=1
         """).fetchall()
+        starting_batch = read_starting_batch(
+            db, expected_starting_batch=expected_starting_batch,
+        )
 
     expected = (
         0, APPROVED_SENSOR, APPROVED_HOUR,
         "RUNNING", 1, 1,
-        "STARTED", 1, 8337, None, 0,
+        "STARTED", 1, starting_batch, None, 0,
     )
 
     if row != expected:
@@ -63,7 +104,7 @@ def validate_registered_stage8(lease, lock_path, config=None, *, before_executio
             "SELECT COALESCE(MAX(id),0) FROM import_batch"
         ).fetchone()[0]
 
-    if before_execution and latest != 8337:
+    if before_execution and (type(latest) is not int or latest != starting_batch):
         raise RuntimeError("Recovery batch boundary changed")
 
     validate_lock_lease(lease, lock_path)
@@ -71,7 +112,7 @@ def validate_registered_stage8(lease, lock_path, config=None, *, before_executio
     return {
         "checkpoint_id": 1,
         "attempt_id": 1,
-        "starting_batch": 8337,
+        "starting_batch": starting_batch,
         "missing": 1,
         "execution_enabled": False,
     }

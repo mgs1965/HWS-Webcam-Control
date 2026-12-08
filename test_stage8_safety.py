@@ -70,6 +70,7 @@ def safety_audit(event, args):
 
 class Stage8SafetyTests(unittest.TestCase):
     def setUp(self):
+        self.starting_batch = 8337
         self.base = Path(tempfile.mkdtemp(prefix="clone-", dir=ROOT))
         self.weather = self.base / "weather.db"
         self.checkpoints = self.base / "checkpoints.db"
@@ -157,15 +158,42 @@ class Stage8SafetyTests(unittest.TestCase):
         self.stack.enter_context(patch.object(Path, "lstat", fixture_lstat))
 
     def commit_recovery(self):
+        recovery_batch = self.starting_batch + 1
         with sqlite3.connect(self.weather) as db:
             db.execute("""
                 INSERT INTO import_batch VALUES(
-                    8338,2,'meteobridge:database-ui:minute',
+                    ?,2,'meteobridge:database-ui:minute',
                     '2026-12-03T03:00:00Z','2026-12-03T03:59:00Z','completed',1
                 )
-            """)
+            """, (recovery_batch,))
             db.execute(
-                "INSERT INTO sensor_observation VALUES(?,?,1,8338)", (7, MISSING),
+                "INSERT INTO sensor_observation VALUES(?,?,1,?)",
+                (7, MISSING, recovery_batch),
+            )
+
+    def set_registered_boundary(self, starting_batch):
+        with sqlite3.connect(self.weather) as db:
+            db.execute(
+                "UPDATE import_batch SET id=? WHERE id=?",
+                (starting_batch, self.starting_batch),
+            )
+            db.execute(
+                "UPDATE sensor_observation SET import_batch_id=? WHERE import_batch_id=?",
+                (starting_batch, self.starting_batch),
+            )
+        with sqlite3.connect(self.checkpoints) as db:
+            db.execute("UPDATE recovery_attempt SET starting_batch_id=?", (starting_batch,))
+            db.execute(
+                "UPDATE recovery_attempt_missing_snapshot SET starting_collector_batch_id=?",
+                (starting_batch,),
+            )
+        self.starting_batch = starting_batch
+
+    def add_unexpected_batch(self):
+        with sqlite3.connect(self.weather) as db:
+            db.execute(
+                "INSERT INTO import_batch VALUES(?,1,'collector','','','completed',0)",
+                (self.starting_batch + 1,),
             )
 
     def run_lifecycle(self, runner):
@@ -201,6 +229,276 @@ class Stage8SafetyTests(unittest.TestCase):
         result = self.run_lifecycle(self.successful_runner)
         self.assertEqual((result["status"], result["remaining"]), ("COMPLETE", 0))
         self.assertEqual(self.state(), (("COMPLETE", 0, 1), ("COMPLETE", 8338), [("COMPLETE",)]))
+
+    def test_newer_registered_boundary_full_lifecycle_and_replay_rejection(self):
+        self.set_registered_boundary(12400)
+        prepared = lifecycle.prepare_lifecycle(self.config)
+        self.assertEqual(prepared["starting_batch"], 12400)
+        with patch.object(handoff, "ENGINE", self.engine):
+            self.assertEqual(
+                handoff.prepare_registered_handoff(self.config)["starting_batch"], 12400,
+            )
+        self.assertEqual(failure.validate_failed_attempt(self.config)["starting_batch"], 12400)
+        result = self.run_lifecycle(self.successful_runner)
+        self.assertEqual((result["status"], result["batch_id"]), ("COMPLETE", 12401))
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertEqual(
+                db.execute("SELECT starting_batch_id FROM recovery_attempt WHERE id=1").fetchone(),
+                (12400,),
+            )
+            self.assertEqual(
+                db.execute("SELECT starting_batch_id,state FROM stage8_execution_claim").fetchall(),
+                [(12400, "COMPLETE")],
+            )
+        runner = Mock()
+        with self.assertRaises(RuntimeError):
+            self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assert_flags_reset()
+
+    def test_positive_boundary_below_historical_fixture(self):
+        self.set_registered_boundary(100)
+        result = self.run_lifecycle(self.successful_runner)
+        self.assertEqual((result["status"], result["batch_id"]), ("COMPLETE", 101))
+
+    def test_newer_boundary_no_batch_failure(self):
+        self.set_registered_boundary(12400)
+        result = self.run_lifecycle(lambda command: {"returncode": 1})
+        self.assertEqual(result["status"], "FAILED")
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertEqual(
+                db.execute("SELECT starting_batch_id,state FROM stage8_execution_claim").fetchall(),
+                [(12400, "FAILED")],
+            )
+
+    def test_invalid_registered_boundaries_rejected(self):
+        for boundary in (None, 0, -1, 8337.5, "invalid", b"8337"):
+            with self.subTest(boundary=boundary):
+                with sqlite3.connect(self.checkpoints) as db:
+                    db.execute("UPDATE recovery_attempt SET starting_batch_id=?", (boundary,))
+                runner = Mock()
+                with self.assertRaisesRegex(RuntimeError, "positive integer"):
+                    self.run_lifecycle(runner)
+                runner.assert_not_called()
+                self.assertEqual(self.state()[2], [])
+        self.assert_flags_reset()
+
+    def test_mismatched_registered_boundary_rejected(self):
+        self.set_registered_boundary(12400)
+        with sqlite3.connect(self.checkpoints) as db:
+            db.execute("UPDATE recovery_attempt SET starting_batch_id=12399")
+        runner = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Recovery batch boundary changed"):
+            self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assertEqual(self.state()[2], [])
+
+    def test_import_batch_change_before_claim_rejected(self):
+        original = lifecycle.prepare_subprocess
+
+        def prepare(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.add_unexpected_batch()
+            return result
+
+        runner = Mock()
+        with patch.object(lifecycle, "prepare_subprocess", side_effect=prepare):
+            with self.assertRaisesRegex(RuntimeError, "Recovery batch boundary changed"):
+                self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assertEqual(self.state()[2], [])
+
+    def test_registered_boundary_change_before_claim_rejected(self):
+        original = lifecycle.prepare_subprocess
+
+        def prepare(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.set_registered_boundary(12400)
+            return result
+
+        runner = Mock()
+        with patch.object(lifecycle, "prepare_subprocess", side_effect=prepare):
+            with self.assertRaisesRegex(RuntimeError, "starting batch changed during attempt"):
+                self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assertEqual(self.state()[2], [])
+
+    def test_import_batch_change_after_claim_prevents_mock_execution(self):
+        original = worker.execute_guarded_mock
+
+        def execute(*args, **kwargs):
+            self.add_unexpected_batch()
+            return original(*args, **kwargs)
+
+        runner = Mock()
+        with patch.object(worker, "execute_guarded_mock", side_effect=execute):
+            with self.assertRaisesRegex(RuntimeError, "Recovery batch boundary changed"):
+                self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assert_unfinalised()
+        self.assertEqual(self.state()[2], [("CLAIMED",)])
+
+    def test_durable_boundary_pin_rejects_changes_after_claim(self):
+        original = worker.execute_guarded_mock
+
+        def execute(*args, **kwargs):
+            self.set_registered_boundary(12400)
+            return original(*args, **kwargs)
+
+        runner = Mock()
+        with patch.object(worker, "execute_guarded_mock", side_effect=execute):
+            with self.assertRaisesRegex(RuntimeError, "starting batch changed after execution claim"):
+                self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assert_unfinalised()
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertEqual(
+                db.execute("SELECT starting_batch_id,state FROM stage8_execution_claim").fetchall(),
+                [(8337, "CLAIMED")],
+            )
+
+    def test_batch_change_during_pre_spawn_preparation_rejected(self):
+        def environment():
+            self.add_unexpected_batch()
+            return {}
+
+        with execution_lock(self.config.lock) as lease:
+            lifecycle.claim_authorisation(self.config, lease)
+            with patch.object(worker, "EXECUTION_ENABLED", True):
+                with patch.object(service_auth, "check_service_authorisation", return_value=True):
+                    with patch.object(guarded, "protected_environment", side_effect=environment):
+                        with patch("subprocess.Popen") as popen:
+                            with self.assertRaisesRegex(RuntimeError, "Recovery batch boundary changed"):
+                                worker.run_guarded_subprocess(lease, self.config.lock, self.config)
+        popen.assert_not_called()
+        self.assert_unfinalised()
+        self.assert_flags_reset()
+
+    def replace_attempt_and_claim_boundary(self, starting_batch):
+        self.set_registered_boundary(starting_batch)
+        with sqlite3.connect(self.checkpoints) as db:
+            db.execute(
+                "UPDATE stage8_execution_claim SET starting_batch_id=?",
+                (starting_batch,),
+            )
+
+    def test_initial_boundary_survives_attempt_and_claim_changes_before_execution(self):
+        original = worker.execute_guarded_mock
+
+        def execute(*args, **kwargs):
+            self.replace_attempt_and_claim_boundary(100)
+            return original(*args, **kwargs)
+
+        runner = Mock()
+        with patch.object(worker, "execute_guarded_mock", side_effect=execute):
+            with self.assertRaisesRegex(RuntimeError, "starting batch changed during attempt"):
+                self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assert_unfinalised()
+
+    def test_initial_boundary_rechecked_inside_finalisation_transaction(self):
+        original = lifecycle._finalise_verified
+
+        def finalise(*args, **kwargs):
+            self.replace_attempt_and_claim_boundary(100)
+            return original(*args, **kwargs)
+
+        with patch.object(lifecycle, "_finalise_verified", side_effect=finalise):
+            with self.assertRaisesRegex(RuntimeError, "starting batch changed during attempt"):
+                self.run_lifecycle(self.successful_runner)
+        self.assert_unfinalised()
+        self.assertEqual(self.state()[2], [("CLAIMED",)])
+
+    def test_initial_boundary_rechecked_inside_failure_transaction(self):
+        original = failure._transition_failed
+
+        def transition(*args, **kwargs):
+            self.replace_attempt_and_claim_boundary(100)
+            return original(*args, **kwargs)
+
+        with patch.object(failure, "_transition_failed", side_effect=transition):
+            with self.assertRaisesRegex(RuntimeError, "starting batch changed during attempt"):
+                self.run_lifecycle(lambda command: {"returncode": 1})
+        self.assert_unfinalised()
+        self.assertEqual(self.state()[2], [("CLAIMED",)])
+
+    def test_boundary_change_after_worker_leaves_attempt_unresolved(self):
+        def runner(command):
+            self.set_registered_boundary(12400)
+            return {"returncode": 1}
+
+        with self.assertRaisesRegex(RuntimeError, "starting batch changed after execution claim"):
+            self.run_lifecycle(runner)
+        self.assert_unfinalised()
+        self.assertEqual(self.state()[2], [("CLAIMED",)])
+
+    def test_recovery_verification_strictly_after_dynamic_boundary(self):
+        self.set_registered_boundary(12400)
+        self.commit_recovery()
+        with execution_lock(self.config.lock) as lease:
+            for batch_id in (12400, 12399):
+                with self.subTest(batch_id=batch_id):
+                    with self.assertRaisesRegex(ValueError, "Invalid recovery batch ID"):
+                        verification.verify_stage8(self.config, batch_id, lease, self.config.lock)
+            self.assertEqual(
+                lifecycle.identify_recovery_batch(self.config, lease, self.config.lock), 12401,
+            )
+        verified = verification.prepare_verification(12401, self.config)
+        self.assertEqual(verified["decision"].status, "COMPLETE")
+        self.assert_unfinalised()
+
+    def test_ambiguous_batches_after_newer_boundary_rejected(self):
+        self.set_registered_boundary(12400)
+
+        def runner(command):
+            self.commit_recovery()
+            with sqlite3.connect(self.weather) as db:
+                db.execute("""
+                    INSERT INTO import_batch
+                    SELECT 12402,source_system_id,source_path,selection_start,
+                           selection_end,status,0 FROM import_batch WHERE id=12401
+                """)
+            return {"returncode": 0}
+
+        with self.assertRaisesRegex(RuntimeError, "Ambiguous"):
+            self.run_lifecycle(runner)
+        self.assert_unfinalised()
+
+    def test_incorrect_provenance_after_newer_boundary_rejected(self):
+        self.set_registered_boundary(12400)
+
+        def runner(command):
+            self.commit_recovery()
+            with sqlite3.connect(self.weather) as db:
+                db.execute("UPDATE import_batch SET selection_start='wrong' WHERE id=12401")
+            return {"returncode": 0}
+
+        with self.assertRaisesRegex(RuntimeError, "provenance mismatch"):
+            self.run_lifecycle(runner)
+        self.assert_unfinalised()
+
+    def test_unpinned_legacy_claim_is_not_migrated_or_replayed(self):
+        with sqlite3.connect(self.checkpoints) as db:
+            db.executescript("""
+                CREATE TABLE stage8_execution_claim(
+                    authorisation_id TEXT PRIMARY KEY,attempt_id INTEGER UNIQUE,
+                    rehearsal_base TEXT,state TEXT
+                );
+            """)
+            db.execute(
+                "INSERT INTO stage8_execution_claim VALUES (?,1,?,'CLAIMED')",
+                (self.config.authorisation_id, str(self.base)),
+            )
+        runner = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Unpinned legacy Stage 8 claim"):
+            self.run_lifecycle(runner)
+        runner.assert_not_called()
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertNotIn(
+                "starting_batch_id",
+                {row[1] for row in db.execute("PRAGMA table_info(stage8_execution_claim)")},
+            )
+        self.assert_unfinalised()
 
     def test_failed_subprocess_no_batch(self):
         result = self.run_lifecycle(lambda command: {"returncode": 1})

@@ -17,6 +17,7 @@ from sqlite_v3_recovery_stage8_config import (
 from sqlite_v3_recovery_stage7_worker_finalise import (
     validate_lock_lease,
 )
+from sqlite_v3_recovery_stage8_registered import validate_registered_stage8
 
 EXECUTION_ENABLED = False
 
@@ -61,7 +62,9 @@ def validate_engine_lock(expected_identity=None):
         os.close(fd)
 
 
-def _validate_subprocess_identity(lease, lock_path, config=None):
+def _validate_subprocess_identity(
+    lease, lock_path, config=None, *, expected_starting_batch=None,
+):
     """Validate exact clone identity, engine and command."""
 
     validate_lock_lease(lease, lock_path)
@@ -77,6 +80,9 @@ def _validate_subprocess_identity(lease, lock_path, config=None):
     ):
         raise RuntimeError("Incorrect execution account")
 
+    registered = validate_registered_stage8(
+        lease, lock_path, config, expected_starting_batch=expected_starting_batch,
+    )
     weather, checkpoints = config.weather, config.checkpoints
     engine_lock_identity = validate_engine_lock()
 
@@ -109,19 +115,25 @@ def _validate_subprocess_identity(lease, lock_path, config=None):
         "--delay", "2",
     ]
 
-    validate_lock_lease(lease, lock_path)
+    validate_registered_stage8(
+        lease, lock_path, config,
+        expected_starting_batch=registered["starting_batch"],
+    )
 
     return {
         "command": command,
         "weather": str(weather),
         "checkpoints": str(checkpoints),
         "engine_lock_identity": engine_lock_identity,
+        "starting_batch": registered["starting_batch"],
         "execution_enabled": False,
         "mode": "STAGE8_SUBPROCESS_PREPARATION_ONLY",
     }
 
 
-def execute_guarded_mock(lease, lock_path, runner=None, config=None):
+def execute_guarded_mock(
+    lease, lock_path, runner=None, config=None, *, expected_starting_batch=None,
+):
     """Exercise guarded handoff without launching a subprocess."""
 
     if EXECUTION_ENABLED:
@@ -130,10 +142,16 @@ def execute_guarded_mock(lease, lock_path, runner=None, config=None):
     if not callable(runner):
         raise ValueError("Explicit mocked runner required")
 
-    prepared = prepare_subprocess(lease, lock_path, config)
+    prepared = prepare_subprocess(
+        lease, lock_path, config, expected_starting_batch=expected_starting_batch,
+    )
     command = prepared["command"]
 
     validate_lock_lease(lease, lock_path)
+    validate_registered_stage8(
+        lease, lock_path, config,
+        expected_starting_batch=prepared["starting_batch"],
+    )
 
     outcome = runner(command)
 
@@ -159,7 +177,9 @@ def execute_guarded_mock(lease, lock_path, runner=None, config=None):
     }
 
 
-def run_guarded_subprocess(lease, lock_path, config=None):
+def run_guarded_subprocess(
+    lease, lock_path, config=None, *, expected_starting_batch=None,
+):
     """Guarded Stage 8 clone recovery, disabled by default."""
 
     import subprocess
@@ -181,10 +201,10 @@ def run_guarded_subprocess(lease, lock_path, config=None):
     from sqlite_v3_recovery_stage8_lifecycle import require_claim
 
     with config.connect("checkpoints") as db:
-        require_claim(db, config)
+        require_claim(db, config, expected_starting_batch=expected_starting_batch)
 
     prepared = prepare_subprocess_for_execution(
-        lease, lock_path, config
+        lease, lock_path, config, expected_starting_batch=expected_starting_batch,
     )
 
     command = prepared["command"]
@@ -200,6 +220,10 @@ def run_guarded_subprocess(lease, lock_path, config=None):
 
     with os.fdopen(fd, "wb") as log:
         validate_engine_lock(prepared["engine_lock_identity"])
+        validate_registered_stage8(
+            lease, lock_path, config,
+            expected_starting_batch=prepared["starting_batch"],
+        )
         try:
             process = subprocess.Popen(
                 command,
@@ -248,22 +272,30 @@ def run_guarded_subprocess(lease, lock_path, config=None):
                     validate_lock_lease(lease, lock_path)
 
 
-def prepare_subprocess(lease, lock_path, config=None):
+def prepare_subprocess(
+    lease, lock_path, config=None, *, expected_starting_batch=None,
+):
     """Validation-only subprocess preparation."""
 
     if EXECUTION_ENABLED:
         raise RuntimeError("Stage 8 execution prohibited")
 
-    return _validate_subprocess_identity(lease, lock_path, config)
+    return _validate_subprocess_identity(
+        lease, lock_path, config, expected_starting_batch=expected_starting_batch,
+    )
 
 
-def prepare_subprocess_for_execution(lease, lock_path, config=None):
+def prepare_subprocess_for_execution(
+    lease, lock_path, config=None, *, expected_starting_batch=None,
+):
     """Validate identity for an explicitly enabled execution."""
 
     if not EXECUTION_ENABLED:
         raise RuntimeError("Real Stage 8 execution disabled")
 
-    return _validate_subprocess_identity(lease, lock_path, config)
+    return _validate_subprocess_identity(
+        lease, lock_path, config, expected_starting_batch=expected_starting_batch,
+    )
 
 
 def cleanup_process_group(process):

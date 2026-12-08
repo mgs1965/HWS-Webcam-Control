@@ -10,7 +10,6 @@ from sqlite_v3_recovery_stage7_execution_coordinator import validate_paths
 
 APPROVED_SENSOR = "th0temp"
 APPROVED_HOUR = 1796266800
-STARTING_BATCH = 8337
 PROTECTED_ROOT = Path("/mnt/weathercam/data")
 ANALYSIS_ROOT = Path("/mnt/weathercam/meteobridge-analysis")
 PRESERVED_BASES = (

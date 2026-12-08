@@ -17,6 +17,7 @@ protected against modification by this module.
 """
 
 from sqlite_v3_recovery_stage8_config import require_config
+from sqlite_v3_recovery_stage8_registered import read_starting_batch
 
 TRANSITION_ENABLED = False
 
@@ -42,17 +43,18 @@ def validate_failed_attempt(config=None):
             FROM recovery_attempt
             WHERE id=1 AND checkpoint_id=1
         """).fetchone()
+        starting_batch = read_starting_batch(db)
 
     if checkpoint != ("RUNNING", 1, 1, 0):
         raise RuntimeError("Unexpected checkpoint state")
 
-    if attempt != ("STARTED", 8337, None):
+    if attempt != ("STARTED", starting_batch, None):
         raise RuntimeError("Unexpected attempt state")
 
     return {
         "checkpoint_id": 1,
         "attempt_id": 1,
-        "starting_batch": 8337,
+        "starting_batch": starting_batch,
         "transition_enabled": False,
         "mode": "STAGE8_FAILURE_VALIDATION_ONLY",
     }
@@ -95,7 +97,7 @@ def transition_failed_attempt(
     return _transition_failed(config, lease, lock_path)
 
 
-def _transition_failed(config, lease, lock_path):
+def _transition_failed(config, lease, lock_path, *, expected_starting_batch=None):
     from datetime import datetime, timezone, timedelta
 
     from sqlite_v3_recovery_stage7_worker_finalise import validate_lock_lease
@@ -120,7 +122,9 @@ def _transition_failed(config, lease, lock_path):
             db.execute("BEGIN IMMEDIATE")
 
             try:
-                require_claim(db, config)
+                starting_batch = require_claim(
+                    db, config, expected_starting_batch=expected_starting_batch,
+                )
                 verify_no_batch_evidence(config, lease, lock_path)
                 checkpoint = db.execute("""
                     SELECT status,attempt_count,remaining_missing
@@ -137,7 +141,7 @@ def _transition_failed(config, lease, lock_path):
                 if checkpoint != ("RUNNING", 1, 1):
                     raise RuntimeError("Checkpoint identity mismatch")
 
-                if attempt != ("STARTED", 8337, None):
+                if attempt != ("STARTED", starting_batch, None):
                     raise RuntimeError("Attempt identity mismatch")
 
                 updated = db.execute("""

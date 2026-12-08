@@ -11,6 +11,7 @@ from sqlite_v3_recovery_stage7_lock import execution_lock
 from sqlite_v3_recovery_stage8_config import (
     require_config, APPROVED_SENSOR, APPROVED_HOUR,
 )
+from sqlite_v3_recovery_stage8_registered import validate_registered_stage8
 
 EXECUTION_ENABLED = False
 
@@ -31,32 +32,7 @@ def prepare_registered_handoff(config=None):
     lock = config.lock
 
     with execution_lock(lock) as lease:
-        with config.connect("checkpoints") as db:
-            row = db.execute("""
-                SELECT c.station_id,c.sensor_code,c.hour_utc,
-                       c.status,c.remaining_missing,
-                       a.id,a.status,a.starting_batch_id,
-                       a.recovery_batch_id
-                FROM recovery_checkpoint c
-                JOIN recovery_attempt a
-                  ON a.checkpoint_id=c.id
-                WHERE c.id=1 AND a.id=1
-            """).fetchone()
-
-        expected = (
-            0,
-            APPROVED_SENSOR,
-            APPROVED_HOUR,
-            "RUNNING",
-            1,
-            1,
-            "STARTED",
-            8337,
-            None,
-        )
-
-        if row != expected:
-            raise RuntimeError("Registered attempt identity mismatch")
+        registered = validate_registered_stage8(lease, lock, config)
 
         if not ENGINE.is_file():
             raise RuntimeError("Trusted recovery engine missing")
@@ -72,12 +48,15 @@ def prepare_registered_handoff(config=None):
             "--delay", "2",
         ]
 
-        lease.require_active()
+        validate_registered_stage8(
+            lease, lock, config,
+            expected_starting_batch=registered["starting_batch"],
+        )
 
         return {
             "checkpoint_id": 1,
             "attempt_id": 1,
-            "starting_batch": 8337,
+            "starting_batch": registered["starting_batch"],
             "command": command,
             "execution_enabled": False,
             "mode": "STAGE8_REGISTERED_HANDOFF_DISABLED",

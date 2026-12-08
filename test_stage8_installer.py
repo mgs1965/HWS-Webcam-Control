@@ -12,7 +12,10 @@ import sqlite_v3_recovery_stage8_installer as inst
 UID, GID = os.getuid(), os.getgid()
 STAGED = [f"s8_{i:02d}.py" for i in range(14)] + [inst.UNIT_SOURCE]
 ROLLBACK = STAGED[:9]
-PRESERVED = [f"keep_{i:02d}.py" for i in range(29)]
+PRESERVED = [
+    "sqlite_v3_recovery_production_lock.py",
+    "sqlite_v3_recovery_stage7_lock.py",
+] + [f"keep_{i:02d}.py" for i in range(27)]
 
 
 def h(data):
@@ -184,12 +187,53 @@ class InstallerTests(unittest.TestCase):
         inst.rollback(plan, self.rb, self.py, self.unit, UID, GID)
         self.assertEqual(before, self.snapshot())
 
+    def test_python_lock_modules_are_permitted(self):
+        """Python lock dependencies are not filesystem lock files."""
+        manifest = self.src / inst.MANIFEST
+        text = manifest.read_text()
+
+        assert "sqlite_v3_recovery_production_lock.py" in text
+        assert "sqlite_v3_recovery_stage7_lock.py" in text
+
+        plan = inst.build_plan(
+            self.stage,
+            self.rb,
+            self.src / inst.INVENTORY,
+            manifest,
+        )
+
+        self.assertIn(
+            "sqlite_v3_recovery_production_lock.py",
+            plan["preserved"],
+        )
+        self.assertIn(
+            "sqlite_v3_recovery_stage7_lock.py",
+            plan["preserved"],
+        )
+
     def test_lock_file_in_manifest_rejected(self):
         manifest = self.src / inst.MANIFEST
         text = manifest.read_text().replace(PRESERVED[0], "sqlite-v3-recovery.lock")
         manifest.write_text(text)
         with self.assertRaises(inst.InstallError):
             self.run_install()
+
+    def test_unsafe_manifest_filenames_rejected(self):
+        for bad in ("another.lock", "../unsafe.py", "/tmp/unsafe.py"):
+            with self.subTest(filename=bad):
+                manifest = self.src / inst.MANIFEST
+                original = manifest.read_text()
+                try:
+                    manifest.write_text(
+                        original.replace(PRESERVED[0], bad)
+                    )
+                    with self.assertRaises(inst.InstallError):
+                        inst.build_plan(
+                            self.stage, self.rb,
+                            self.src / inst.INVENTORY, manifest
+                        )
+                finally:
+                    manifest.write_text(original)
 
     def test_inventory_counts_enforced(self):
         inv = self.src / inst.INVENTORY

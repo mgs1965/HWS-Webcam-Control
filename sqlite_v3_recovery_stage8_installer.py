@@ -119,7 +119,14 @@ def build_plan(staging, rollback_dir, inventory_path, manifest_path):
     if len(preserved) != TOTAL_COUNT - STAGED_COUNT:
         raise InstallError("Expected 29 preserved deployment files")
     for name in (*staged, *preserved):
-        if "lock" in name.lower() or Path(target_name(name)) == ENGINE_LOCK:
+        if (
+            Path(name).name != name
+            or name in (".", "..")
+            or name.endswith(".lock")
+            or Path(name).name == ENGINE_LOCK.name
+        ) or (
+            Path(target_name(name)) == ENGINE_LOCK
+        ):
             raise InstallError(f"Lock files must never be deployed: {name}")
     return {
         "staged": staged,

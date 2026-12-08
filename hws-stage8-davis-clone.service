@@ -1,0 +1,42 @@
+[Unit]
+# Deploy only as hws-stage8-davis-clone@.service. The instance must be the
+# approved canonical authorisation UUID; there is no default rehearsal path.
+Description=HWS Stage 8 Davis Clone Recovery Rehearsal (%i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=infinity
+StartLimitBurst=1
+AssertPathExists=/mnt/weathercam/meteobridge-analysis/sqlite-v3-recovery.lock
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+UMask=0077
+
+WorkingDirectory=/opt/hws-recovery
+
+EnvironmentFile=/etc/weathercam/dashboard.env
+
+LoadCredential=stage8-authorisation:/etc/weathercam/stage8-clone-authorisation-%i.conf
+
+ExecStartPre=+/usr/bin/python3 -B /opt/hws-recovery/sqlite_v3_recovery_stage8_authorisation.py --authorisation-file=/etc/weathercam/stage8-clone-authorisation-%i.conf
+
+ExecStart=/usr/bin/python3 -B /opt/hws-recovery/sqlite_v3_recovery_stage8_service.py --rehearsal-base=/mnt/weathercam/meteobridge-analysis/hws-stage8-rehearsal-%i --authorisation-id=%i --lock-path=/mnt/weathercam/meteobridge-analysis/hws-stage8-rehearsal-%i/stage8-execution.lock
+
+TimeoutStartSec=180
+TimeoutStopSec=15
+KillMode=control-group
+Restart=no
+RemainAfterExit=yes
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/mnt/weathercam/meteobridge-analysis/hws-stage8-rehearsal-%i
+# Bind the existing shared lock file only, never its writable parent directory.
+ReadWritePaths=/mnt/weathercam/meteobridge-analysis/sqlite-v3-recovery.lock
+
+StandardOutput=journal
+StandardError=journal

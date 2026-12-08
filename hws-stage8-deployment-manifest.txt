@@ -1,0 +1,60 @@
+# Python sources and this manifest deploy to /opt/hws-recovery/<filename>.
+# Deploy hws-stage8-davis-clone.service ONLY as:
+# /etc/systemd/system/hws-stage8-davis-clone@.service
+# The unit instance is the separately approved canonical authorisation UUID.
+# Clone: /mnt/weathercam/meteobridge-analysis/hws-stage8-rehearsal-<UUID>
+# Credential: /etc/weathercam/stage8-clone-authorisation-<UUID>.conf
+# Deployment files: root:root (UID/GID 0), mode 0644, no symlinks/hard links.
+# Deployment directories /opt/hws-recovery and /etc/systemd/system:
+# root:root (UID/GID 0), mode 0755.
+# Credential source: root:root, mode 0600; never included in this manifest.
+# Rehearsal directory/databases: UID 1000, no group/other writes; no aliases.
+# Shared engine lock: /mnt/weathercam/meteobridge-analysis/sqlite-v3-recovery.lock
+# It must already exist, UID/GID 1000, mode 0600, regular and singly linked.
+# Never replace, truncate or relocate the shared engine lock to prepare a run.
+# The engine must match the pinned EXPECTED_HASH in the Stage 8 subprocess guard.
+# No credentials, clone databases or execution authorisations are supplied here.
+hws-stage8-davis-clone.service
+hws-stage8-deployment-manifest.txt
+recover_live_meteobridge_minutes_v2.py
+sqlite_v3_collector_health.py
+sqlite_v3_recovery_atomic_start.py
+sqlite_v3_recovery_finalise.py
+sqlite_v3_recovery_production_authorisation.py
+sqlite_v3_recovery_production_controller.py
+sqlite_v3_recovery_production_evidence.py
+sqlite_v3_recovery_production_evidence_coordinator.py
+sqlite_v3_recovery_production_execute.py
+sqlite_v3_recovery_production_finalise.py
+sqlite_v3_recovery_production_lock.py
+sqlite_v3_recovery_production_preview_config.py
+sqlite_v3_recovery_production_station_health.py
+sqlite_v3_recovery_production_transitions.py
+sqlite_v3_recovery_production_verify_insertions.py
+sqlite_v3_recovery_stage7_clone_executor.py
+sqlite_v3_recovery_stage7_clone_preflight.py
+sqlite_v3_recovery_stage7_execution_coordinator.py
+sqlite_v3_recovery_stage7_guarded_execution.py
+sqlite_v3_recovery_stage7_lock.py
+sqlite_v3_recovery_stage7_preflight.py
+sqlite_v3_recovery_stage7_real_clone_adapter.py
+sqlite_v3_recovery_stage7_reconcile_coordinator.py
+sqlite_v3_recovery_stage7_reconciliation.py
+sqlite_v3_recovery_stage7_registered_execution.py
+sqlite_v3_recovery_stage7_service_authorisation.py
+sqlite_v3_recovery_stage7_weather_preflight.py
+sqlite_v3_recovery_stage7_worker_finalise.py
+sqlite_v3_recovery_stage8_authorisation.py
+sqlite_v3_recovery_stage8_clone_adapter.py
+sqlite_v3_recovery_stage8_config.py
+sqlite_v3_recovery_stage8_coordinator.py
+sqlite_v3_recovery_stage8_deployment.py
+sqlite_v3_recovery_stage8_failure.py
+sqlite_v3_recovery_stage8_guarded_handoff.py
+sqlite_v3_recovery_stage8_lifecycle.py
+sqlite_v3_recovery_stage8_registered.py
+sqlite_v3_recovery_stage8_service.py
+sqlite_v3_recovery_stage8_service_authorisation.py
+sqlite_v3_recovery_stage8_subprocess.py
+sqlite_v3_recovery_stage8_verification.py
+sqlite_v3_recovery_transitions.py

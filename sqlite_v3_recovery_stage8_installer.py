@@ -20,7 +20,7 @@ UNIT_TARGET_NAME = "hws-stage8-davis-clone@.service"
 INVENTORY = "stage8-deployment-inventory.txt"
 MANIFEST = "hws-stage8-deployment-manifest.txt"
 ENGINE_LOCK = Path("/mnt/weathercam/meteobridge-analysis/sqlite-v3-recovery.lock")
-STAGED_COUNT, ROLLBACK_COUNT, TOTAL_COUNT = 15, 9, 44
+STAGED_COUNT, ROLLBACK_COUNT, TOTAL_COUNT = 16, 10, 44
 FILE_MODE = 0o644
 SHA_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -90,7 +90,7 @@ def parse_inventory(path):
         current[name] = digest
     staged, rollback = sections["STAGED FILES"], sections["ROLLBACK FILES"]
     if len(staged) != STAGED_COUNT or len(rollback) != ROLLBACK_COUNT:
-        raise InstallError("Inventory must list 15 staged and 9 rollback files")
+        raise InstallError("Inventory must list 16 staged and 10 rollback files")
     if not set(rollback) <= set(staged) or UNIT_SOURCE in rollback:
         raise InstallError("Rollback files must be a subset of staged Python/manifest files")
     return staged, rollback
@@ -117,7 +117,7 @@ def build_plan(staging, rollback_dir, inventory_path, manifest_path):
         raise InstallError("Staged files outside the approved manifest")
     preserved = [n for n in manifest if n not in staged]
     if len(preserved) != TOTAL_COUNT - STAGED_COUNT:
-        raise InstallError("Expected 29 preserved deployment files")
+        raise InstallError("Expected 28 preserved deployment files")
     for name in (*staged, *preserved):
         if (
             Path(name).name != name
@@ -305,7 +305,7 @@ def main(argv=None):
     parser.add_argument("--python-destination", type=Path, default=PYTHON_DESTINATION)
     parser.add_argument("--unit-destination", type=Path, default=UNIT_DESTINATION_DIR)
     parser.add_argument("--rollback", action="store_true",
-                        help="restore the nine rollback files and remove the six new files")
+                        help="restore the ten rollback files and remove the six new files")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -324,10 +324,10 @@ def main(argv=None):
         print(f"Stage 8 installation rejected: {exc}", file=sys.stderr)
         return 1
     if result["applied"]:
-        print(f"Installed 15 files; verified {result['verified']} artifacts. "
+        print(f"Installed 16 files; verified {result['verified']} artifacts. "
               "No services started or enabled.")
     else:
-        print("Preflight passed for 15 staged and 9 rollback files; dry-run, nothing written.")
+        print("Preflight passed for 16 staged and 10 rollback files; dry-run, nothing written.")
     return 0
 
 

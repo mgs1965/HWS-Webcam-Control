@@ -118,8 +118,11 @@ class DeploymentTests(unittest.TestCase):
                 len(plan["manifest"]), len(plan["staged"]), len(plan["rollback"]),
                 len(plan["preserved"]), len(plan["new"]),
             ),
-            (44, 15, 9, 29, 6),
+            (44, 16, 10, 28, 6),
         )
+        self.assertIn("sqlite_v3_recovery_stage7_lock.py", plan["staged"])
+        self.assertIn("sqlite_v3_recovery_stage7_lock.py", plan["rollback"])
+        self.assertNotIn("sqlite_v3_recovery_stage7_lock.py", plan["preserved"])
         self.assertLessEqual(plan["staged"].keys(), set(plan["manifest"]))
         for name, expected in plan["staged"].items():
             with self.subTest(source=name):

@@ -27,6 +27,8 @@ def reconcile_stage8(config, lease, lock_path, *, expected_starting_batch=None):
     )
     starting_batch = registered["starting_batch"]
     with config.connect("weather") as db:
+        db.execute("BEGIN")
+        latest = db.execute("SELECT MAX(id) FROM import_batch").fetchone()[0]
         batches = db.execute(
             "SELECT id FROM import_batch WHERE id>? ORDER BY id",
             (starting_batch,),
@@ -39,6 +41,9 @@ def reconcile_stage8(config, lease, lock_path, *, expected_starting_batch=None):
                 expected_starting_batch=starting_batch,
             )
             return {"decision": "BATCH", "batch_id": batches[0][0]}
+
+        if type(latest) is not int or latest != starting_batch:
+            raise RuntimeError("NO_BATCH batch history invalid or changed; review required")
 
         sensors = db.execute(
             "SELECT id FROM sensor WHERE station_id=0 AND code='th0temp'"

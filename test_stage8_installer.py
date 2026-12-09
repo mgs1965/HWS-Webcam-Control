@@ -10,11 +10,14 @@ import unittest
 import sqlite_v3_recovery_stage8_installer as inst
 
 UID, GID = os.getuid(), os.getgid()
-STAGED = [f"s8_{i:02d}.py" for i in range(14)] + [inst.UNIT_SOURCE]
-ROLLBACK = STAGED[:9]
+CLONE_LOCK = "sqlite_v3_recovery_stage7_lock.py"
+STAGED = (
+    [f"s8_{i:02d}.py" for i in range(9)] + [CLONE_LOCK]
+    + [f"s8_{i:02d}.py" for i in range(9, 14)] + [inst.UNIT_SOURCE]
+)
+ROLLBACK = STAGED[:10]
 PRESERVED = [
     "sqlite_v3_recovery_production_lock.py",
-    "sqlite_v3_recovery_stage7_lock.py",
 ] + [f"keep_{i:02d}.py" for i in range(27)]
 
 
@@ -134,6 +137,7 @@ class InstallerTests(unittest.TestCase):
         def flaky(*args, **kw):
             calls.append(1)
             if len(calls) == 12:
+                self.assertEqual((self.py / CLONE_LOCK).read_bytes(), self.new[CLONE_LOCK])
                 raise OSError("injected")
             return real(*args, **kw)
 
@@ -167,7 +171,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
         for n in ROLLBACK:
             self.assertEqual(inst.dest_path(n, self.py, self.unit).read_bytes(), self.old[n])
-        for n in STAGED[9:]:
+        for n in (name for name in STAGED if name not in ROLLBACK):
             self.assertFalse(inst.dest_path(n, self.py, self.unit).exists())
 
     def test_rollback_never_deletes_foreign_new_target(self):
@@ -182,6 +186,7 @@ class InstallerTests(unittest.TestCase):
     def test_explicit_rollback_after_install(self):
         before = self.snapshot()
         self.run_install()
+        self.assertEqual((self.py / CLONE_LOCK).read_bytes(), self.new[CLONE_LOCK])
         plan = inst.build_plan(self.stage, self.rb, self.src / inst.INVENTORY,
                                self.src / inst.MANIFEST)
         inst.rollback(plan, self.rb, self.py, self.unit, UID, GID)
@@ -208,8 +213,37 @@ class InstallerTests(unittest.TestCase):
         )
         self.assertIn(
             "sqlite_v3_recovery_stage7_lock.py",
-            plan["preserved"],
+            plan["staged"],
         )
+        self.assertIn(
+            "sqlite_v3_recovery_stage7_lock.py",
+            plan["rollback"],
+        )
+
+    def test_clone_lock_changed_rollback_copy_rejected_before_writes(self):
+        (self.rb / CLONE_LOCK).write_bytes(b"unexpected old lock")
+        before = self.snapshot()
+        with self.assertRaisesRegex(inst.InstallError, "Rollback file hash mismatch"):
+            self.run_install()
+        self.assertEqual(before, self.snapshot())
+
+    def test_clone_lock_changed_deployed_copy_rejected_before_writes(self):
+        (self.py / CLONE_LOCK).write_bytes(b"unexpected deployed lock")
+        before = self.snapshot()
+        with self.assertRaisesRegex(inst.InstallError, "Deployed file differs"):
+            self.run_install()
+        self.assertEqual(before, self.snapshot())
+
+    def test_previous_inventory_categories_rejected(self):
+        inv = self.src / inst.INVENTORY
+        inv.write_text("\n".join(
+            line for line in inv.read_text().splitlines()
+            if not line.startswith(CLONE_LOCK + " ")
+        ) + "\n")
+        before = self.snapshot()
+        with self.assertRaisesRegex(inst.InstallError, "16 staged and 10 rollback"):
+            self.run_install()
+        self.assertEqual(before, self.snapshot())
 
     def test_lock_file_in_manifest_rejected(self):
         manifest = self.src / inst.MANIFEST

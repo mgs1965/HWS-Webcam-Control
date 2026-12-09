@@ -236,6 +236,108 @@ class Stage8SafetyTests(GuardedStage8TestCase):
                 [(12400, "FAILED")],
             )
 
+    def change_batch_history(self, *, missing):
+        with sqlite3.connect(self.weather) as db:
+            if missing:
+                db.execute("DELETE FROM import_batch")
+            else:
+                db.execute(
+                    "UPDATE import_batch SET id=? WHERE id=?",
+                    (self.starting_batch - 1, self.starting_batch),
+                )
+
+    def assert_batch_history_rejected(self, *, missing):
+        self.set_registered_boundary(100 if missing else 12400)
+        self.change_batch_history(missing=missing)
+        with execution_lock(self.config.lock) as lease:
+            with self.assertRaisesRegex(RuntimeError, "batch history.*review"):
+                verification.reconcile_stage8(self.config, lease, self.config.lock)
+        self.assert_unfinalised()
+        self.assertEqual(self.state()[2], [])
+        self.assert_flags_reset()
+
+    def test_batch_history_missing_requires_review(self):
+        self.assert_batch_history_rejected(missing=True)
+
+    def test_batch_history_regressed_requires_review(self):
+        self.assert_batch_history_rejected(missing=False)
+
+    def assert_batch_history_lifecycle_rejected(self, *, missing, before_failure):
+        self.set_registered_boundary(100 if missing else 12400)
+        original = failure._transition_failed
+
+        def transition(*args, **kwargs):
+            self.change_batch_history(missing=missing)
+            return original(*args, **kwargs)
+
+        def stopped_worker(command):
+            if not before_failure:
+                self.change_batch_history(missing=missing)
+            return {"returncode": 1}
+
+        runner = Mock(side_effect=stopped_worker)
+        if before_failure:
+            transitioned = self.stack.enter_context(patch.object(
+                failure, "_transition_failed", side_effect=transition,
+            ))
+        with self.assertRaisesRegex(RuntimeError, "batch history.*review"):
+            self.run_lifecycle(runner)
+        runner.assert_called_once()
+        if before_failure:
+            transitioned.assert_called_once()
+        self.assert_unfinalised()
+        self.assertEqual(self.state()[2], [("CLAIMED",)])
+        self.assert_flags_reset()
+
+    def test_batch_history_missing_after_worker_stays_unresolved(self):
+        self.assert_batch_history_lifecycle_rejected(missing=True, before_failure=False)
+
+    def test_batch_history_regressed_after_worker_stays_unresolved(self):
+        self.assert_batch_history_lifecycle_rejected(missing=False, before_failure=False)
+
+    def test_batch_history_missing_before_failure_transaction_stays_unresolved(self):
+        self.assert_batch_history_lifecycle_rejected(missing=True, before_failure=True)
+
+    def test_batch_history_regressed_before_failure_transaction_stays_unresolved(self):
+        self.assert_batch_history_lifecycle_rejected(missing=False, before_failure=True)
+
+    def test_batch_history_queries_share_one_read_snapshot(self):
+        with sqlite3.connect(self.weather) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+        self.add_unexpected_batch()
+        original = type(self.config).connect
+        removed = []
+        readers = []
+
+        @contextmanager
+        def connect(config, kind, *, writable=False):
+            with original(config, kind, writable=writable) as db:
+                if kind != "weather" or writable:
+                    yield db
+                    return
+                readers.append(db)
+
+                class WeatherReader:
+                    def execute(inner, sql, *parameters):
+                        if sql.startswith("SELECT id FROM import_batch WHERE id>") and not removed:
+                            with sqlite3.connect(self.weather) as writer:
+                                writer.execute(
+                                    "DELETE FROM import_batch WHERE id=?",
+                                    (self.starting_batch + 1,),
+                                )
+                            removed.append(self.starting_batch + 1)
+                        return db.execute(sql, *parameters)
+
+                yield WeatherReader()
+
+        with execution_lock(self.config.lock) as lease:
+            with patch.object(type(self.config), "connect", connect):
+                result = verification.reconcile_stage8(self.config, lease, self.config.lock)
+        self.assertEqual(removed, [self.starting_batch + 1])
+        self.assertEqual(result, {"decision": "BATCH", "batch_id": self.starting_batch + 1})
+        self.assertFalse(any(db.in_transaction for db in readers))
+        self.assert_unfinalised()
+
     def test_invalid_registered_boundaries_rejected(self):
         for boundary in (None, 0, -1, 8337.5, "invalid", b"8337"):
             with self.subTest(boundary=boundary):
@@ -539,6 +641,227 @@ class Stage8SafetyTests(GuardedStage8TestCase):
             with self.assertRaisesRegex(RuntimeError, "already active"):
                 self.run_lifecycle(runner)
         runner.assert_not_called()
+
+    def replace_clone_lock(self, path):
+        path.rename(path.with_name(path.name + ".retired"))
+        path.touch(mode=0o600)
+
+    def test_clone_lock_existing_hardlink_rejected(self):
+        self.config.lock.touch(mode=0o600)
+        os.link(self.config.lock, self.base / "clone-lock-alias")
+        with self.assertRaisesRegex(RuntimeError, "lock"):
+            with execution_lock(self.config.lock):
+                self.fail("Hard-linked clone lock accepted")
+
+    def test_clone_lock_added_hardlink_invalidates_lease(self):
+        with execution_lock(self.config.lock) as lease:
+            os.link(self.config.lock, self.base / "clone-lock-alias")
+            with self.assertRaisesRegex(RuntimeError, "lock"):
+                lease.require_active()
+
+    def test_clone_lock_path_changes_invalidate_lease(self):
+        for change in ("deleted", "renamed", "replaced", "symlinked"):
+            with self.subTest(change=change):
+                path = self.base / (change + ".lock")
+                with execution_lock(path) as lease:
+                    if change == "deleted":
+                        path.unlink()
+                    elif change == "renamed":
+                        path.rename(self.base / "renamed-old.lock")
+                    elif change == "replaced":
+                        self.replace_clone_lock(path)
+                    else:
+                        target = self.base / "symlink-target.lock"
+                        path.rename(target)
+                        path.symlink_to(target)
+                    with self.assertRaisesRegex(RuntimeError, "lock"):
+                        lease.require_active()
+
+    def test_clone_lock_final_symlink_rejected_at_acquisition(self):
+        target = self.base / "symlink-target.lock"
+        target.write_bytes(b"untouched")
+        target.chmod(0o600)
+        self.config.lock.symlink_to(target)
+        with self.assertRaises((RuntimeError, OSError)):
+            with execution_lock(self.config.lock):
+                self.fail("Symlinked clone lock accepted")
+        self.assertEqual(target.read_bytes(), b"untouched")
+
+    def test_clone_lock_fifo_rejected_without_blocking_open(self):
+        os.mkfifo(self.config.lock, 0o600)
+        original = lock_module.os.open
+
+        def nonblocking_open(path, flags, *args, **kwargs):
+            self.assertTrue(flags & os.O_NONBLOCK, "Potentially blocking FIFO open")
+            return original(path, flags, *args, **kwargs)
+
+        with patch.object(lock_module.os, "open", side_effect=nonblocking_open):
+            with self.assertRaises((RuntimeError, OSError)):
+                with execution_lock(self.config.lock):
+                    self.fail("FIFO accepted as clone lock")
+
+    def test_clone_lock_replacement_during_acquisition_rejected(self):
+        for boundary in ("open", "flock"):
+            with self.subTest(boundary=boundary):
+                path = self.base / (boundary + ".lock")
+                original_open = lock_module.os.open
+                original_flock = lock_module.fcntl.flock
+
+                def opening(*args, **kwargs):
+                    fd = original_open(*args, **kwargs)
+                    self.replace_clone_lock(path)
+                    return fd
+
+                def locking(*args, **kwargs):
+                    result = original_flock(*args, **kwargs)
+                    self.replace_clone_lock(path)
+                    return result
+
+                owner = lock_module.os if boundary == "open" else lock_module.fcntl
+                name = "open" if boundary == "open" else "flock"
+                with patch.object(owner, name, side_effect=opening if boundary == "open" else locking):
+                    with self.assertRaisesRegex(RuntimeError, "lock"):
+                        with execution_lock(path):
+                            self.fail("Replaced clone lock accepted")
+
+    def test_clone_lock_metadata_drift_invalidates_lease(self):
+        with execution_lock(self.config.lock) as lease:
+            for mode in (0o660, 0o601):
+                with self.subTest(mode=mode):
+                    self.config.lock.chmod(mode)
+                    with self.assertRaisesRegex(RuntimeError, "lock"):
+                        lease.require_active()
+                    self.config.lock.chmod(0o600)
+
+    def test_clone_lock_owner_drift_invalidates_both_observations(self):
+        original_fstat = lock_module.os.fstat
+        original_lstat = Path.lstat
+
+        def wrong_owner(info):
+            values = list(info)
+            values[4] = info.st_uid + 1
+            return os.stat_result(values)
+
+        for observation in ("descriptor", "pathname"):
+            with self.subTest(observation=observation):
+                with execution_lock(self.config.lock) as lease:
+                    def fstat(fd):
+                        info = original_fstat(fd)
+                        return wrong_owner(info) if fd == lease._fd else info
+
+                    def lstat(path):
+                        info = original_lstat(path)
+                        return wrong_owner(info) if path == self.config.lock else info
+
+                    owner = lock_module.os if observation == "descriptor" else Path
+                    name = "fstat" if observation == "descriptor" else "lstat"
+                    with patch.object(owner, name, fstat if observation == "descriptor" else lstat):
+                        with self.assertRaisesRegex(RuntimeError, "lock"):
+                            lease.require_active()
+
+    def test_clone_lock_original_identity_remains_pinned(self):
+        original_fstat = lock_module.os.fstat
+        original_lstat = Path.lstat
+
+        def different_identity(info, field):
+            values = list(info)
+            values[field] += 1
+            return os.stat_result(values)
+
+        with execution_lock(self.config.lock) as lease:
+            for field in (1, 2):
+                with self.subTest(field=field):
+                    def fstat(fd):
+                        info = original_fstat(fd)
+                        return different_identity(info, field) if fd == lease._fd else info
+
+                    def lstat(path):
+                        info = original_lstat(path)
+                        return different_identity(info, field) if path == self.config.lock else info
+
+                    with patch.object(lock_module.os, "fstat", fstat), patch.object(Path, "lstat", lstat):
+                        with self.assertRaisesRegex(RuntimeError, "lock"):
+                            lease.require_active()
+
+    def test_clone_lock_owner_permission_bits_remain_allowed(self):
+        with execution_lock(self.config.lock) as lease:
+            for mode in (0o700, 0o400, 0o200, 0o000, 0o600):
+                self.config.lock.chmod(mode)
+                lease.require_active()
+
+    def test_clone_lock_independent_opens_preserve_exclusion(self):
+        with execution_lock(self.config.lock) as lease:
+            with self.assertRaisesRegex(RuntimeError, "already active"):
+                with execution_lock(self.config.lock):
+                    self.fail("Concurrent independent lock accepted")
+            lease.require_active()
+        with execution_lock(self.config.lock) as lease:
+            lease.require_active()
+
+    def test_clone_lock_invalid_descriptor_rejected(self):
+        with execution_lock(self.config.lock) as lease:
+            with patch.object(lock_module.os, "fstat", side_effect=OSError(errno.EBADF, "fixture")):
+                with self.assertRaisesRegex(RuntimeError, "lock"):
+                    lease.require_active()
+
+    def test_clone_lock_exit_invalidates_and_closes_descriptor(self):
+        for exceptional in (False, True):
+            with self.subTest(exceptional=exceptional):
+                try:
+                    with execution_lock(self.config.lock) as lease:
+                        fd = lease._fd
+                        if exceptional:
+                            raise ValueError("fixture interruption")
+                except ValueError as exc:
+                    self.assertTrue(exceptional)
+                    self.assertEqual(str(exc), "fixture interruption")
+                with self.assertRaisesRegex(RuntimeError, "no longer held"):
+                    lease.require_active()
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+
+    def assert_clone_lock_precommit_rollback(self, *, committed_weather):
+        original = lifecycle.finish_claim
+        injected = []
+
+        def finish(db, config, status):
+            original(db, config, status)
+            self.assertEqual(status, "COMPLETE" if committed_weather else "FAILED")
+            self.assertEqual(
+                db.execute("SELECT state FROM stage8_execution_claim").fetchall(),
+                [(status,)],
+            )
+            self.assertEqual(
+                db.execute("SELECT status FROM recovery_checkpoint").fetchall(), [(status,)],
+            )
+            self.assertEqual(
+                db.execute("SELECT status FROM recovery_attempt").fetchall(), [(status,)],
+            )
+            self.replace_clone_lock(config.lock)
+            injected.append(status)
+
+        runner = self.successful_runner if committed_weather else lambda command: {"returncode": 1}
+        with patch.object(lifecycle, "finish_claim", side_effect=finish):
+            with self.assertRaisesRegex(RuntimeError, "lock"):
+                self.run_lifecycle(runner)
+        self.assertEqual(injected, ["COMPLETE" if committed_weather else "FAILED"])
+        self.assertEqual(self.state(), (("RUNNING", 1, 0), ("STARTED", None), [("CLAIMED",)]))
+        with sqlite3.connect(self.weather) as db:
+            self.assertEqual(
+                db.execute("SELECT MAX(id) FROM import_batch").fetchone(),
+                (self.starting_batch + int(committed_weather),),
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM sensor_observation WHERE timestamp_utc=?", (MISSING,)).fetchone(),
+                (int(committed_weather),),
+            )
+        self.assert_flags_reset()
+
+    def test_clone_lock_finalisation_precommit_replacement_rolls_back(self):
+        self.assert_clone_lock_precommit_rollback(committed_weather=True)
+
+    def test_clone_lock_failure_precommit_replacement_rolls_back(self):
+        self.assert_clone_lock_precommit_rollback(committed_weather=False)
 
     def test_protected_database_rejection(self):
         for base in (

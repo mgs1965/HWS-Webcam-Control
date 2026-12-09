@@ -19,7 +19,7 @@ import unittest
 from contextlib import ExitStack, closing, contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from hws_stage8_test_fixtures import GuardedStage8TestCase
 
 
@@ -44,6 +44,7 @@ class Stage8SafetyTests(GuardedStage8TestCase):
         "stage7_paths": "sqlite_v3_recovery_stage7_execution_coordinator",
         "lock_module": "sqlite_v3_recovery_stage7_lock",
         "rollback_reader": "sqlite_v3_recovery_production_rollback_check",
+        "host_preflight": "hws_stage8_host_preflight",
     }
 
     def setUp(self):
@@ -2074,6 +2075,176 @@ class Stage8SafetyTests(GuardedStage8TestCase):
 
         with patch.object(tempfile, "tempdir", str(self.guard.root)), redirect_stdout(io.StringIO()):
             main()
+
+    def host_preflight_provider(self):
+        provider = Mock(spec=worker.SystemdSupervisor)
+        provider.fixture = True
+        provider.boot_id.side_effect = ["11111111-1111-4111-8111-111111111111"] * 2
+        provider.manager.side_effect = [("a" * 32, ":1.1")] * 2
+        provider._cgroup.return_value = ((71, 72), 1)
+        return provider
+
+    def inspect_host_fixture(self, provider):
+        with (
+            patch.object(host_preflight, "os", SimpleNamespace(geteuid=lambda: 1000)),
+            patch.object(worker, "SystemdSupervisor", return_value=provider),
+        ):
+            return host_preflight.inspect_host()
+
+    def test_host_preflight_default_and_import_are_inert(self):
+        import runpy
+
+        with (
+            patch.object(worker, "SystemdSupervisor", side_effect=AssertionError("native adapter")),
+            patch.object(host_preflight, "os", SimpleNamespace(
+                geteuid=Mock(side_effect=AssertionError("native caller probe")),
+            )),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(host_preflight.main([]), 2)
+            imported = runpy.run_path(str(Path(__file__).with_name(
+                "hws_stage8_host_preflight.py",
+            )))
+        self.assertIn("inspect_host", imported)
+        result = json.loads(output.getvalue())
+        self.assertEqual((result["decision"], result["baseline"]), ("REVIEW", "NOT_REQUESTED"))
+        self.assertEqual(result["checks"], {})
+
+    def test_host_preflight_refuses_root_before_adapter(self):
+        with (
+            patch.object(host_preflight, "os", SimpleNamespace(geteuid=lambda: 0)),
+            patch.object(worker, "SystemdSupervisor", side_effect=AssertionError("native adapter")),
+        ):
+            result = host_preflight.inspect_host()
+        self.assertEqual(result["baseline"], "NOT_OBSERVED")
+        self.assertEqual(result["failure"]["check"], "caller_identity")
+        self.assertEqual(result["failure"]["reason"], "unprivileged_caller_required")
+
+    def test_host_preflight_observes_only_fixed_sequence_and_redacts(self):
+        for populated in (0, 1):
+            with self.subTest(populated=populated):
+                provider = self.host_preflight_provider()
+                provider._cgroup.return_value = ((71, 72), populated)
+                result = self.inspect_host_fixture(provider)
+                self.assertEqual(provider.mock_calls, [
+                    call.boot_id(), call.manager(), call._cgroup("/system.slice"),
+                    call.manager(), call.boot_id(),
+                ])
+                self.assertEqual((result["decision"], result["baseline"]), ("REVIEW", "OBSERVED"))
+                self.assertIsNone(result["failure"])
+                self.assertTrue(result["fixture"])
+                for key in ("operational_ready", "activation_authorised", "restore_authorised"):
+                    self.assertIs(result[key], False)
+                self.assertEqual(result["manager_authentication"], {"uid": 0, "pid": 1})
+                encoded = json.dumps(result)
+                self.assertLess(len(encoded), 16384)
+                for raw in ("11111111-1111-4111-8111-111111111111", "a" * 32, ":1.1"):
+                    self.assertNotIn(raw, encoded)
+
+    def test_host_preflight_rejects_drift_and_malformed_evidence(self):
+        for key, values in (
+            ("boot_id", ["invalid-boot"]),
+            ("boot_id", ["11111111-1111-4111-8111-111111111111",
+                         "22222222-2222-4222-8222-222222222222"]),
+            ("manager", [("a" * 32, "org.freedesktop.systemd1")]),
+            ("manager", [("a" * 32, ":1.1"), ("a" * 32, ":1.2")]),
+            ("_cgroup", [((71, 72), True)]),
+            ("_cgroup", [((71, 0), 0)]),
+        ):
+            with self.subTest(method=key, values=values):
+                provider = self.host_preflight_provider()
+                getattr(provider, key).side_effect = values
+                result = self.inspect_host_fixture(provider)
+                self.assertEqual((result["decision"], result["baseline"]), ("REVIEW", "NOT_OBSERVED"))
+                self.assertIsNotNone(result["failure"])
+                self.assertIs(result["operational_ready"], False)
+
+    def test_host_preflight_stops_at_first_access_or_platform_failure(self):
+        boot = "11111111-1111-4111-8111-111111111111"
+        manager = ("a" * 32, ":1.1")
+        secret = "PRIVATE_PAYLOAD_MUST_NOT_BE_RECORDED"
+        for key, values, count in (
+            ("boot_id", [PermissionError(errno.EACCES, secret)], 1),
+            ("manager", [RuntimeError(secret)], 2),
+            ("manager", [RuntimeError("Read-only system-bus observation failed")], 2),
+            ("_cgroup", [OSError(errno.ENODEV, secret)], 3),
+            ("_cgroup", [RuntimeError("Unified cgroup-v2 filesystem required")], 3),
+            ("manager", [manager, RuntimeError(secret)], 4),
+            ("boot_id", [boot, OSError(errno.ENOENT, secret)], 5),
+        ):
+            with self.subTest(method=key, count=count):
+                provider = self.host_preflight_provider()
+                getattr(provider, key).side_effect = values
+                result = self.inspect_host_fixture(provider)
+                self.assertEqual(len(provider.mock_calls), count)
+                self.assertEqual(result["baseline"], "NOT_OBSERVED")
+                self.assertNotIn(secret, json.dumps(result))
+        provider = self.host_preflight_provider()
+        provider.manager.side_effect = AssertionError("independent guard")
+        with self.assertRaisesRegex(AssertionError, "independent guard"):
+            self.inspect_host_fixture(provider)
+
+    def test_host_preflight_reuses_only_exact_bus_authentication_calls(self):
+        provider = worker.SystemdSupervisor()
+        provider.fixture = True
+        with (
+            patch.object(provider, "boot_id", return_value="11111111-1111-4111-8111-111111111111"),
+            patch.object(provider, "_cgroup", return_value=((71, 72), 1)),
+            patch.object(provider, "_call", side_effect=[":1.1", "a" * 32, 0, 1] * 2) as transport,
+            patch.object(provider, "snapshot", side_effect=AssertionError("worker snapshot")),
+            patch.object(provider, "self_snapshot", side_effect=AssertionError("caller snapshot")),
+            patch.object(provider, "activation_fence", side_effect=AssertionError("grant/jobs")),
+            patch.object(provider, "_properties", side_effect=AssertionError("unit properties")),
+            patch.object(provider, "_jobs", side_effect=AssertionError("unit jobs")),
+            patch.object(provider, "_policy", side_effect=AssertionError("unit policy")),
+            patch("sqlite3.connect", side_effect=AssertionError("database")),
+            patch("subprocess.Popen", side_effect=AssertionError("real subprocess")),
+            patch("socket.create_connection", side_effect=AssertionError("network")),
+        ):
+            result = self.inspect_host_fixture(provider)
+        self.assertEqual(result["baseline"], "OBSERVED")
+        prefix = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+        expected = [
+            call(*prefix, "GetNameOwner", "s", ("org.freedesktop.systemd1",), "s"),
+            call(*prefix, "GetId", "", (), "s"),
+            call(*prefix, "GetConnectionUnixUser", "s", (":1.1",), "u"),
+            call(*prefix, "GetConnectionUnixProcessID", "s", (":1.1",), "u"),
+        ]
+        self.assertEqual(transport.call_args_list, expected * 2)
+
+    def test_host_preflight_rejects_non_root_or_non_pid1_manager(self):
+        for uid, pid in ((1000, 1), (0, 42), (False, 1)):
+            with self.subTest(uid=uid, pid=pid):
+                provider = worker.SystemdSupervisor()
+                provider.fixture = True
+                with (
+                    patch.object(provider, "boot_id", return_value="11111111-1111-4111-8111-111111111111"),
+                    patch.object(provider, "_call", side_effect=[":1.1", "a" * 32, uid, pid]),
+                    patch.object(provider, "_cgroup", side_effect=AssertionError("later observation")),
+                ):
+                    result = self.inspect_host_fixture(provider)
+                self.assertEqual(result["failure"]["check"], "manager_before")
+                self.assertEqual(result["failure"]["reason"], "manager_not_root_pid1")
+                self.assertEqual(result["baseline"], "NOT_OBSERVED")
+
+    def test_host_preflight_forbids_extra_cli_targets(self):
+        for option in ("--unit=example.service", "--cgroup=/", "--address=unix:path=/tmp/bus"):
+            with (
+                self.subTest(option=option),
+                patch.object(host_preflight, "inspect_host", side_effect=AssertionError("native probe")),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                host_preflight.main(["--inspect-host", option])
+            self.assertEqual(stopped.exception.code, 2)
+        provider = self.host_preflight_provider()
+        with (
+            patch.object(host_preflight, "os", SimpleNamespace(geteuid=lambda: 1000)),
+            patch.object(worker, "SystemdSupervisor", return_value=provider),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(host_preflight.main(["--inspect-host"]), 2)
+        self.assertEqual(json.loads(output.getvalue())["decision"], "REVIEW")
 
     def test_recon_live_descendant_cannot_be_replaced_by_reaped_parent(self):
         with execution_lock(self.config.lock) as lease:

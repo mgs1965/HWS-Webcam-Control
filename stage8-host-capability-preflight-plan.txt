@@ -1,0 +1,236 @@
+STAGE 8 BOUNDED HOST CAPABILITY PREFLIGHT PLAN
+
+STATUS
+
+Planning only. No native host observation, installation, provisioning or
+service operation is authorised by this document. The next approval must
+explicitly distinguish source-only implementation from executing profile
+H1 below. General permission to continue development is not permission to
+run additional host probes.
+
+Source baseline:
+  db34650ce2d38d997f5ff9ed898e8c0dad7ce0e6
+Published rollback integration CI:
+  https://github.com/mgs1965/HWS-Webcam-Control/actions/runs/48330208269
+  248 Stage 8 methods and 205 subtests passed on native UID/GID 1001.
+
+1. PURPOSE AND SMALLEST SAFE IMPLEMENTATION
+
+Add a source-only operator-side preflight tool:
+  sqlite_v3_recovery_stage8_host_preflight.py
+
+It remains outside the 44-artifact runtime manifest, like the installer
+and separately released rollback reader. Do not change runtime source,
+manifest entries, inventory hashes, historical rollback entries, default
+execution flags, installed files or services to implement this preflight.
+
+Use the existing concrete SystemdSupervisor for the three operations
+explicitly listed below. Do not broaden its runtime D-Bus allowlist or
+reuse operations that inspect an execution grant, worker unit or database.
+Reuse existing strict identity parsing and trusted-binary checks.
+Do not introduce a new external Python dependency.
+
+Without an explicit --inspect-host option, the tool must not perform
+native observation. It may show help/static prerequisites. Its import
+must be inert. There are no caller-selected database paths, unit names,
+bus addresses, executables, cgroup paths or commands.
+
+2. IMPLEMENTATION AND TESTS BEFORE ANY HOST OBSERVATION
+
+Use a bounded facade that performs exactly:
+  a. SystemdSupervisor.boot_id()
+  b. SystemdSupervisor.manager()
+  c. SystemdSupervisor._cgroup("/system.slice")
+  d. SystemdSupervisor.manager()
+  e. SystemdSupervisor.boot_id()
+
+The private cgroup helper is reused deliberately to test the same
+descriptor-relative, nofollow/fstatfs mechanism used by the runtime.
+Do not substitute a weaker mount-name or directory-existence heuristic.
+
+Compare both boot observations and both manager identities. Any mismatch,
+unsupported machine representation, permission error, untrusted binary,
+unsupported filesystem or missing path yields REVIEW with an explicit
+sanitised reason. Never retry under root, repair a path, switch buses,
+change a policy or select an alternative cgroup.
+
+The native CLI always constructs the concrete supervisor. Synthetic
+providers and low-level process/filesystem doubles are confined to
+guarded disposable tests and must be visibly labelled as fixtures.
+They must not create operational permission or a success-shaped fallback.
+
+Extend the existing guarded Stage 8 test suite. Focused cases:
+  - Default invocation and import perform no native probe.
+  - Root invocation of native H1 is rejected before probing.
+  - The exact observation order and fixed cgroup are enforced.
+  - Supported observations produce only partial baseline evidence.
+  - Boot/manager drift, denied access, timeouts, missing paths, malformed
+    replies, cgroup-v1 and untrusted executable metadata fail closed.
+  - No snapshot, self_snapshot, activation_fence, unit-property query,
+    job enumeration, ledger/grant read, SQLite connection, engine
+    preparation, network endpoint or service-control call is reachable.
+  - The native transport's existing whitelist, sanitised environment and
+    bounded busctl subprocess behavior remain intact.
+  - Reports contain no raw boot/bus identities or sensitive payloads.
+
+Run focused cases with the independent backstop. Then validate the
+affected guarded suite from tracked sources only. Preserve existing
+test methods and the 44/16/10/28/6 release contract.
+Do not run the tool's --inspect-host branch as a test.
+
+3. PROFILE H1: EXACT NATIVE OBSERVATION ALLOWLIST
+
+H1 may run only after implementation/tests succeed and explicit approval
+covering this profile has been captured. Run once, unprivileged, from
+the reviewed source with Python bytecode writes disabled and Python
+environment/site customisation disabled (-E -s -B -S). Reject effective
+UID 0 before observing the host. Record exact source hashes.
+Use a scrubbed environment; do not inherit credentials or bus-selection
+variables. Normal system interpreter/library loading is implicit.
+
+Allowed observations:
+
+A. Read the kernel boot ID twice:
+     /proc/sys/kernel/random/boot_id
+   Require canonical UUIDs and continuity. Keep raw values in memory only.
+
+B. Execute only the existing absolute trusted /usr/bin/busctl, using the
+   runtime adapter's exact --system --json=short --no-pager --timeout=5s
+   call format, subprocess timeout of six seconds and fixed environment:
+     PATH=/usr/bin:/bin
+     LC_ALL=C
+
+   Exactly two manager-authentication rounds, four calls each, all to:
+     destination: org.freedesktop.DBus
+     object:      /org/freedesktop/DBus
+     interface:   org.freedesktop.DBus
+
+   Each round:
+     GetNameOwner("org.freedesktop.systemd1")
+     GetId()
+     GetConnectionUnixUser(<that round's unique owner>)
+     GetConnectionUnixProcessID(<that round's unique owner>)
+
+   Require the strict runtime JSON shapes, a unique owner and bus ID,
+   UID 0 / PID 1, and unchanged owner/bus identity across rounds.
+   The dynamic unique owner may be used only as returned by the
+   authenticated observation, never supplied by a caller.
+
+   These calls ask the bus daemon about an already-owned name. There is
+   no call to StartServiceByName, LoadUnit or any manager activation API.
+   A missing owner is REVIEW, not an instruction to start systemd/bus.
+
+   Permit only the runtime's trust metadata checks on /usr/bin/busctl
+   and its ancestors. No executable replacement or permission changes.
+
+C. Open the existing /sys/fs/cgroup and /system.slice descendant using
+   the runtime helper's descriptor-relative O_NOFOLLOW traversal.
+   Inspect only:
+     /sys/fs/cgroup and ancestor trust metadata
+     /sys/fs/cgroup/system.slice directory identity/ownership/mode
+     /sys/fs/cgroup/system.slice/cgroup.events (at most 4096 bytes)
+     filesystem type through fstatfs on the opened descriptor
+
+   Require the cgroup-v2 filesystem magic, trusted non-writable
+   root-managed path, matching path/descriptor identity and a strictly
+   represented populated value of 0 or 1. Do not recurse or enumerate.
+   The value is not proof that any worker stopped; populated=1 is not
+   itself a baseline capability failure.
+
+Bounds:
+  - One invocation, no retries and at most eight busctl children.
+  - Each child has the existing six-second timeout; eight timeouts have
+    a maximum subprocess waiting budget of 48 seconds.
+  - Abort subsequent observations after the first failed prerequisite.
+  - No signals to existing processes. Timeout cleanup may terminate only
+    busctl children created by this invocation, as subprocess.run does.
+  - No claim of an absolute wall-clock bound for arbitrary kernel I/O.
+  - Ordinary audit/log activity from process creation and read-only
+    system-bus requests may occur; "read only" does not mean no OS traces.
+
+4. EXPLICITLY FORBIDDEN IN H1
+
+No access, including metadata/enumeration, to:
+  /mnt/weathercam/data
+  /mnt/weathercam/meteobridge-analysis
+  /etc/weathercam
+  /run/credentials
+  /var/lib/hws-recovery
+  installed /opt/hws-recovery files
+  installed Stage 8 unit/credential files
+
+No SQLite connection, including in-memory databases during native H1.
+No weather/checkpoint reads, lock acquisition, claim consumption, run
+registration, grant creation/revocation, ledger/generation read or write,
+root preflight, receipt burn, reconciliation transition or recovery.
+
+Do not call SystemdSupervisor.snapshot(), self_snapshot(),
+activation_fence(), _properties(), _jobs() or _policy() on the host.
+No GetUnit/GetAll/ListJobs, process/PID enumeration, /proc/<pid> reads,
+cgroup.procs, service/unit enumeration or arbitrary cgroup traversal.
+
+No systemctl, systemd-run, daemon-reload, start/stop/restart, signals to
+existing processes, sudo, account/group changes, package installation,
+mount/namespace changes, IP sockets or Meteobridge requests.
+
+5. OUTPUT AND WHAT H1 CANNOT PROVE
+
+Write only the explicitly approved report/evidence in this session's
+files directory. Do not write host observations into the checkout or
+modify the source results report during the native observation.
+The tool itself writes only bounded JSON to stdout; the approved driver
+may persist that output at:
+  /home/mgs/.copilot/session-state/
+  f25a1889-b5d4-4f91-a2fe-6bf597751529/files/
+  stage8-host-capability-h1-result.json
+Any sanitised invocation/exit-status record stays beside it as:
+  stage8-host-capability-h1-run.txt
+Use fixed report paths, bounded output and sanitised errors. Do not emit
+raw subprocess stdout/stderr, environment variables, credentials, boot
+UUID, bus ID or unique bus owner. Persist continuity booleans/digests and
+UID/PID authentication results, not raw host identifiers.
+
+Even when every H1 observation succeeds:
+  overall decision: REVIEW
+  baseline: OBSERVED
+  operational_ready: false
+  activation_authorised: false
+  restore_authorised: false
+  CLI exit status: 2
+
+REVIEW must be an explicit planned outcome, not swallowed as command
+success. Unsupported/failed observations also return REVIEW with their
+failed prerequisite; they must never report baseline OBSERVED.
+
+H1 establishes only current boot/bus authentication, the observed
+string/unsigned-integer busctl JSON subset and generic hierarchical
+cgroup-v2 observability. It does NOT prove:
+  - Unit/Service GetAll, ListJobs or complex variant/command JSON shapes.
+  - Effective containment of an actual Stage 8 service or caller.
+  - Current execution-grant revocation or absence of instance jobs.
+  - Root ledger/generation permissions, fsync durability or receipt use.
+  - Installed code identity, credential paths or a transient unit launch.
+  - A stopped worker, original-clone eligibility or recovery readiness.
+
+Do not weaken runtime assertions to turn a partial preflight into PASS.
+Any further passive API/service inspection needs a separately bounded,
+approved profile; provisioned-unit behavior remains a later gate.
+
+6. REMAINING STAGES AND APPROVAL BOUNDARIES
+
+Stage A: Approve/implement this source-only tool and mocked tests.
+Stage B: If explicitly approved, run exactly H1 once after tests pass.
+         Preserve the result and list remaining unverified prerequisites.
+Stage C: Review any additional capability-profile design and sidecar
+         release/deployment plan; obtain fresh publication approval for
+         a scoped commit/push and new non-1000 CI.
+Stage D: Separately approve root-managed trust-store, scoped credential
+         and exact transient-unit provisioning. Missing trust is never
+         silently created. No service activation is included here.
+Stage E: Separately authorise a rehearsal on a NEW disposable clone with
+         the new durable binding. The preserved original Stage 8 clone
+         remains ineligible. Production activation needs further approval.
+
+An approval for source-only development does not authorise Stage B.
+An approval covering A+B does not authorise C publication, D provisioning,
+E rehearsal, services or production recovery.

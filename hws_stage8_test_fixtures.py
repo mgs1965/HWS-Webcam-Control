@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from dataclasses import replace
 from contextlib import ExitStack, contextmanager
 from types import ModuleType
 from unittest.mock import patch
@@ -25,6 +26,8 @@ _OS_MODULES = (
     "sqlite_v3_recovery_stage7_guarded_execution",
     "sqlite_v3_recovery_stage8_subprocess",
     "sqlite_v3_recovery_stage8_guarded_handoff",
+    "sqlite_v3_recovery_stage8_authorisation",
+    "sqlite_v3_recovery_stage8_service_authorisation",
 )
 
 
@@ -105,6 +108,7 @@ class FixtureIdentities:
         self.uid = _GETUID()
         self.gid = _LSTAT(guard.root).st_gid
         self.root_artifacts = set()
+        self.root_service_artifacts = set()
         self.os = _FixtureOS(self)
         self.metadata = guard.root / "comparison-fixtures"
 
@@ -124,7 +128,10 @@ class FixtureIdentities:
         if (info.st_uid, info.st_gid) != (actual.st_uid, actual.st_gid):
             return info
         values = list(info)
-        values[4:6] = (0, 0) if Path(canonical) in self.root_artifacts else (1000, 1000)
+        values[4:6] = (
+            (0, 1000) if Path(canonical) in self.root_service_artifacts
+            else (0, 0) if Path(canonical) in self.root_artifacts else (1000, 1000)
+        )
         extra = {
             name: getattr(info, name) for name in dir(info)
             if name.startswith("st_") and name not in ("st_uid", "st_gid")
@@ -180,6 +187,15 @@ class FixtureIdentities:
             module = sys.modules.get(name)
             if module is not None and hasattr(module, "os"):
                 stack.enter_context(patch.object(module, "os", self.os))
+        worker = sys.modules.get("sqlite_v3_recovery_stage8_subprocess")
+        if worker is not None:
+            self.supervisor = FixtureSupervisor(self.guard, worker)
+            stack.enter_context(patch.object(worker, "SUPERVISOR_FACTORY", lambda: self.supervisor))
+        lifecycle = sys.modules.get("sqlite_v3_recovery_stage8_lifecycle")
+        if lifecycle is not None:
+            if lifecycle._RECONCILIATION_ATTEMPTS:
+                raise IsolationViolation("Reconciliation operation state was already populated")
+            stack.enter_context(patch.object(lifecycle, "_RECONCILIATION_ATTEMPTS", set()))
         # A few guarded functions import os locally rather than at module scope.
         stack.enter_context(patch.object(builtins, "__import__", self.import_module))
         identities = self
@@ -192,6 +208,60 @@ class FixtureIdentities:
 
         stack.enter_context(patch.object(Path, "lstat", lstat))
         stack.enter_context(patch.object(Path, "stat", stat))
+
+
+class FixtureSupervisor:
+    """Synthetic observations, accepted only for owned disposable rehearsals."""
+
+    fixture = True
+
+    def __init__(self, guard, worker):
+        self.guard, self.worker = guard, worker
+        self.boot = "11111111-1111-4111-8111-111111111111"
+        self.bus = "1" * 32
+        self.owner = ":1.1"
+        self.states = {}
+        self.revoked = True
+        self.queued = False
+
+    def boot_id(self):
+        self.guard._require_root()
+        return self.boot
+
+    def activation_fence(self, run):
+        self.guard._require_root()
+        if not self.revoked or self.queued:
+            raise RuntimeError("Synthetic execution activation fence unavailable")
+        return self.bus, self.owner
+
+    def snapshot(self, unit, *, base, grant=None, require_cgroup=True):
+        self.guard.check_path(base)
+        if not _within(base, str(self.guard.root)):
+            raise IsolationViolation("Supervisor target is not an owned fixture")
+        if unit not in self.states:
+            from sqlite_v3_recovery_stage8_authorisation import canonical_digest
+            launch = canonical_digest(
+                self.worker.reconciliation_launch_spec(grant) if grant else {"fixture": unit}
+            )
+            self.states[unit] = self.worker.SupervisorSnapshot(
+                self.boot, self.bus, self.owner, unit,
+                f"22222222-2222-4222-8222-{len(self.states) + 1:012x}",
+                "/system.slice/" + unit, (71, len(self.states) + 10), 1,
+                1234, 0, "activating", "start", "a" * 64, launch,
+            )
+        state = self.states[unit]
+        if not require_cgroup:
+            state = replace(state, cgroup_identity=None, populated=None)
+        return state
+
+    def self_snapshot(self, unit, *, base, grant=None):
+        return self.snapshot(unit, base=base, grant=grant)
+
+    def stopped(self, unit):
+        self.states[unit] = replace(
+            self.states[unit], populated=0, main_pid=0, control_pid=0,
+            active_state="active", sub_state="exited",
+        )
 
 
 class GuardedStage8TestCase(unittest.TestCase):

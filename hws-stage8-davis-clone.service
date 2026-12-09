@@ -31,6 +31,10 @@ Restart=no
 RemainAfterExit=yes
 
 NoNewPrivileges=yes
+Delegate=no
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes

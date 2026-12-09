@@ -2,7 +2,7 @@
 
 import sqlite3
 import stat
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from uuid import UUID
 
@@ -139,3 +139,95 @@ def require_config(config):
     if not isinstance(config, RehearsalConfig):
         raise RuntimeError("Explicit approved rehearsal configuration required")
     return config.validate()
+
+
+def reconciliation_code_digest():
+    from sqlite_v3_recovery_stage8_authorisation import canonical_digest
+    from sqlite_v3_recovery_stage8_deployment import PYTHON_DESTINATION, source_fingerprints
+
+    source = Path(__file__).parent
+    fingerprints = source_fingerprints(source, installed=source == PYTHON_DESTINATION)
+    if len(fingerprints) != 44:
+        raise RuntimeError("Reconciliation requires the reviewed 44-artifact release")
+    return canonical_digest(fingerprints)
+
+
+@dataclass(frozen=True)
+class WorkerRun:
+    version: int
+    run_id: str
+    execution_id: str
+    base: str
+    identities: tuple
+    starting_batch: int
+    code_digest: str
+    engine_digest: str
+    worker_boot_id: str
+    worker_unit: str
+    worker_invocation_id: str
+    bus_id: str
+    manager_owner: str
+    cgroup: str
+    cgroup_identity: tuple
+    policy_digest: str
+    fixture: bool
+
+    def __post_init__(self):
+        import re
+        from sqlite_v3_recovery_stage8_authorisation import canonical_uuid, digest_value
+
+        if type(self.version) is not int or self.version != 1 or type(self.fixture) is not bool:
+            raise ValueError("Unsupported worker binding")
+        for key in ("run_id", "execution_id", "worker_boot_id", "worker_invocation_id"):
+            canonical_uuid(getattr(self, key))
+        for key in ("code_digest", "engine_digest", "policy_digest"):
+            digest_value(getattr(self, key))
+        if (
+            type(self.base) is not str or str(_safe_path(self.base)) != self.base
+            or type(self.starting_batch) is not int or self.starting_batch <= 0
+            or self.worker_unit != f"hws-stage8-davis-clone@{self.execution_id}.service"
+            or type(self.bus_id) is not str or not re.fullmatch("[0-9a-f]{32}", self.bus_id)
+            or type(self.manager_owner) is not str
+            or not re.fullmatch(r":[0-9]+\.[0-9]+", self.manager_owner)
+        ):
+            raise ValueError("Invalid worker identity")
+        if type(self.cgroup) is not str:
+            raise ValueError("Invalid worker cgroup binding")
+        path = Path(self.cgroup)
+        if (
+            not path.is_absolute() or str(path) != self.cgroup
+            or ".." in path.parts or path.name != self.worker_unit
+        ):
+            raise ValueError("Invalid worker cgroup binding")
+        if type(self.identities) is not tuple:
+            raise ValueError("Invalid worker file identities")
+        pairs = (*self.identities, self.cgroup_identity)
+        if (
+            type(self.identities) is not tuple or len(self.identities) != 3
+            or any(type(pair) is not tuple or len(pair) != 2 for pair in pairs)
+            or any(type(n) is not int or n <= 0 for pair in pairs for n in pair)
+        ):
+            raise ValueError("Invalid worker file identities")
+
+    def as_dict(self):
+        value = asdict(self)
+        value["identities"] = [list(pair) for pair in self.identities]
+        value["cgroup_identity"] = list(self.cgroup_identity)
+        return value
+
+    @classmethod
+    def parse(cls, content):
+        from sqlite_v3_recovery_stage8_authorisation import strict_json
+
+        value = strict_json(content)
+        if type(value) is not dict or set(value) != set(cls.__dataclass_fields__):
+            raise ValueError("Worker binding fields invalid")
+        if (
+            type(value["identities"]) is not list
+            or any(type(pair) is not list for pair in value["identities"])
+            or type(value["cgroup_identity"]) is not list
+        ):
+            raise ValueError("Worker identities invalid")
+        value["identities"] = tuple(tuple(pair) for pair in value["identities"])
+        value["cgroup_identity"] = tuple(value["cgroup_identity"])
+        return cls(**value)

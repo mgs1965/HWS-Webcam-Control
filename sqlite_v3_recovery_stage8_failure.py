@@ -97,7 +97,9 @@ def transition_failed_attempt(
     return _transition_failed(config, lease, lock_path)
 
 
-def _transition_failed(config, lease, lock_path, *, expected_starting_batch=None):
+def _transition_failed(
+    config, lease, lock_path, *, expected_starting_batch=None, reconciliation=None,
+):
     from datetime import datetime, timezone, timedelta
 
     from sqlite_v3_recovery_stage7_worker_finalise import validate_lock_lease
@@ -106,12 +108,23 @@ def _transition_failed(config, lease, lock_path, *, expected_starting_batch=None
     )
 
     config = require_config(config)
-    require_mutation(config)
+    require_mutation(config, reconciliation, lease=lease)
     validate_lock_lease(lease, lock_path)
     if lock_path != config.lock:
         raise RuntimeError("Rehearsal lock mismatch")
     now = datetime.now(timezone.utc)
     retry_at = (now + timedelta(minutes=2)).isoformat()
+    reason = "Stage 8 subprocess failed before recovery batch"
+    checkpoint_reason = "Stage 8 recovery requires retry"
+    if reconciliation is not None:
+        retry_at = None
+        reason = (
+            "Stage 8 reconciled aborted with no committed batch"
+            if reconciliation.grant.action == "ABORT_NO_BATCH"
+            else "Stage 8 reconciled failed worker with no committed batch"
+        )
+        reason += f"; operation={reconciliation.grant.operation_id}"
+        checkpoint_reason = reason
 
     # Reserve the weather writer before checking NO_BATCH. A committed batch
     # must not appear between evidence verification and checkpoint commit.
@@ -125,6 +138,8 @@ def _transition_failed(config, lease, lock_path, *, expected_starting_batch=None
                 starting_batch = require_claim(
                     db, config, expected_starting_batch=expected_starting_batch,
                 )
+                if reconciliation is not None:
+                    reconciliation.validate(config, lease, db=db, weather=weather)
                 verify_no_batch_evidence(config, lease, lock_path)
                 checkpoint = db.execute("""
                     SELECT status,attempt_count,remaining_missing
@@ -154,7 +169,7 @@ def _transition_failed(config, lease, lock_path, *, expected_starting_batch=None
                       AND status='STARTED'
                 """, (
                     now.isoformat(),
-                    "Stage 8 subprocess failed before recovery batch",
+                    reason,
                 ))
 
                 if updated.rowcount != 1:
@@ -171,7 +186,7 @@ def _transition_failed(config, lease, lock_path, *, expected_starting_batch=None
                       AND attempt_count=1
                 """, (
                     retry_at,
-                    "Stage 8 recovery requires retry",
+                    checkpoint_reason,
                     now.isoformat(),
                 ))
 
@@ -179,6 +194,11 @@ def _transition_failed(config, lease, lock_path, *, expected_starting_batch=None
                     raise RuntimeError("Checkpoint transition rejected")
 
                 finish_claim(db, config, "FAILED")
+                if reconciliation is not None:
+                    reconciliation.record_operation(db, "FAILED")
+                    reconciliation.validate(
+                        config, lease, db=db, weather=weather, terminal="FAILED",
+                    )
                 config.validate()
                 validate_lock_lease(lease, lock_path)
                 db.commit()

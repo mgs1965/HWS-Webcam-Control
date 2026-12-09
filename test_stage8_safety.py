@@ -2,8 +2,11 @@
 """Fixture-only Stage 8 safety tests, discoverable by unittest and pytest."""
 
 import errno
+import copy
+import ctypes
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shlex
@@ -14,6 +17,8 @@ import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from hws_stage8_test_fixtures import GuardedStage8TestCase
 
@@ -1670,6 +1675,864 @@ class Stage8SafetyTests(GuardedStage8TestCase):
         ):
             with self.assertRaises(AssertionError):
                 operation()
+
+    def prepare_interrupted_worker(self, lease, *, returncode=1, batch=False):
+        lifecycle.claim_authorisation(self.config, lease)
+        registered.record_launch_intent(self.config, lease, self.starting_batch)
+        registered.record_worker_outcome(self.config, lease, {"returncode": returncode})
+        unit = f"hws-stage8-davis-clone@{self.config.authorisation_id}.service"
+        self.identities.supervisor.stopped(unit)
+        if batch:
+            self.commit_recovery()
+        return unit
+
+    def reconciliation_grant(self, lease, *, action=None):
+        result = verification.assess_reconciliation(
+            self.config, lease, self.config.lock, action=action,
+        )
+        run = result["run"]
+        grant = root_auth.ReconciliationGrant(
+            version=1, purpose="RECONCILE_ONLY",
+            operation_id="44444444-4444-4444-8444-444444444444",
+            execution_id=run.execution_id, run_id=run.run_id, base=run.base,
+            identities=run.identities, checkpoint_id=1, attempt_id=1,
+            starting_batch=run.starting_batch, worker_boot_id=run.worker_boot_id,
+            worker_unit=run.worker_unit, worker_invocation_id=run.worker_invocation_id,
+            grant_boot_id=self.identities.supervisor.boot, issued_at=1800000000,
+            expires_at=1800000300, action=action or result["proposed_action"],
+            batch_id=result["batch_id"], evidence_digest=result["evidence_digest"],
+            code_digest=config_module.reconciliation_code_digest(),
+            generation="33333333-3333-4333-8333-333333333333",
+            fence_version=1, launch_digest="a" * 64, supersedes=None,
+        )
+        grant = replace(grant, launch_digest=root_auth.canonical_digest(
+            worker.reconciliation_launch_spec(grant),
+        ))
+        self.stack.enter_context(patch.object(
+            root_auth, "time", SimpleNamespace(time=lambda: 1800000001),
+        ))
+        return grant
+
+    def disposable_ledger(self, grant):
+        root = self.guard.root / "root-ledger"
+        root.mkdir(mode=0o750)
+        root.chmod(0o750)
+        generation = root / "generation"
+        generation.write_text(grant.generation + "\n")
+        generation.chmod(0o640)
+        self.identities.root_artifacts.add(self.guard.root)
+        self.identities.root_service_artifacts.update((
+            root, generation, root / (grant.operation_id + ".json"),
+        ))
+        self.stack.enter_context(patch.object(root_auth, "LEDGER_ROOT", root))
+        self.stack.enter_context(patch.object(root_auth, "os", self.identities.os))
+        return root
+
+    def consume_reconciliation(self, grant):
+        state = self.identities.supervisor.self_snapshot(
+            f"hws-stage8-reconcile-{grant.operation_id}.service", base=grant.base, grant=grant,
+        )
+        root_os = copy.copy(self.identities.os)
+        root_os.geteuid = lambda: 0
+        root_os.fchown = Mock()
+        with patch.object(root_auth, "os", root_os):
+            root_auth.burn_reconciliation_grant(
+                grant, invocation_id=state.invocation_id, boot_id=state.boot_id,
+                code_digest=grant.code_digest, launch_digest=state.launch_digest,
+            )
+        return state
+
+    def apply_reconciliation(self, grant, lease):
+        with (
+            patch.object(lifecycle, "execute_single_use_stage8", side_effect=AssertionError("execution")),
+            patch.object(worker, "prepare_subprocess", side_effect=AssertionError("engine preparation")),
+            patch.object(worker, "validate_engine_lock", side_effect=AssertionError("engine lock")),
+            patch("subprocess.Popen", side_effect=AssertionError("spawn")),
+        ):
+            result = lifecycle.reconcile_only(self.config, lease, self.config.lock, grant)
+        self.assert_flags_reset()
+        return result
+
+    def test_recon_complete_uses_full_evidence_and_scoped_transaction(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, returncode=None, batch=True)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            result = self.apply_reconciliation(grant, lease)
+        self.assertEqual(result["status"], "COMPLETE")
+        self.assertEqual(self.state(), (("COMPLETE", 0, 1), ("COMPLETE", 8338), [("COMPLETE",)]))
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertEqual(db.execute("""
+                SELECT operation_id,action,outcome FROM stage8_reconciliation_operation
+            """).fetchall(), [(grant.operation_id, "COMPLETE", "COMPLETE")])
+
+    def test_recon_failed_has_no_automatic_retry(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            result = self.apply_reconciliation(grant, lease)
+        self.assertEqual((result["status"], result["next_retry_at"]), ("FAILED", None))
+        with sqlite3.connect(self.checkpoints) as db:
+            retry, error = db.execute(
+                "SELECT next_retry_at,last_error FROM recovery_checkpoint"
+            ).fetchone()
+            self.assertIsNone(retry)
+            self.assertIn("reconciled failed worker", error)
+            self.assertIn(grant.operation_id, error)
+
+    def test_recon_explicit_abort_does_not_invent_exit_status(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, returncode=None)
+            grant = self.reconciliation_grant(lease, action="ABORT_NO_BATCH")
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            self.apply_reconciliation(grant, lease)
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertEqual(db.execute("SELECT outcome FROM stage8_worker_run").fetchone(), ("UNKNOWN",))
+            self.assertIn("reconciled aborted", db.execute(
+                "SELECT last_error FROM recovery_attempt"
+            ).fetchone()[0])
+
+    def test_recon_success_and_unknown_no_batch_stay_review(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, returncode=0)
+            result = verification.assess_reconciliation(self.config, lease, self.config.lock)
+            self.assertEqual((result["decision"], result["proposed_action"]), ("REVIEW", "REVIEW"))
+            with sqlite3.connect(self.checkpoints) as db:
+                db.execute("UPDATE stage8_worker_run SET outcome='UNKNOWN'")
+            with self.assertRaises(RuntimeError):
+                verification.assess_reconciliation(
+                    self.config, lease, self.config.lock, action="FAILED",
+                )
+        self.assert_unfinalised()
+
+    def test_recon_live_descendant_cannot_be_replaced_by_reaped_parent(self):
+        with execution_lock(self.config.lock) as lease:
+            unit = self.prepare_interrupted_worker(lease)
+            provider = self.identities.supervisor
+            provider.states[unit] = replace(provider.states[unit], populated=1)
+            with self.assertRaisesRegex(RuntimeError, "empty subtree"):
+                verification.assess_reconciliation(self.config, lease, self.config.lock)
+        self.assert_unfinalised()
+
+    def test_recon_same_boot_identity_reuse_and_disappearance_refused(self):
+        with execution_lock(self.config.lock) as lease:
+            unit = self.prepare_interrupted_worker(lease)
+            provider = self.identities.supervisor
+            original = provider.states[unit]
+            changes = (
+                {"invocation_id": "55555555-5555-4555-8555-555555555555"},
+                {"cgroup_identity": (71, 999)},
+                {"cgroup_identity": None, "populated": None},
+                {"policy_digest": "b" * 64},
+                {"main_pid": 1234},
+                {"bus_id": "2" * 32, "manager_owner": ":1.2"},
+            )
+            for change in changes:
+                with self.subTest(change=change):
+                    provider.states[unit] = replace(original, **change)
+                    with self.assertRaises(RuntimeError):
+                        verification.assess_reconciliation(self.config, lease, self.config.lock)
+        self.assert_unfinalised()
+
+    def test_recon_revocation_and_jobs_are_independent_requirements(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            provider = self.identities.supervisor
+            for revoked, queued in ((False, False), (True, True)):
+                with self.subTest(revoked=revoked, queued=queued):
+                    provider.revoked, provider.queued = revoked, queued
+                    with self.assertRaises(RuntimeError):
+                        verification.assess_reconciliation(self.config, lease, self.config.lock)
+        self.assert_unfinalised()
+
+    def test_recon_verified_reboot_requires_fresh_current_boot_grant(self):
+        with execution_lock(self.config.lock) as lease:
+            unit = self.prepare_interrupted_worker(lease)
+            provider = self.identities.supervisor
+            provider.boot = "66666666-6666-4666-8666-666666666666"
+            provider.states[unit] = replace(
+                provider.states[unit], boot_id=provider.boot,
+                invocation_id="77777777-7777-4777-8777-777777777777",
+                cgroup="", cgroup_identity=None, populated=None,
+            )
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            with self.assertRaises(RuntimeError):
+                self.consume_reconciliation(replace(grant, grant_boot_id=grant.worker_boot_id))
+            self.consume_reconciliation(grant)
+            self.assertEqual(self.apply_reconciliation(grant, lease)["status"], "FAILED")
+
+    def test_recon_legacy_binding_and_corruption_are_not_adopted(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            with sqlite3.connect(self.checkpoints) as db:
+                db.execute("UPDATE stage8_worker_run SET binding_digest=?", ("0" * 64,))
+            with self.assertRaisesRegex(RuntimeError, "binding changed"):
+                verification.assess_reconciliation(self.config, lease, self.config.lock)
+            with sqlite3.connect(self.checkpoints) as db:
+                db.execute("DROP TABLE stage8_worker_run")
+            with self.assertRaisesRegex(RuntimeError, "Legacy attempt"):
+                verification.assess_reconciliation(self.config, lease, self.config.lock)
+        self.assert_unfinalised()
+
+    def test_recon_launch_intent_is_durable_and_not_replayed(self):
+        with execution_lock(self.config.lock) as lease:
+            lifecycle.claim_authorisation(self.config, lease)
+            registered.record_launch_intent(self.config, lease, self.starting_batch)
+            with self.assertRaisesRegex(RuntimeError, "already consumed"):
+                registered.record_launch_intent(self.config, lease, self.starting_batch)
+            with sqlite3.connect(self.checkpoints) as db:
+                self.assertEqual(db.execute(
+                    "SELECT launch_state,outcome FROM stage8_worker_run"
+                ).fetchone(), ("LAUNCH_INTENT", "UNKNOWN"))
+
+    def test_recon_lease_replaced_after_intent_commit_prevents_runner(self):
+        original = registered.record_launch_intent
+
+        def replaced_after_commit(config, lease, starting_batch):
+            original(config, lease, starting_batch)
+            self.replace_clone_lock(config.lock)
+
+        runner = Mock(return_value={"returncode": 1})
+        with patch.object(registered, "record_launch_intent", replaced_after_commit):
+            with self.assertRaisesRegex(RuntimeError, "lock"):
+                self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assert_unfinalised()
+
+    def test_recon_registration_failure_prevents_claim_and_launch(self):
+        runner = Mock()
+        with patch.object(worker, "capture_worker_run", side_effect=RuntimeError("no containment")):
+            with self.assertRaisesRegex(RuntimeError, "no containment"):
+                self.run_lifecycle(runner)
+        runner.assert_not_called()
+        self.assertEqual(self.state()[2], [])
+
+    def test_recon_readonly_assessment_with_wal_preserves_database_rows(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            for path in (self.weather, self.checkpoints):
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            before = self.state()
+            connect = config_module.RehearsalConfig.connect
+            modes = []
+
+            def observed_connect(config, kind, *, writable=False):
+                modes.append((kind, writable))
+                return connect(config, kind, writable=writable)
+
+            with patch.object(config_module.RehearsalConfig, "connect", observed_connect):
+                result = verification.assess_reconciliation(self.config, lease, self.config.lock)
+            self.assertEqual(result["proposed_action"], "FAILED")
+            self.assertEqual(self.state(), before)
+            self.assertEqual({kind for kind, writable in modes}, {"weather", "checkpoints"})
+            self.assertFalse(any(writable for kind, writable in modes))
+            with sqlite3.connect(self.checkpoints) as db:
+                self.assertIsNone(db.execute("""
+                    SELECT name FROM sqlite_master WHERE name='stage8_reconciliation_operation'
+                """).fetchone())
+            self.assertTrue(Path(str(self.checkpoints) + "-shm").is_file())
+
+    def test_recon_grant_parser_rejects_wrong_purpose_target_types_and_aliases(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+        self.assertEqual(root_auth.parse_reconciliation_grant(json.dumps(grant.as_dict())), grant)
+        changes = (
+            {"purpose": "EXECUTE"}, {"version": True}, {"attempt_id": 2},
+            {"starting_batch": True}, {"base": grant.base + "/../clone"},
+            {"batch_id": 8338}, {"expires_at": grant.issued_at + 3601},
+            {"operation_id": grant.execution_id}, {"unknown": "field"},
+        )
+        for change in changes:
+            with self.subTest(change=change):
+                with self.assertRaises((ValueError, RuntimeError)):
+                    root_auth.parse_reconciliation_grant(json.dumps({**grant.as_dict(), **change}))
+        content = json.dumps(grant.as_dict())
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            root_auth.parse_reconciliation_grant('{"version":1,' + content[1:])
+
+    def test_recon_root_ledger_replay_and_missing_generation_fail_closed(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            with self.assertRaises(FileExistsError):
+                self.consume_reconciliation(grant)
+            (ledger / "generation").unlink()
+            with self.assertRaises(FileNotFoundError):
+                self.apply_reconciliation(grant, lease)
+            self.assertTrue((ledger / (grant.operation_id + ".json")).exists())
+        self.assert_unfinalised()
+
+    def test_recon_receipt_alias_mode_tamper_and_wrong_invocation_refused(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            state = self.consume_reconciliation(grant)
+            receipt = ledger / (grant.operation_id + ".json")
+            saved = receipt.read_bytes()
+            context = lifecycle.ReconciliationContext(grant, state.invocation_id)
+            for mode in (0o600, 0o660):
+                receipt.chmod(mode)
+                with self.assertRaises(RuntimeError):
+                    context.validate(self.config, lease)
+            receipt.chmod(0o640)
+            receipt.write_text("{}")
+            with self.assertRaises(RuntimeError):
+                context.validate(self.config, lease)
+            receipt.write_bytes(saved)
+            alias = ledger / "alias"
+            os.link(receipt, alias)
+            with self.assertRaises(RuntimeError):
+                context.validate(self.config, lease)
+            alias.unlink()
+            unit = f"hws-stage8-reconcile-{grant.operation_id}.service"
+            self.identities.supervisor.states[unit] = replace(
+                state, invocation_id="88888888-8888-4888-8888-888888888888",
+            )
+            with self.assertRaises(RuntimeError):
+                context.validate(self.config, lease)
+        self.assert_unfinalised()
+
+    def test_recon_partial_root_write_is_permanently_burned(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            with patch.object(self.identities.os, "write", side_effect=OSError("disk failure"), create=True):
+                with self.assertRaisesRegex(OSError, "disk failure"):
+                    self.consume_reconciliation(grant)
+            self.assertTrue((ledger / (grant.operation_id + ".json")).exists())
+            with self.assertRaises(FileExistsError):
+                self.consume_reconciliation(grant)
+        self.assert_unfinalised()
+
+    def test_recon_expiry_and_evidence_drift_keep_claimed_state(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            state = self.consume_reconciliation(grant)
+            with patch.object(root_auth, "time", SimpleNamespace(time=lambda: grant.expires_at)):
+                with self.assertRaisesRegex(RuntimeError, "stale"):
+                    lifecycle.ReconciliationContext(grant, state.invocation_id).validate(self.config, lease)
+            with sqlite3.connect(self.checkpoints) as db:
+                db.execute("UPDATE recovery_attempt_missing_snapshot SET starting_collector_batch_id=8336")
+            with self.assertRaisesRegex(RuntimeError, "evidence changed"):
+                self.apply_reconciliation(grant, lease)
+        self.assert_unfinalised()
+        self.assertEqual(self.state()[2], [("CLAIMED",)])
+
+    def test_recon_precommit_fence_loss_rolls_back_but_keeps_weather_and_burn(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, batch=True)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            original = lifecycle.ReconciliationContext.record_operation
+
+            def lose_fence(context, db, status):
+                original(context, db, status)
+                self.identities.supervisor.revoked = False
+
+            with patch.object(lifecycle.ReconciliationContext, "record_operation", lose_fence):
+                with self.assertRaises(RuntimeError):
+                    self.apply_reconciliation(grant, lease)
+            self.assertTrue((ledger / (grant.operation_id + ".json")).exists())
+        self.assert_unfinalised()
+        with sqlite3.connect(self.weather) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM import_batch WHERE id=8338").fetchone(), (1,))
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertIsNone(db.execute("""
+                SELECT name FROM sqlite_master WHERE name='stage8_reconciliation_operation'
+            """).fetchone())
+
+    def test_recon_precommit_lease_replacement_rolls_back(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            original = lifecycle.ReconciliationContext.record_operation
+
+            def replace_lease(context, db, status):
+                original(context, db, status)
+                self.replace_clone_lock(self.config.lock)
+
+            with patch.object(lifecycle.ReconciliationContext, "record_operation", replace_lease):
+                with self.assertRaisesRegex(RuntimeError, "lock"):
+                    self.apply_reconciliation(grant, lease)
+        self.assert_unfinalised()
+
+    def test_recon_precommit_sql_failure_does_not_unburn_grant(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            with patch.object(
+                lifecycle.ReconciliationContext, "record_operation",
+                side_effect=sqlite3.OperationalError("injected SQL failure"),
+            ):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "injected SQL"):
+                    self.apply_reconciliation(grant, lease)
+            with self.assertRaises(FileExistsError):
+                self.consume_reconciliation(grant)
+            self.assertTrue((ledger / (grant.operation_id + ".json")).exists())
+        self.assert_unfinalised()
+
+    def test_recon_terminal_replay_cannot_duplicate_accounting(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, batch=True)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            self.apply_reconciliation(grant, lease)
+            saved = self.state()
+            with self.assertRaises(RuntimeError):
+                self.apply_reconciliation(grant, lease)
+            self.assertEqual(self.state(), saved)
+
+    def test_recon_untyped_context_and_nonfixture_synthetic_provider_refused(self):
+        with execution_lock(self.config.lock) as lease:
+            with self.assertRaisesRegex(RuntimeError, "Concrete"):
+                lifecycle.require_mutation(self.config, lambda: True, lease=lease)
+        with patch.object(
+            config_module.RehearsalConfig, "require_fixture",
+            side_effect=RuntimeError("not a fixture"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "not a fixture"):
+                worker.supervisor(self.config)
+
+    def test_recon_cli_dispatch_never_falls_through_to_execution(self):
+        args = [
+            "--reconcile-only", f"--rehearsal-base={self.base}",
+            f"--authorisation-id={self.config.authorisation_id}",
+            f"--lock-path={self.config.lock}",
+        ]
+        with (
+            patch.object(service_entry, "execute_service", side_effect=AssertionError("execute")),
+            patch.object(service_entry, "execute_reconciliation", return_value={"status": "FAILED"}) as reconcile,
+            redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(service_entry.main(args), 1)
+            reconcile.assert_not_called()
+            self.assertEqual(service_entry.main(args + [
+                "--operation-id=44444444-4444-4444-8444-444444444444",
+            ]), 1)
+            reconcile.assert_called_once()
+
+    def test_recon_root_preflight_opens_no_database_and_starts_no_worker(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+        self.disposable_ledger(grant)
+        credentials = self.guard.root / "grant-sources"
+        credentials.mkdir(mode=0o700)
+        source = credentials / f"stage8-reconciliation-{grant.operation_id}.json"
+        source.write_text(json.dumps(grant.as_dict()))
+        source.chmod(0o600)
+        self.identities.root_artifacts.update((credentials, source))
+        root_os = copy.copy(self.identities.os)
+        root_os.geteuid = lambda: 0
+        root_os.fchown = Mock()
+        with (
+            patch.object(root_auth, "RECONCILIATION_GRANTS", credentials),
+            patch.object(root_auth, "os", root_os),
+            patch.object(service_auth, "read_service_reconciliation_grant", return_value=grant),
+            patch.object(config_module.RehearsalConfig, "connect", side_effect=AssertionError("DB open")),
+            patch.object(service_entry, "execute_service", side_effect=AssertionError("execute")),
+            patch("subprocess.Popen", side_effect=AssertionError("spawn")),
+        ):
+            result = service_entry.reconciliation_preflight(
+                grant.base, grant.execution_id, str(self.config.lock), grant.operation_id,
+            )
+        self.assertEqual(result, {"status": "CONSUMED"})
+
+    def test_recon_same_invocation_cannot_retry_after_transaction_failure(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            with patch.object(
+                lifecycle.ReconciliationContext, "record_operation",
+                side_effect=sqlite3.OperationalError("transaction rejected"),
+            ):
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.apply_reconciliation(grant, lease)
+            with self.assertRaisesRegex(RuntimeError, "already attempted"):
+                self.apply_reconciliation(grant, lease)
+        self.assert_unfinalised()
+
+    def test_recon_checkpoint_restore_does_not_restore_root_permission(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, batch=True)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            previous = self.checkpoints.read_bytes()
+            self.apply_reconciliation(grant, lease)
+            self.checkpoints.write_bytes(previous)
+            self.assert_unfinalised()
+            with self.assertRaises(FileExistsError):
+                self.consume_reconciliation(grant)
+            with self.assertRaisesRegex(RuntimeError, "already attempted"):
+                self.apply_reconciliation(grant, lease)
+
+    def test_recon_precommit_snapshot_drift_is_seen_in_the_writer_transaction(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            original = lifecycle.ReconciliationContext.record_operation
+
+            def change_snapshot(context, db, status):
+                original(context, db, status)
+                db.execute("UPDATE recovery_attempt_missing_snapshot SET starting_collector_batch_id=8336")
+
+            with patch.object(lifecycle.ReconciliationContext, "record_operation", change_snapshot):
+                with self.assertRaisesRegex(RuntimeError, "evidence changed"):
+                    self.apply_reconciliation(grant, lease)
+        self.assert_unfinalised()
+        with sqlite3.connect(self.checkpoints) as db:
+            self.assertEqual(db.execute("""
+                SELECT starting_collector_batch_id FROM recovery_attempt_missing_snapshot
+            """).fetchone(), (8337,))
+
+    def test_recon_precommit_accounting_drift_rolls_back_completion(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, batch=True)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            original = lifecycle.ReconciliationContext.record_operation
+
+            def corrupt_accounting(context, db, status):
+                original(context, db, status)
+                db.execute("UPDATE recovery_checkpoint SET inserted_total=99")
+
+            with patch.object(lifecycle.ReconciliationContext, "record_operation", corrupt_accounting):
+                with self.assertRaisesRegex(RuntimeError, "evidence changed"):
+                    self.apply_reconciliation(grant, lease)
+        self.assert_unfinalised()
+
+    def test_recon_grant_does_not_accept_a_different_run_or_identity(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            self.disposable_ledger(grant)
+            state = self.consume_reconciliation(grant)
+            for change in (
+                {"run_id": "99999999-9999-4999-8999-999999999999"},
+                {"identities": ((1, 2), *grant.identities[1:])},
+                {"code_digest": "0" * 64},
+                {"generation": "99999999-9999-4999-8999-999999999999"},
+                {"action": "ABORT_NO_BATCH"},
+            ):
+                with self.subTest(change=change):
+                    context = lifecycle.ReconciliationContext(replace(grant, **change), state.invocation_id)
+                    with self.assertRaises(RuntimeError):
+                        context.validate(self.config, lease)
+        self.assert_unfinalised()
+
+    def test_recon_receipt_requires_both_file_and_directory_durability(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            with patch.object(self.identities.os, "fsync", side_effect=[None, OSError("directory sync")], create=True):
+                with self.assertRaisesRegex(OSError, "directory sync"):
+                    self.consume_reconciliation(grant)
+            self.assertTrue((ledger / (grant.operation_id + ".json")).is_file())
+            with self.assertRaises(FileExistsError):
+                self.consume_reconciliation(grant)
+
+    def test_recon_superseding_grant_requires_a_valid_consumed_predecessor(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            fresh = replace(
+                grant, operation_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                supersedes=grant.operation_id,
+            )
+            fresh = replace(fresh, launch_digest=root_auth.canonical_digest(
+                worker.reconciliation_launch_spec(fresh),
+            ))
+            self.identities.root_service_artifacts.add(ledger / (fresh.operation_id + ".json"))
+            self.consume_reconciliation(fresh)
+            self.assertEqual(self.apply_reconciliation(fresh, lease)["status"], "FAILED")
+
+    def test_recon_partial_burn_requires_new_grant_without_deleting_old_marker(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+            ledger = self.disposable_ledger(grant)
+            with patch.object(self.identities.os, "write", side_effect=OSError("partial burn"), create=True):
+                with self.assertRaisesRegex(OSError, "partial burn"):
+                    self.consume_reconciliation(grant)
+            predecessor = ledger / (grant.operation_id + ".json")
+            self.assertEqual(predecessor.read_bytes(), b"")
+            fresh = replace(
+                grant, operation_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                supersedes=grant.operation_id,
+            )
+            fresh = replace(fresh, launch_digest=root_auth.canonical_digest(
+                worker.reconciliation_launch_spec(fresh),
+            ))
+            self.identities.root_service_artifacts.add(ledger / (fresh.operation_id + ".json"))
+            self.consume_reconciliation(fresh)
+            self.assertEqual(self.apply_reconciliation(fresh, lease)["status"], "FAILED")
+            self.assertEqual(predecessor.read_bytes(), b"")
+
+    def test_recon_separate_credential_rejects_execution_credential_and_alias(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+        credentials = self.guard.root / "credentials"
+        credentials.mkdir(mode=0o700)
+        (credentials / service_auth.CREDENTIAL_NAME).write_text(
+            root_auth.EXPECTED + f"\nHWS_STAGE8_REHEARSAL_BASE={grant.base}\n"
+            f"HWS_STAGE8_AUTHORISATION_ID={grant.execution_id}\n"
+        )
+        with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": str(credentials)}):
+            with self.assertRaises(FileNotFoundError):
+                service_auth.read_service_reconciliation_grant()
+            path = credentials / service_auth.RECONCILIATION_CREDENTIAL
+            path.write_text(json.dumps(grant.as_dict()))
+            path.chmod(0o400)
+            self.assertEqual(service_auth.read_service_reconciliation_grant(), grant)
+            original = credentials / "original"
+            path.rename(original)
+            path.symlink_to(original)
+            with self.assertRaisesRegex(RuntimeError, "Symlinked"):
+                service_auth.read_service_reconciliation_grant()
+
+    def test_recon_busctl_whitelist_json_and_environment_are_fail_closed(self):
+        binary_root = self.guard.root / "trusted-bin"
+        binary_root.mkdir(mode=0o700)
+        binary = binary_root / "busctl"
+        binary.write_bytes(b"fixture; never executed")
+        self.identities.root_artifacts.update((self.guard.root, binary_root, binary))
+        provider = worker.SystemdSupervisor()
+        with patch.object(worker, "BUSCTL", binary), patch("subprocess.run") as run:
+            with self.assertRaisesRegex(RuntimeError, "whitelisted"):
+                provider._call(
+                    ":1.1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+                    "StartUnit", "ss", ("untrusted.service", "replace"), "o",
+                )
+            run.assert_not_called()
+            run.return_value = SimpleNamespace(stdout='{"type":"s","data":["' + "1" * 32 + '"]}')
+            self.assertEqual(provider._bus("GetId"), "1" * 32)
+            command = run.call_args.args[0]
+            self.assertEqual(command[:5], [
+                str(binary), "--system", "--json=short", "--no-pager", "--timeout=5s",
+            ])
+            self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            run.return_value = SimpleNamespace(stdout='{"type":"s","data":"ambiguous"}')
+            with self.assertRaisesRegex(RuntimeError, "JSON"):
+                provider._bus("GetId")
+
+    def test_recon_manager_must_authenticate_as_root_pid_one(self):
+        provider = worker.SystemdSupervisor()
+        for uid, pid in ((1000, 1), (0, 1234), (False, 1)):
+            with self.subTest(uid=uid, pid=pid):
+                with patch.object(provider, "_bus", side_effect=[":1.1", "1" * 32, uid, pid]):
+                    with self.assertRaisesRegex(RuntimeError, "root PID 1"):
+                        provider.manager()
+        with patch.object(provider, "_bus", side_effect=[":1.1", "1" * 32, 0, 1]):
+            self.assertEqual(provider.manager(), ("1" * 32, ":1.1"))
+
+    def recon_effective_properties(self, grant):
+        spec = worker.reconciliation_launch_spec(grant)
+        properties = {
+            "User": "mgs", "Group": "mgs", "UMask": 0o77, "Delegate": False,
+            "NoNewPrivileges": True, "ProtectControlGroups": True,
+            "CapabilityBoundingSet": 0, "AmbientCapabilities": 0,
+            "KillMode": "control-group", "Restart": "no", "PrivateTmp": True,
+            "ProtectSystem": "strict", "ProtectHome": "yes", "Type": "oneshot",
+            "PrivateUsers": False, "DynamicUser": False, "RootDirectory": "", "RootImage": "",
+            "ExecStart": [[spec["start"][0], spec["start"], False]],
+            "ExecStartPre": [[spec["preflight"][0], spec["preflight"], False]],
+            "LoadCredential": [spec["credential"]], "ReadWritePaths": spec["writable"],
+            "RestrictAddressFamilies": [True, ["AF_UNIX"]],
+            "WorkingDirectory": "/opt/hws-recovery", "StandardInput": "null",
+            "FileDescriptorStoreMax": 0,
+        }
+        for key in (
+            "EnvironmentFiles", "Environment", "PassEnvironment", "LoadCredentialEncrypted",
+            "SetCredential", "SetCredentialEncrypted", "ExecCondition", "ExecStartPost",
+            "ExecStop", "ExecStopPost", "Sockets", "After", "Wants", "Requires",
+            "Requisite", "BindsTo",
+        ):
+            properties[key] = []
+        return properties
+
+    def test_recon_effective_launch_policy_rejects_secrets_hooks_and_escape(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+        provider = worker.SystemdSupervisor()
+        spec = worker.reconciliation_launch_spec(grant)
+        properties = self.recon_effective_properties(grant)
+        self.assertEqual(
+            provider._policy(properties, grant.base, grant, spec["unit"])[1],
+            grant.launch_digest,
+        )
+        changes = (
+            {"Delegate": True}, {"ProtectControlGroups": False},
+            {"CapabilityBoundingSet": 1}, {"AmbientCapabilities": True},
+            {"ExecStartPost": [["/bin/true", ["/bin/true"], False]]},
+            {"EnvironmentFiles": [["/etc/weathercam/dashboard.env", False]]},
+            {"Environment": ["METEOBRIDGE_PASSWORD=fixture"]},
+            {"RestrictAddressFamilies": [True, ["AF_UNIX", "AF_INET"]]},
+            {"RestrictAddressFamilies": [False, ["AF_UNIX"]]},
+            {"RestrictAddressFamilies": [1, ["AF_UNIX"]]},
+            {"Requires": ["network-online.target"]},
+            {"ReadWritePaths": [grant.base, str(worker.ENGINE_LOCK)]},
+        )
+        for change in changes:
+            with self.subTest(change=change):
+                with self.assertRaises(RuntimeError):
+                    provider._policy({**properties, **change}, grant.base, grant, spec["unit"])
+        execution = {
+            **properties,
+            "RemainAfterExit": True,
+            "ReadWritePaths": [grant.base, str(worker.ENGINE_LOCK)],
+            "EnvironmentFiles": [["/etc/weathercam/dashboard.env", False]],
+            "LoadCredential": [[
+                "stage8-authorisation",
+                f"/etc/weathercam/stage8-clone-authorisation-{grant.execution_id}.conf",
+            ]],
+            "ExecStart": [[
+                "/usr/bin/python3", [
+                    "/usr/bin/python3", "-B",
+                    "/opt/hws-recovery/sqlite_v3_recovery_stage8_service.py",
+                    f"--rehearsal-base={grant.base}", f"--authorisation-id={grant.execution_id}",
+                    f"--lock-path={grant.base}/stage8-execution.lock",
+                ], False,
+            ]],
+            "ExecStartPre": [[
+                "/usr/bin/python3", [
+                    "/usr/bin/python3", "-B",
+                    "/opt/hws-recovery/sqlite_v3_recovery_stage8_authorisation.py",
+                    f"--authorisation-file=/etc/weathercam/stage8-clone-authorisation-{grant.execution_id}.conf",
+                ], False,
+            ]],
+        }
+        provider._policy(execution, grant.base, None, grant.worker_unit)
+        execution["LoadCredential"] = [["stage8-authorisation", "/etc/weathercam/generic.conf"]]
+        with self.assertRaisesRegex(RuntimeError, "launch policy"):
+            provider._policy(execution, grant.base, None, grant.worker_unit)
+
+    def test_recon_cgroup_reader_requires_v2_hierarchical_events_and_pinned_path(self):
+        root = self.guard.root / "synthetic-cgroup"
+        group = root / "system.slice" / "fixture.service"
+        group.mkdir(parents=True, mode=0o700)
+        self.identities.root_artifacts.update((self.guard.root, root, group.parent, group))
+        events = group / "cgroup.events"
+        events.write_text("populated 0\nfrozen 0\n")
+
+        def fake_statfs(fd, buffer):
+            self.assertEqual(os.fstat(fd).st_ino, os.stat(root).st_ino)
+            ctypes.c_long.from_buffer(buffer._obj).value = 0x63677270
+            return 0
+
+        libc = SimpleNamespace(fstatfs=fake_statfs)
+        with patch.object(worker, "CGROUP_ROOT", root), patch.object(ctypes, "CDLL", return_value=libc):
+            provider = worker.SystemdSupervisor()
+            identity, populated = provider._cgroup("/system.slice/fixture.service")
+            self.assertEqual(identity, (group.stat().st_dev, group.stat().st_ino))
+            self.assertEqual(populated, 0)
+            events.write_text("populated 1\nfrozen 0\n")
+            self.assertEqual(provider._cgroup("/system.slice/fixture.service")[1], 1)
+            events.write_text("populated 0\npopulated 0\n")
+            with self.assertRaises(RuntimeError):
+                provider._cgroup("/system.slice/fixture.service")
+            alias = root / "alias"
+            alias.symlink_to(group)
+            with self.assertRaises(OSError):
+                provider._cgroup("/alias")
+
+    def test_recon_supervisor_snapshot_rejects_manager_change_and_malformed_pid(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            grant = self.reconciliation_grant(lease)
+        provider = worker.SystemdSupervisor()
+        unit = worker.reconciliation_launch_spec(grant)["unit"]
+        properties = {
+            **self.recon_effective_properties(grant),
+            "InvocationID": list(bytes.fromhex("12345678123442348234123456781234")),
+            "ControlGroup": "/system.slice/" + unit,
+            "MainPID": 1234, "ControlPID": 0, "ActiveState": "activating", "SubState": "start",
+        }
+        with (
+            patch.object(provider, "boot_id", return_value=grant.grant_boot_id),
+            patch.object(provider, "_properties", return_value=properties),
+            patch.object(provider, "_cgroup", return_value=((71, 72), 1)),
+            patch.object(provider, "manager", return_value=("1" * 32, ":1.1")) as manager,
+        ):
+            state = provider.snapshot(unit, base=grant.base, grant=grant)
+            self.assertEqual(state.invocation_id, "12345678-1234-4234-8234-123456781234")
+            manager.side_effect = [("1" * 32, ":1.1"), ("1" * 32, ":1.2")]
+            with self.assertRaisesRegex(RuntimeError, "Manager or boot changed"):
+                provider.snapshot(unit, base=grant.base, grant=grant)
+            manager.side_effect = None
+            properties["MainPID"] = False
+            with self.assertRaisesRegex(RuntimeError, "process state"):
+                provider.snapshot(unit, base=grant.base, grant=grant)
+        with (
+            patch.object(provider, "snapshot", return_value=state),
+            patch.object(Path, "read_text", return_value="0::" + state.cgroup + "\n"),
+            patch.object(worker.os, "getpid", return_value=1234),
+            patch.dict(os.environ, {
+                "INVOCATION_ID": state.invocation_id.replace("-", ""),
+                "CREDENTIALS_DIRECTORY": str(self.guard.root / "credentials"),
+            }, clear=True),
+        ):
+            self.assertEqual(provider.self_snapshot(unit, base=grant.base, grant=grant), state)
+            os.environ["HWS_METEOBRIDGE_PASSWORD"] = "fixture"
+            with self.assertRaisesRegex(RuntimeError, "environment"):
+                provider.self_snapshot(unit, base=grant.base, grant=grant)
+
+    def test_recon_native_fence_requires_exact_grant_absence_and_no_target_jobs(self):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease)
+            run = verification.assess_reconciliation(
+                self.config, lease, self.config.lock,
+            )["run"]
+        root = self.guard.root / "revoked-execution-grants"
+        root.mkdir(mode=0o700)
+        self.identities.root_artifacts.update((self.guard.root, root))
+        provider = worker.SystemdSupervisor()
+        with (
+            patch.object(worker, "EXECUTION_GRANTS", root),
+            patch.object(provider, "manager", return_value=("1" * 32, ":1.1")),
+            patch.object(provider, "_manager_call", return_value=[]) as query,
+        ):
+            self.assertEqual(provider.activation_fence(run), ("1" * 32, ":1.1"))
+            grant_path = root / f"stage8-clone-authorisation-{run.execution_id}.conf"
+            grant_path.touch(mode=0o600)
+            with self.assertRaisesRegex(RuntimeError, "has not been revoked"):
+                provider.activation_fence(run)
+            grant_path.unlink()
+            query.return_value = [[
+                7, run.worker_unit, "start", "waiting",
+                "/org/freedesktop/systemd1/job/7", "/org/freedesktop/systemd1/unit/fixture",
+            ]]
+            with self.assertRaisesRegex(RuntimeError, "queued/control job"):
+                provider.activation_fence(run)
 
 
 def main():

@@ -7,7 +7,11 @@ Every execution consumes a durable clone-bound authorisation claim first.
 
 import sqlite3
 import subprocess
+import threading
+from contextlib import closing
+from dataclasses import dataclass
 
+from sqlite_v3_recovery_stage8_authorisation import ReconciliationGrant
 from sqlite_v3_recovery_stage7_lock import execution_lock
 from sqlite_v3_recovery_stage7_worker_finalise import validate_lock_lease
 from sqlite_v3_recovery_stage8_config import require_config
@@ -18,6 +22,8 @@ from sqlite_v3_recovery_stage8_registered import (
 from sqlite_v3_recovery_stage8_verification import reconcile_stage8, verify_stage8
 
 EXECUTION_ENABLED = False
+_RECONCILIATION_ATTEMPTS: set[str] = set()
+_RECONCILIATION_LOCK = threading.Lock()
 
 
 def prepare_lifecycle(config=None):
@@ -115,11 +121,12 @@ def finalise_verified_stage8(recovery_batch_id, lease, lock_path, config=None):
 
 def _finalise_verified(
     recovery_batch_id, lease, lock_path, config, *, expected_starting_batch=None,
+    reconciliation=None,
 ):
     from sqlite_v3_recovery_production_finalise import finalise_production
 
     config = require_config(config)
-    require_mutation(config)
+    require_mutation(config, reconciliation, lease=lease)
     validate_lock_lease(lease, config.lock)
     if lock_path != config.lock:
         raise RuntimeError("Rehearsal lock mismatch")
@@ -131,6 +138,8 @@ def _finalise_verified(
                 require_claim(
                     db, config, expected_starting_batch=expected_starting_batch,
                 )
+                if reconciliation is not None:
+                    reconciliation.validate(config, lease, db=db, weather=weather)
                 verified = verify_recovery_evidence(
                     recovery_batch_id, lease, lock_path, config,
                 )
@@ -147,6 +156,11 @@ def _finalise_verified(
                     other_verified=True,
                 )
                 finish_claim(db, config, decision.status)
+                if reconciliation is not None:
+                    reconciliation.record_operation(db, decision.status)
+                    reconciliation.validate(
+                        config, lease, db=db, weather=weather, terminal=decision.status,
+                    )
                 config.validate()
                 validate_lock_lease(lease, lock_path)
                 db.commit()
@@ -266,6 +280,8 @@ def claim_authorisation(config, lease, *, expected_starting_batch=None):
             )
         except sqlite3.IntegrityError as exc:
             raise RuntimeError("Stage 8 authorisation replay or duplicate execution") from exc
+        from sqlite_v3_recovery_stage8_registered import register_worker_run
+        register_worker_run(db, config, starting_batch)
         config.validate()
         validate_lock_lease(lease, config.lock)
 
@@ -301,10 +317,195 @@ def finish_claim(db, config, status):
         raise RuntimeError("Authorisation completion rejected")
 
 
-def require_mutation(config):
+def require_mutation(config, reconciliation=None, *, lease=None):
     """Disabled execution flags permit writes only to disposable test fixtures."""
+    if reconciliation is not None:
+        import sqlite_v3_recovery_stage8_subprocess as worker
+        import sqlite_v3_recovery_stage8_failure as failure
+        if type(reconciliation) is not ReconciliationContext:
+            raise RuntimeError("Concrete reconciliation context required")
+        if EXECUTION_ENABLED or FINALISATION_ENABLED or worker.EXECUTION_ENABLED or failure.TRANSITION_ENABLED:
+            raise RuntimeError("Reconciliation cannot enable execution/finalisation")
+        reconciliation.validate(config, lease)
+        return
     if not (EXECUTION_ENABLED and FINALISATION_ENABLED):
         config.require_fixture()
+
+
+@dataclass(frozen=True)
+class ReconciliationContext:
+    grant: ReconciliationGrant
+    invocation_id: str
+
+    def validate(self, config, lease, *, db=None, weather=None, terminal=None):
+        from sqlite_v3_recovery_stage8_authorisation import (
+            ReconciliationGrant, verify_reconciliation_receipt,
+        )
+        from sqlite_v3_recovery_stage8_config import reconciliation_code_digest
+        from sqlite_v3_recovery_stage8_registered import require_worker_run
+        from sqlite_v3_recovery_stage8_subprocess import supervisor
+        from sqlite_v3_recovery_stage8_verification import (
+            reconciliation_evidence_digest, stopped_worker_fence,
+        )
+
+        config = require_config(config)
+        validate_lock_lease(lease, config.lock)
+        if type(self.grant) is not ReconciliationGrant:
+            raise RuntimeError("Typed reconciliation grant required")
+        grant = self.grant
+        if db is None or weather is None:
+            if terminal is not None:
+                raise RuntimeError("Terminal validation requires held transactions")
+            with closing(config.connect("weather")) as read_weather, closing(
+                config.connect("checkpoints")
+            ) as read_db:
+                read_weather.execute("BEGIN")
+                read_db.execute("BEGIN")
+                return self.validate(config, lease, db=read_db, weather=read_weather)
+        run, launch_state, outcome = require_worker_run(db, config)
+        if (
+            (grant.execution_id, grant.run_id, grant.base, grant.identities,
+             grant.starting_batch, grant.worker_boot_id, grant.worker_unit,
+             grant.worker_invocation_id) != (
+                config.authorisation_id, run.run_id, run.base, run.identities,
+                run.starting_batch, run.worker_boot_id, run.worker_unit,
+                run.worker_invocation_id,
+            )
+        ):
+            raise RuntimeError("Reconciliation grant/worker binding mismatch")
+        if terminal is None:
+            require_claim(db, config, expected_starting_batch=run.starting_batch)
+            validate_registered_stage8(
+                lease, config.lock, config, before_execution=False,
+                expected_starting_batch=run.starting_batch,
+            )
+        else:
+            if terminal != ("COMPLETE" if grant.action == "COMPLETE" else "FAILED"):
+                raise RuntimeError("Reconciliation terminal action changed")
+            claim = db.execute("""
+                SELECT state,rehearsal_base,starting_batch_id
+                FROM stage8_execution_claim WHERE authorisation_id=? AND attempt_id=1
+            """, (config.authorisation_id,)).fetchone()
+            attempt = db.execute("""
+                SELECT c.status,a.status,a.recovery_batch_id FROM recovery_checkpoint c
+                JOIN recovery_attempt a ON a.checkpoint_id=c.id WHERE c.id=1 AND a.id=1
+            """).fetchone()
+            if claim != (terminal, run.base, run.starting_batch) or attempt != (
+                terminal, terminal, grant.batch_id,
+            ):
+                raise RuntimeError("Reconciliation terminal accounting changed")
+            accounting = db.execute("""
+                SELECT c.remaining_missing,c.attempt_count,c.terminal_failure,c.next_retry_at,
+                       a.attempt_number,a.starting_batch_id,a.verified_inserted,a.remaining_missing
+                FROM recovery_checkpoint c JOIN recovery_attempt a ON a.checkpoint_id=c.id
+                WHERE c.id=1 AND a.id=1
+            """).fetchone()
+            if (
+                accounting[:6] != (
+                    0 if terminal == "COMPLETE" else 1, 1, 0, None, 1, run.starting_batch,
+                )
+                or (terminal == "COMPLETE" and accounting[6:] != (1, 0))
+            ):
+                raise RuntimeError("Reconciliation terminal accounting changed")
+            operation = db.execute("""
+                SELECT version,execution_id,run_id,grant_digest,evidence_digest,
+                       action,outcome,invocation_id,supersedes
+                FROM stage8_reconciliation_operation WHERE operation_id=?
+            """, (grant.operation_id,)).fetchone()
+            if operation != (
+                1, grant.execution_id, grant.run_id, grant.digest, grant.evidence_digest,
+                grant.action, terminal, self.invocation_id, grant.supersedes,
+            ):
+                raise RuntimeError("Reconciliation operation audit changed")
+        state = stopped_worker_fence(config, run)
+        caller = supervisor(config).self_snapshot(
+            f"hws-stage8-reconcile-{grant.operation_id}.service", base=run.base, grant=grant,
+        )
+        if (
+            caller.invocation_id != self.invocation_id or caller.boot_id != state.boot_id
+            or (caller.bus_id, caller.manager_owner) != (state.bus_id, state.manager_owner)
+            or caller.invocation_id == run.worker_invocation_id
+            or caller.cgroup == run.cgroup or caller.cgroup.startswith(run.cgroup + "/")
+        ):
+            raise RuntimeError("Reconciler invocation/containment mismatch")
+        verify_reconciliation_receipt(
+            grant, invocation_id=self.invocation_id, boot_id=state.boot_id,
+            code_digest=reconciliation_code_digest(), launch_digest=caller.launch_digest,
+        )
+        if grant.evidence_digest != reconciliation_evidence_digest(
+            config, run, launch_state, outcome, db, weather, terminal=terminal,
+        ):
+            raise RuntimeError("Reconciliation evidence changed")
+        if grant.action == "FAILED" and outcome != "FAILED":
+            raise RuntimeError("Trusted failed worker outcome required")
+        latest = stopped_worker_fence(config, run)
+        verify_reconciliation_receipt(
+            grant, invocation_id=self.invocation_id, boot_id=latest.boot_id,
+            code_digest=reconciliation_code_digest(), launch_digest=caller.launch_digest,
+        )
+        validate_lock_lease(lease, config.lock)
+        config.validate()
+        return run
+
+    def record_operation(self, db, status):
+        grant = self.grant
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS stage8_reconciliation_operation(
+                operation_id TEXT PRIMARY KEY,
+                version INTEGER NOT NULL CHECK(version=1),
+                execution_id TEXT NOT NULL REFERENCES stage8_execution_claim(authorisation_id),
+                run_id TEXT NOT NULL REFERENCES stage8_worker_run(run_id),
+                grant_digest TEXT NOT NULL,
+                evidence_digest TEXT NOT NULL,
+                action TEXT NOT NULL CHECK(action IN ('COMPLETE','FAILED','ABORT_NO_BATCH')),
+                outcome TEXT NOT NULL CHECK(outcome IN ('COMPLETE','FAILED')),
+                invocation_id TEXT NOT NULL,
+                supersedes TEXT,
+                applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        db.execute("""
+            INSERT INTO stage8_reconciliation_operation(
+                operation_id,version,execution_id,run_id,grant_digest,evidence_digest,
+                action,outcome,invocation_id,supersedes
+            ) VALUES(?,1,?,?,?,?,?,?,?,?)
+        """, (grant.operation_id, grant.execution_id, grant.run_id, grant.digest,
+              grant.evidence_digest, grant.action, status, self.invocation_id, grant.supersedes))
+
+
+def reconcile_only(config, lease, lock_path, grant):
+    from sqlite_v3_recovery_stage8_subprocess import supervisor
+    from sqlite_v3_recovery_stage8_verification import assess_reconciliation
+    from sqlite_v3_recovery_stage8_failure import _transition_failed
+
+    config = require_config(config)
+    if type(grant) is not ReconciliationGrant:
+        raise RuntimeError("Typed reconciliation grant required")
+    if lock_path != config.lock:
+        raise RuntimeError("Reconciliation lock mismatch")
+    validate_lock_lease(lease, lock_path)
+    # The root ledger blocks new invocations; this latch also blocks in-process retries.
+    with _RECONCILIATION_LOCK:
+        if grant.operation_id in _RECONCILIATION_ATTEMPTS:
+            raise RuntimeError("Reconciliation operation already attempted in this invocation")
+        _RECONCILIATION_ATTEMPTS.add(grant.operation_id)
+    caller = supervisor(config).self_snapshot(
+        f"hws-stage8-reconcile-{grant.operation_id}.service", base=str(config.base), grant=grant,
+    )
+    context = ReconciliationContext(grant, caller.invocation_id)
+    require_mutation(config, context, lease=lease)
+    proposal = assess_reconciliation(config, lease, lock_path, action=grant.action)
+    if proposal["evidence_digest"] != grant.evidence_digest or proposal["batch_id"] != grant.batch_id:
+        raise RuntimeError("Reconciliation grant does not match assessed evidence")
+    if grant.action == "COMPLETE":
+        return _finalise_verified(
+            grant.batch_id, lease, lock_path, config,
+            expected_starting_batch=grant.starting_batch, reconciliation=context,
+        )
+    return _transition_failed(
+        config, lease, lock_path, expected_starting_batch=grant.starting_batch,
+        reconciliation=context,
+    )
 
 
 def _execute_lifecycle(config, runner=None):
@@ -366,6 +567,8 @@ def _execute_lifecycle(config, runner=None):
                 "returncode": None, "launch_error": str(exc),
             }
         validate_lock_lease(lease, config.lock)
+        from sqlite_v3_recovery_stage8_registered import record_worker_outcome
+        record_worker_outcome(config, lease, outcome)
         reconciliation = reconcile_stage8(
             config, lease, config.lock, expected_starting_batch=starting_batch,
         )

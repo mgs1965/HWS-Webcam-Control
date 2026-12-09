@@ -16,6 +16,15 @@ MANIFEST = "hws-stage8-deployment-manifest.txt"
 ENGINE = "recover_live_meteobridge_minutes_v2.py"
 ENGINE_LOCK = Path("/mnt/weathercam/meteobridge-analysis/sqlite-v3-recovery.lock")
 SOURCE_ONLY_INSTALLER = "sqlite_v3_recovery_stage8_installer.py"
+RECONCILIATION_PREREQUISITES = (
+    "trusted /usr/bin/busctl with the reviewed system-bus JSON/API contract",
+    "root PID-1 systemd, unified cgroup v2 and nondelegated protected containment",
+    "separately revoked exact execution grant and no pending execution-unit jobs",
+    "provisioned root-owned reconciliation ledger, generation and group-readable receipts",
+    "reviewed transient reconciliation service outside the execution cgroup",
+    "separate current-boot purpose-bound grant and root preflight consumption",
+    "separate approval for host capability preflight, provisioning and any activation",
+)
 
 
 @dataclass(frozen=True)
@@ -97,8 +106,8 @@ def local_dependencies(source_root, filename):
     return dependencies
 
 
-def validate_manifest(source_root=None, manifest_path=None):
-    """Return verified source-to-destination mappings; never import recovery code."""
+def source_fingerprints(source_root=None, manifest_path=None, *, installed=False):
+    """Hash every manifest byte afresh without importing or executing its sources."""
     source_root = Path(source_root) if source_root is not None else Path(__file__).parent
     manifest_path = Path(manifest_path) if manifest_path is not None else source_root / MANIFEST
     entries = [
@@ -112,8 +121,22 @@ def validate_manifest(source_root=None, manifest_path=None):
             name.endswith(".py") or name in (UNIT_SOURCE, MANIFEST)
         ):
             raise RuntimeError(f"Invalid deployment source: {name}")
-        if not (source_root / name).is_file():
+        path = UNIT_DESTINATION if installed and name == UNIT_SOURCE else source_root / name
+        if not path.is_file():
             raise RuntimeError(f"Deployment source missing: {name}")
+    return {
+        name: hashlib.sha256((
+            UNIT_DESTINATION if installed and name == UNIT_SOURCE else source_root / name
+        ).read_bytes()).hexdigest()
+        for name in entries
+    }
+
+
+def validate_manifest(source_root=None, manifest_path=None, *, installed=False):
+    """Return verified source-to-destination mappings; never import recovery code."""
+    source_root = Path(source_root) if source_root is not None else Path(__file__).parent
+    fingerprints = source_fingerprints(source_root, manifest_path, installed=installed)
+    entries = list(fingerprints)
     # Exclude operator tooling only as a root; imported dependencies remain required.
     pending = {
         path.name for path in source_root.glob("sqlite_v3_recovery_stage8_*.py")
@@ -154,13 +177,30 @@ def validate_manifest(source_root=None, manifest_path=None):
         or path_constant(tree, "ENGINE_LOCK") != ENGINE_LOCK
     ):
         raise RuntimeError("Engine and Stage 8 guard lock paths do not match")
-    unit_lines = (source_root / UNIT_SOURCE).read_text().splitlines()
+    unit_source = UNIT_DESTINATION if installed else source_root / UNIT_SOURCE
+    unit_lines = unit_source.read_text().splitlines()
     writable = [line.partition("=")[2] for line in unit_lines if line.startswith("ReadWritePaths=")]
     if writable != [
         "/mnt/weathercam/meteobridge-analysis/hws-stage8-rehearsal-%i",
         str(ENGINE_LOCK),
     ] or f"AssertPathExists={ENGINE_LOCK}" not in unit_lines:
         raise RuntimeError("Service template must bind only the existing shared engine lock")
+    service_settings = {}
+    section = None
+    for raw in unit_lines:
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+        elif section == "[Service]" and line and not line.startswith(("#", ";")) and "=" in line:
+            key, value = line.split("=", 1)
+            service_settings.setdefault(key.strip(), []).append(value.strip())
+    for setting in (
+        "Delegate=no", "ProtectControlGroups=yes", "CapabilityBoundingSet=",
+        "AmbientCapabilities=", "NoNewPrivileges=yes", "KillMode=control-group", "Restart=no",
+    ):
+        key, value = setting.split("=", 1)
+        if service_settings.get(key) != [value]:
+            raise RuntimeError(f"Service containment hardening missing/ambiguous: {setting}")
     targets = {
         name: UNIT_DESTINATION if name == UNIT_SOURCE else PYTHON_DESTINATION / name
         for name in sorted(required)
@@ -168,7 +208,7 @@ def validate_manifest(source_root=None, manifest_path=None):
     requirements = {
         name: ArtifactRequirement(
             target=target,
-            sha256=hashlib.sha256((source_root / name).read_bytes()).hexdigest(),
+            sha256=fingerprints[name],
         )
         for name, target in targets.items()
     }
@@ -180,6 +220,7 @@ def validate_manifest(source_root=None, manifest_path=None):
             ArtifactRequirement(PYTHON_DESTINATION, mode=0o755, directory=True),
             ArtifactRequirement(UNIT_DESTINATION.parent, mode=0o755, directory=True),
         ),
+        "reconciliation_prerequisites": RECONCILIATION_PREREQUISITES,
     }
 
 
@@ -199,6 +240,8 @@ def main(argv=None):
         policy = result["requirements"][source]
         print(f"{source} -> {target} [UID/GID {policy.uid}:{policy.gid}, mode {policy.mode:04o}]")
     print(f"Verified {len(result['targets'])} deployment sources; no files copied.")
+    for prerequisite in result["reconciliation_prerequisites"]:
+        print(f"Reconciliation prerequisite (NOT probed): {prerequisite}")
     if args.staging_root is None:
         print("Ownership/permissions are requirements, not verified installed metadata.")
     else:

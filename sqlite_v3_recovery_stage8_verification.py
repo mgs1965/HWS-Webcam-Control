@@ -17,6 +17,130 @@ from sqlite_v3_recovery_stage8_registered import validate_registered_stage8
 EXECUTION_ENABLED = False
 
 
+def stopped_worker_fence(config, run):
+    from sqlite_v3_recovery_stage8_subprocess import supervisor
+
+    provider = supervisor(config)
+    if provider.fixture != run.fixture:
+        raise RuntimeError("Worker proof backend differs from durable binding")
+    current_boot = provider.boot_id()
+    manager = provider.activation_fence(run)
+    same_boot = current_boot == run.worker_boot_id
+    state = provider.snapshot(
+        run.worker_unit, base=run.base, require_cgroup=same_boot,
+    )
+    if (
+        state.boot_id != current_boot or (state.bus_id, state.manager_owner) != manager
+        or state.main_pid != 0 or state.control_pid != 0
+        or state.active_state not in ("inactive", "failed", "active")
+        or state.sub_state not in ("dead", "failed", "exited")
+    ):
+        raise RuntimeError("Worker invocation remains active or uncertain")
+    if same_boot and (
+        (state.bus_id, state.manager_owner, state.invocation_id, state.cgroup,
+         state.cgroup_identity, state.policy_digest) != (
+            run.bus_id, run.manager_owner, run.worker_invocation_id, run.cgroup,
+            run.cgroup_identity, run.policy_digest,
+        )
+        or state.populated != 0 or type(state.populated) is not int
+    ):
+        raise RuntimeError("Positive identity-bound empty subtree proof unavailable")
+    if provider.activation_fence(run) != manager or provider.boot_id() != current_boot:
+        raise RuntimeError("Worker activation fence changed")
+    return state
+
+
+def reconciliation_evidence_digest(
+    config, run, launch_state, outcome, db, weather, *, terminal=None,
+):
+    from sqlite_v3_recovery_stage8_authorisation import canonical_digest
+
+    checkpoint = db.execute("""
+        SELECT id,station_id,sensor_code,hour_utc,attempt_count,terminal_failure,
+               remaining_missing,inserted_total
+        FROM recovery_checkpoint WHERE id=1
+    """).fetchone()
+    if checkpoint is None or any(type(n) is not int for n in checkpoint[-2:]):
+        raise RuntimeError("Reconciliation checkpoint accounting invalid")
+    checkpoint = list(checkpoint)
+    if terminal == "COMPLETE":
+        checkpoint[-2] += 1
+        checkpoint[-1] -= 1
+    return canonical_digest({
+        "version": 1, "worker": run.as_dict(), "launch_state": launch_state,
+        "outcome": outcome, "checkpoint": checkpoint,
+        "snapshot": db.execute("""
+            SELECT attempt_id,sensor_id,timestamp_utc,starting_collector_batch_id
+            FROM recovery_attempt_missing_snapshot WHERE attempt_id=1
+            ORDER BY sensor_id,timestamp_utc,starting_collector_batch_id
+        """).fetchall(),
+        "batches": weather.execute("""
+            SELECT id,source_system_id,source_path,selection_start,selection_end,
+                   status,rows_inserted
+            FROM import_batch WHERE id>=? ORDER BY id
+        """, (run.starting_batch,)).fetchall(),
+        "sources": weather.execute(
+            "SELECT id,code FROM source_system ORDER BY id"
+        ).fetchall(),
+        "sensors": weather.execute(
+            "SELECT id,station_id,code FROM sensor ORDER BY id"
+        ).fetchall(),
+        "observations": weather.execute("""
+            SELECT sensor_id,timestamp_utc,source_resolution_minutes,import_batch_id
+            FROM sensor_observation
+            WHERE (timestamp_utc>=? AND timestamp_utc<?) OR import_batch_id>?
+            ORDER BY sensor_id,timestamp_utc,source_resolution_minutes
+        """, (APPROVED_HOUR, APPROVED_HOUR + 3600, run.starting_batch)).fetchall(),
+    })
+
+
+def assess_reconciliation(config, lease, lock_path, *, action=None):
+    """Read-only proposal; a result never grants permission to mutate."""
+    from contextlib import closing
+    from sqlite_v3_recovery_stage8_registered import require_worker_run
+    from sqlite_v3_recovery_stage8_lifecycle import require_claim
+
+    config = require_config(config)
+    validate_lock_lease(lease, lock_path)
+    if lock_path != config.lock:
+        raise RuntimeError("Rehearsal lock mismatch")
+    if action not in (None, "COMPLETE", "FAILED", "ABORT_NO_BATCH"):
+        raise ValueError("Invalid proposed reconciliation action")
+    with closing(config.connect("weather")) as weather, closing(
+        config.connect("checkpoints")
+    ) as db:
+        weather.execute("BEGIN")
+        db.execute("BEGIN")
+        require_claim(db, config)
+        run, launch_state, outcome = require_worker_run(db, config)
+        stopped_worker_fence(config, run)
+        classified = reconcile_stage8(
+            config, lease, lock_path, expected_starting_batch=run.starting_batch,
+        )
+        if classified["decision"] == "BATCH":
+            verify_stage8(config, classified["batch_id"], lease, lock_path)
+            proposed = "COMPLETE"
+        elif action == "ABORT_NO_BATCH":
+            proposed = "ABORT_NO_BATCH"
+        elif outcome == "FAILED":
+            proposed = "FAILED"
+        else:
+            proposed = "REVIEW"
+        if action is not None and proposed != action:
+            raise RuntimeError("Proposed action incompatible with worker/batch evidence")
+        digest = reconciliation_evidence_digest(
+            config, run, launch_state, outcome, db, weather,
+        )
+        stopped_worker_fence(config, run)
+    config.validate()
+    validate_lock_lease(lease, lock_path)
+    return {
+        "decision": "REVIEW", "reason": "Separate consumed reconciliation grant required",
+        "proposed_action": proposed, "batch_id": classified["batch_id"],
+        "evidence_digest": digest, "run": run, "execution_enabled": False,
+    }
+
+
 def reconcile_stage8(config, lease, lock_path, *, expected_starting_batch=None):
     """Classify a stopped worker without inferring failure from its exit code."""
 

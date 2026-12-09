@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import sqlite_v3_recovery_stage8_deployment as deployment
 import sqlite_v3_recovery_stage8_installer as installer
@@ -49,6 +50,22 @@ class DeploymentTests(unittest.TestCase):
     def test_manifest_copy_validates_without_checkout_imports(self):
         result = deployment.validate_manifest(self.source)
         self.assertEqual(set(result["targets"]), set(self.entries))
+
+    def test_installed_layout_binds_the_unit_destination_without_source_fallback(self):
+        destination = self.source / "systemd" / "hws-stage8-davis-clone@.service"
+        destination.parent.mkdir()
+        (self.source / deployment.UNIT_SOURCE).rename(destination)
+        with patch.object(deployment, "UNIT_DESTINATION", destination):
+            fingerprints = deployment.source_fingerprints(self.source, installed=True)
+            result = deployment.validate_manifest(self.source, installed=True)
+            self.assertEqual(len(fingerprints), 44)
+            self.assertEqual(
+                result["requirements"][deployment.UNIT_SOURCE].sha256,
+                fingerprints[deployment.UNIT_SOURCE],
+            )
+            self.assertEqual(result["targets"][deployment.UNIT_SOURCE], destination)
+            with self.assertRaisesRegex(RuntimeError, "Deployment source missing"):
+                deployment.source_fingerprints(self.source)
 
     def test_installer_added_to_manifest_is_rejected(self):
         with self.manifest.open("a") as handle:
@@ -107,6 +124,35 @@ class DeploymentTests(unittest.TestCase):
         (self.source / name).write_text('"""New runtime root."""\n')
         with self.assertRaisesRegex(RuntimeError, f"Incomplete deployment manifest: {name}"):
             deployment.validate_manifest(self.source)
+
+    def test_missing_containment_hardening_is_rejected(self):
+        source = self.source / deployment.UNIT_SOURCE
+        original = source.read_text()
+        for setting in (
+            "Delegate=no", "ProtectControlGroups=yes", "CapabilityBoundingSet=",
+            "AmbientCapabilities=",
+        ):
+            with self.subTest(setting=setting):
+                source.write_text(original.replace(setting + "\n", ""))
+                with self.assertRaisesRegex(RuntimeError, "containment hardening"):
+                    deployment.validate_manifest(self.source)
+        source.write_text(original)
+
+    def test_overridden_or_misplaced_containment_hardening_is_rejected(self):
+        source = self.source / deployment.UNIT_SOURCE
+        original = source.read_text()
+        alternatives = (
+            original + "\n Delegate=yes\n",
+            original.replace("ProtectControlGroups=yes\n", "").replace(
+                "[Service]", "ProtectControlGroups=yes\n\n[Service]",
+            ),
+        )
+        for content in alternatives:
+            with self.subTest(content=content):
+                source.write_text(content)
+                with self.assertRaisesRegex(RuntimeError, "containment hardening"):
+                    deployment.validate_manifest(self.source)
+        source.write_text(original)
 
     def test_actual_inventory_matches_source_and_existing_deployment_contract(self):
         plan = installer.build_plan(

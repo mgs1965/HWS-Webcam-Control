@@ -1,0 +1,274 @@
+STAGE 8 RECONCILIATION-ONLY IMPLEMENTATION RESULTS
+
+STATUS AND SCOPE
+
+The approved code-only reconciliation milestone A-D is implemented in the
+working checkout and verified. At implementation completion it was not
+deployed, activated, committed or pushed. Publication approval was later
+granted as recorded below; operational reconciliation is NOT approved.
+
+Implementation source baseline:
+  0ce55d8941d78dc00920bb2500fe98f022c16451
+Preserved checkout HEAD at promotion:
+  e35ff3223d6aabc4ccb54eb42071afff562cc7cf
+
+An unrelated annual-timelapse release advanced HEAD during implementation.
+Promotion initially stopped before writing any checkout files. Inspection
+confirmed that all 62 Stage 8 source inputs and all 75 pre-existing untracked
+files still matched the original implementation baseline. The inspected new
+HEAD was then accepted as the promotion precondition, without rewriting the
+historical baseline. All 12 paths changed by the unrelated release were
+preserved byte-for-byte, and HEAD and the index were not changed by promotion.
+
+The candidate was implemented and fully tested in a private source export.
+Only its exact 15-path patch was applied to the checkout. All 62 resulting
+source hashes matched the tested candidate; actual-checkout release tests
+then passed independently.
+
+A. TYPED CONTRACTS AND DURABLE PRODUCER REGISTRATION
+
+Added strict, versioned WorkerRun and reconciliation-grant contracts. Run
+registration binds the original execution, clone/file identities, starting
+batch, code/engine identities and authenticated worker supervisor identity.
+Duplicate JSON fields, malformed identities and unsupported bindings fail
+closed. Historical running attempts without the new durable binding remain
+REVIEW; they are not automatically adopted or migrated.
+
+Worker registration is committed with the original execution claim. Durable
+launch intent is committed before the runner or Popen, followed by a fresh
+lease/binding check before launch. An uncertain launch is never replayed.
+Trusted worker outcome is recorded separately from inferred batch absence.
+
+B. SUPERVISOR FENCE AND GRANT/LEDGER PROTOCOL
+
+Added a concrete read-only system-bus supervisor with narrowly allowed
+busctl methods, authenticated root systemd manager identity, before/after
+bus-generation checks and strict machine-output parsing. The fence verifies
+boot, invocation, cgroup-v2 identity, hierarchical subtree emptiness, jobs,
+effective containment policy and execution-authorisation revocation.
+Parent exit or top-level PID absence alone is insufficient.
+
+Same-boot reconciliation requires the exact durable worker identity. A
+verified different boot only establishes old-process disappearance when
+combined with the durable binding, a new current-boot grant and current
+execution fence. Missing, changed or unverifiable proof remains REVIEW.
+
+Reconciliation uses a separate purpose-bound credential and operation UUID,
+not an execution grant. Grants bind action, evidence, code, original run,
+boot, target identities and a bounded validity period.
+
+The protocol requires an independently provisioned root-owned generation
+and consumption ledger. Root preflight exclusively creates, synchronises
+and permanently burns a receipt before any terminal database mutation.
+There is no automatic trust-store creation, receipt deletion or overwrite.
+Database restoration cannot restore permission to reuse a burned grant.
+A partial burn also remains consumed; a separately reviewed superseding
+grant is required to proceed.
+
+All manager, cgroup, boot, process, clock and privileged-ledger interfaces
+were exercised through disposable fixtures or mocks, not live host probes.
+No actual root-ledger directory, credential or transient unit was created.
+
+C. RECONCILIATION ENTRYPOINT AND GUARDED TRANSACTIONS
+
+Added explicit mutually exclusive --reconcile-only and root
+--reconciliation-preflight modes with --operation-id. There is no fallback
+from reconciliation to execution or to the execution credential.
+Root preflight opens no database. Reconciliation never calls recovery,
+engine preparation, the execution runner or Popen.
+
+Read-only assessment uses a caller-held clone lease and produces a proposed
+action and evidence digest, never permission to mutate.
+
+COMPLETE requires complete provenance, insertion/accounting and coverage.
+No-batch FAILED requires a trusted recorded worker failure. A successful or
+unknown no-batch outcome remains REVIEW unless a separately authorised
+ABORT_NO_BATCH explicitly closes it.
+
+Terminal mutation reserves the weather database writer first and the
+checkpoint writer second. Existing completion/failure accounting is reused.
+Fresh lease, code, receipt, expiry, supervisor fence and evidence checks run
+again immediately before checkpoint commit. The reconciliation operation,
+checkpoint, attempt and original execution-claim closure are verified and
+committed together in the checkpoint database.
+
+A rejected transaction rolls back checkpoint/claim/operation changes while
+retaining already committed weather data and the permanently burned root
+receipt. A process-local one-attempt latch additionally prevents another
+mutation attempt in the same service invocation after failure.
+
+New no-batch closure has explicit failure/admin-abort provenance and no
+automatic retry. Existing execution-failure retry behavior is unchanged.
+There is no claim of distributed atomicity between databases, systemd and
+the independent ledger; ordering and fail-closed checks provide safety.
+
+D. REGRESSION AND RELEASE VALIDATION
+
+Added 40 focused reconciliation safety methods and three deployment methods.
+All original 111 safety and 23 preparation method bodies were preserved by
+AST comparison. The existing safety guard was not modified or weakened.
+
+Final candidate validation:
+  Focused reconciliation:       40 passed; 37 subtests passed.
+  Deployment/installer:         32 passed; 31 subtests passed.
+  Full pytest, normal order:   236 passed; 144 subtests passed.
+  Full pytest, reverse order:  236 passed; 144 subtests passed.
+  Full unittest:              236 tests, OK.
+  Direct safety entrypoint:   151 tests, OK.
+  Direct preparation entry:    23 tests, OK.
+
+After exact-hash promotion, actual-checkout deployment/installer validation:
+  Independent guarded unittest runner: 32 tests, OK.
+  Zero backstop violations; all 33 owned temporary fixture roots removed.
+
+Every listed final independent-runner execution reported zero backstop
+violations and removal of all its owned temporary fixture roots. Tests
+blocked protected filesystem/database access, network/process execution,
+signals and actual recovery-engine execution. Fixture bootstrap state,
+environment, flags, factories and per-invocation latch were restored.
+
+Syntax, patch application/whitespace, source-hash parity, original-method
+preservation and release-contract checks passed. Actual-checkout validation
+used the private environment and session runner without adding test tooling
+or pytest configuration to the checkout.
+
+Integration defects found and corrected before final validation:
+  - systemd RestrictAddressFamilies exports an allow-list boolean: the
+    required effective policy is [true, ["AF_UNIX"]], with strict types.
+  - Effective execution credentials and root preflight commands must match
+    their exact scoped paths, not a generic credential alternative.
+  - Clone lease identity must be rechecked after durable launch intent and
+    before the runner can be called.
+  - Installed integrity validation reads the unit from its systemd unit
+    destination, not the Python-module directory; source validation never
+    falls back to installed files.
+  - Root receipts require explicit group ownership/readability for the
+    unprivileged service while retaining root control.
+  - Superseding grants may reference a trusted partial burned marker;
+    incomplete receipts never themselves authorise mutation.
+
+Source validation checks containment settings in the effective [Service]
+section and rejects missing, duplicate/overriding or misplaced settings.
+Four containment directives were added to the existing execution unit:
+Delegate=no, ProtectControlGroups=yes, empty CapabilityBoundingSet and
+empty AmbientCapabilities.
+
+The 44-file code identity is freshly hashed on integrity checks, not cached.
+Full manifest/import-closure validation occurs at worker registration.
+No external Python dependency or additional permanent runtime artifact was
+needed. SQLite read-only assessment was tested for incidental WAL/SHM
+behavior; it is not advertised as producing zero filesystem activity.
+
+RELEASE CONTRACT AND EXACT CHANGE SCOPE
+
+The deployment contract remains:
+  44 runtime artifacts.
+  16 staged / 10 rollback / 28 preserved / 6 new category contract.
+  All ten historical rollback entries preserved byte-for-byte.
+
+The installer remains source-only and outside the runtime import closure.
+Rollback hashes are historical source baselines, not a verification of live
+deployed /opt bytes.
+
+Exactly 15 tracked paths changed, all left unstaged:
+  hws-stage8-davis-clone.service
+  hws_stage8_test_fixtures.py
+  sqlite_v3_recovery_stage8_authorisation.py
+  sqlite_v3_recovery_stage8_config.py
+  sqlite_v3_recovery_stage8_deployment.py
+  sqlite_v3_recovery_stage8_failure.py
+  sqlite_v3_recovery_stage8_lifecycle.py
+  sqlite_v3_recovery_stage8_registered.py
+  sqlite_v3_recovery_stage8_service.py
+  sqlite_v3_recovery_stage8_service_authorisation.py
+  sqlite_v3_recovery_stage8_subprocess.py
+  sqlite_v3_recovery_stage8_verification.py
+  stage8-deployment-inventory.txt
+  test_stage8_deployment.py
+  test_stage8_safety.py
+
+This results report is the only new checkout path. All 75 pre-existing
+untracked files, including earlier reports and the approved architecture,
+were preserved. Engine code, preserved runtime artifacts, safety guard,
+default disabled flags and historical rollback entries were not changed.
+
+SAFETY BOUNDARIES AND OPERATIONAL LIMITATIONS
+
+No production or original-clone database was opened, queried or modified.
+No recovery, Meteobridge request, live systemd/cgroup/process-state probe,
+signal, service operation, deployment, actual privileged provisioning,
+authorisation change, sudo, commit or push was performed.
+
+All database mutation in validation was confined to owned disposable
+fixtures. The historical original-clone checkpoint/attempt/batch state was
+not rechecked or adopted. The original Stage 8 clone remains ineligible
+for this new durable-binding workflow.
+
+Production-disabled status is earlier operator-confirmed information, not
+a live state claim from this milestone. Live per-instance credentials were
+not enumerated; absence of generic authorisation would not prove absence
+of all scoped instance authorisations.
+
+The separate sqlite_v3_recovery_production_rollback_check.py reader is
+unchanged, outside the 44-artifact closure and still rejects null-batch
+FAILED rows. Therefore FAILED reconciliation is not yet operationally
+release-complete: rollback-reader provenance/release integration is a
+separate remaining gate, not silently bypassed here.
+
+Native host compatibility and privileged setup are deliberately unverified.
+Fixture success does not prove that the target host supplies the required
+systemd properties, authenticated bus access, nondelegated cgroup-v2
+hierarchy, filesystem durability or installed permissions.
+
+RECOMMENDED NEXT STEPS, IN SAFE ORDER
+
+1. Review the exact code-only diff and consolidated evidence. Obtain fresh
+   explicit permission before committing/pushing. Run release CI on a
+   genuine non-1000 identity for this candidate; earlier CI results do not
+   substitute for new-candidate CI.
+2. Separately approve and implement/test the rollback reader's strict
+   provenance handling for supported no-batch terminal outcomes. Preserve
+   historical rejection behavior for unsupported legacy rows.
+3. Design and separately approve a bounded read-only target-host capability
+   preflight. Do not equate fixture proof with verified host compatibility.
+4. Separately review and approve deployment and root trust-store,
+   generation, scoped credential and exact transient-unit provisioning.
+   Never automatically create missing trust or reuse a burned grant.
+5. Only after these gates, separately authorise a rehearsal on a NEW
+   disposable clone created with the new durable binding. Do not use the
+   preserved original Stage 8 clone or enable production recovery.
+
+EVIDENCE
+
+Session evidence directory:
+  /home/mgs/.copilot/session-state/
+  f25a1889-b5d4-4f91-a2fe-6bf597751529/files
+
+Preserved evidence includes:
+  stage8-reconciliation-implementation-baseline.json
+  stage8-reconciliation-candidate.patch
+  stage8-reconciliation-candidate-hashes.json
+  stage8-reconciliation-promotion.json
+  stage8-reconciliation-focused-final-candidate.txt
+  stage8-reconciliation-final-release-validation.txt
+  stage8-reconciliation-pytest-normal-final.txt
+  stage8-reconciliation-pytest-reverse-final.txt
+  stage8-reconciliation-unittest-final.txt
+  stage8-reconciliation-entrypoints-final.txt
+  stage8-reconciliation-checkout-release-validation.txt
+
+The temporary implementation export and private dependency environment are
+disposable; persistent source, patch, hash ledgers and validation logs are
+retained independently of them.
+
+RELEASE CODE REVIEW FOLLOW-UP
+
+A read-only source review of the uncommitted reconciliation changes reported
+no significant issues. No source fixes were made during this review.
+This result does not replace fresh release CI, host capability validation,
+rollback-reader integration or separately approved deployment/rehearsal.
+The user subsequently explicitly approved committing only the 15 reviewed
+Stage 8 paths and this results report, pushing main and monitoring fresh
+CI. All 75 pre-existing untracked paths remain excluded. This approval
+does not cover deployment, recovery, database access, services, credential
+changes or rollback-reader implementation.

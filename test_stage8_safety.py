@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -43,6 +43,7 @@ class Stage8SafetyTests(GuardedStage8TestCase):
         "guarded": "sqlite_v3_recovery_stage7_guarded_execution",
         "stage7_paths": "sqlite_v3_recovery_stage7_execution_coordinator",
         "lock_module": "sqlite_v3_recovery_stage7_lock",
+        "rollback_reader": "sqlite_v3_recovery_production_rollback_check",
     }
 
     def setUp(self):
@@ -1808,6 +1809,271 @@ class Stage8SafetyTests(GuardedStage8TestCase):
                     self.config, lease, self.config.lock, action="FAILED",
                 )
         self.assert_unfinalised()
+
+    def close_no_batch_for_rollback(self, *, action="FAILED", returncode=1):
+        with execution_lock(self.config.lock) as lease:
+            self.prepare_interrupted_worker(lease, returncode=returncode)
+            grant = self.reconciliation_grant(lease, action=action)
+            self.disposable_ledger(grant)
+            self.consume_reconciliation(grant)
+            self.apply_reconciliation(grant, lease)
+        return grant
+
+    def refresh_rollback_evidence(self):
+        with closing(sqlite3.connect(self.checkpoints)) as db, closing(
+            sqlite3.connect(self.weather)
+        ) as weather:
+            binding, launch_state, outcome = db.execute("""
+                SELECT binding,launch_state,outcome FROM stage8_worker_run
+            """).fetchone()
+            binding = json.loads(binding)
+            run = SimpleNamespace(
+                starting_batch=binding["starting_batch"], as_dict=lambda: binding,
+            )
+            digest = verification.reconciliation_evidence_digest(
+                None, run, launch_state, outcome, db, weather,
+            )
+            db.execute("UPDATE stage8_reconciliation_operation SET evidence_digest=?", (digest,))
+            db.commit()
+
+    def assert_rollback_rejected(self):
+        try:
+            findings = rollback_reader.check(self.weather, self.checkpoints)
+        except RuntimeError as exc:
+            self.assertIn("foreign-key violations", str(exc))
+        else:
+            self.assertTrue(any(decision in ("REVIEW", "HOLD") for _, decision, _ in findings))
+
+    def assert_rollback_mutations_rejected(self, cases):
+        snapshots = []
+        for path in (self.weather, self.checkpoints):
+            backup = path.with_suffix(".rollback-baseline")
+            with closing(sqlite3.connect(path)) as source, closing(
+                sqlite3.connect(backup)
+            ) as destination:
+                source.backup(destination)
+            snapshots.append((path, backup))
+        for label, kind, sql, parameters, refresh in cases:
+            with self.subTest(case=label):
+                try:
+                    with closing(sqlite3.connect(getattr(self, kind))) as db:
+                        db.execute(sql, parameters)
+                        db.commit()
+                    if refresh:
+                        self.refresh_rollback_evidence()
+                    self.assert_rollback_rejected()
+                finally:
+                    for path, backup in snapshots:
+                        with closing(sqlite3.connect(backup)) as source, closing(
+                            sqlite3.connect(path)
+                        ) as destination:
+                            source.backup(destination)
+
+    def test_rollback_accepts_reconciled_failed_no_batch(self):
+        self.close_no_batch_for_rollback()
+        self.assertEqual(rollback_reader.check(self.weather, self.checkpoints), [])
+        with sqlite3.connect(self.checkpoints) as db:
+            db.execute("UPDATE recovery_attempt SET verified_inserted=0")
+        self.assertEqual(rollback_reader.check(self.weather, self.checkpoints), [])
+
+    def test_rollback_accepts_explicit_abort_with_unknown_outcome(self):
+        self.close_no_batch_for_rollback(action="ABORT_NO_BATCH", returncode=None)
+        self.assertEqual(rollback_reader.check(self.weather, self.checkpoints), [])
+
+    def test_rollback_accepts_explicit_abort_with_successful_outcome(self):
+        self.close_no_batch_for_rollback(action="ABORT_NO_BATCH", returncode=0)
+        self.assertEqual(rollback_reader.check(self.weather, self.checkpoints), [])
+
+    def test_rollback_legacy_null_batch_and_interruption_stay_unresolved(self):
+        self.close_no_batch_for_rollback()
+        self.assert_rollback_mutations_rejected([
+            ("missing operation", "checkpoints",
+             "DELETE FROM stage8_reconciliation_operation", (), False),
+            ("missing claim", "checkpoints",
+             "DELETE FROM stage8_execution_claim", (), False),
+            ("missing binding", "checkpoints",
+             "DELETE FROM stage8_worker_run", (), False),
+            ("legacy schema", "checkpoints",
+             "DROP TABLE stage8_reconciliation_operation", (), False),
+            ("running checkpoint", "checkpoints",
+             "UPDATE recovery_checkpoint SET status='RUNNING'", (), False),
+            ("started attempt", "checkpoints",
+             "UPDATE recovery_attempt SET status='STARTED'", (), False),
+            ("unsupported terminal attempt", "checkpoints",
+             "UPDATE recovery_attempt SET status='COMPLETE'", (), False),
+        ])
+
+    def test_rollback_operation_audit_requires_exact_binding_and_action(self):
+        grant = self.close_no_batch_for_rollback()
+        self.assert_rollback_mutations_rejected([
+            ("wrong execution", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET execution_id=?", (grant.run_id,), False),
+            ("wrong run", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET run_id=?", (grant.execution_id,), False),
+            ("wrong outcome", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET outcome='COMPLETE'", (), False),
+            ("wrong action", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET action='ABORT_NO_BATCH'", (), False),
+            ("reused operation", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET operation_id=?", (grant.execution_id,), False),
+            ("bad grant digest", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET grant_digest='not-a-hash'", (), False),
+            ("different evidence", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET evidence_digest=?", ("0" * 64,), False),
+            ("worker invocation reused", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET invocation_id=?", (grant.worker_invocation_id,), False),
+            ("self supersession", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET supersedes=?", (grant.operation_id,), False),
+            ("missing application time", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET applied_at=''", (), False),
+            ("incomplete application time", "checkpoints",
+             "UPDATE stage8_reconciliation_operation SET applied_at='2026-12-09'", (), False),
+            ("incomplete audit schema", "checkpoints",
+             "ALTER TABLE stage8_reconciliation_operation DROP COLUMN grant_digest", (), False),
+            ("ambiguous operation", "checkpoints", """
+                INSERT INTO stage8_reconciliation_operation
+                SELECT '55555555-5555-4555-8555-555555555555',version,execution_id,
+                       run_id,grant_digest,evidence_digest,action,outcome,
+                       invocation_id,supersedes,applied_at
+                FROM stage8_reconciliation_operation
+             """, (), False),
+        ])
+
+    def test_rollback_claim_and_worker_state_must_match_terminal_attempt(self):
+        self.close_no_batch_for_rollback()
+        self.assert_rollback_mutations_rejected([
+            ("claim not closed", "checkpoints",
+             "UPDATE stage8_execution_claim SET state='CLAIMED'", (), False),
+            ("claim boundary changed", "checkpoints",
+             "UPDATE stage8_execution_claim SET starting_batch_id=8336", (), False),
+            ("claim base changed", "checkpoints",
+             "UPDATE stage8_execution_claim SET rehearsal_base='/unrelated'", (), False),
+            ("binding digest changed", "checkpoints",
+             "UPDATE stage8_worker_run SET binding_digest=?", ("0" * 64,), False),
+            ("malformed binding", "checkpoints",
+             "UPDATE stage8_worker_run SET binding='not-json'", (), False),
+            ("duplicate binding fields", "checkpoints",
+             "UPDATE stage8_worker_run SET binding=?", ('{"version":1,"version":1}',), False),
+            ("unlaunched failed outcome", "checkpoints",
+             "UPDATE stage8_worker_run SET launch_state='REGISTERED'", (), True),
+            ("unknown failed outcome", "checkpoints",
+             "UPDATE stage8_worker_run SET outcome='UNKNOWN'", (), True),
+            ("successful failed outcome", "checkpoints",
+             "UPDATE stage8_worker_run SET outcome='SUCCESS'", (), True),
+        ])
+
+    def test_rollback_rejects_unsupported_or_misbound_worker_schema(self):
+        self.close_no_batch_for_rollback()
+        with sqlite3.connect(self.checkpoints) as db:
+            binding = json.loads(db.execute("SELECT binding FROM stage8_worker_run").fetchone()[0])
+        cases = []
+        for key, value in (
+            ("version", 2), ("version", True), ("fixture", 1),
+            ("execution_id", binding["run_id"]), ("starting_batch", 8336),
+            ("base", "/tmp/../unrelated"), ("identities", [[1, 2]]),
+            ("worker_unit", "other.service"), ("worker_invocation_id", "not-a-uuid"),
+            ("cgroup", "/other.service"), ("cgroup_identity", []),
+            ("bus_id", 1), ("manager_owner", "org.freedesktop.systemd1"),
+        ):
+            changed = dict(binding, **{key: value})
+            cases.append((
+                f"{key}={value!r}", "checkpoints",
+                "UPDATE stage8_worker_run SET binding=?,binding_digest=?",
+                (json.dumps(changed), root_auth.canonical_digest(changed)), True,
+            ))
+        self.assert_rollback_mutations_rejected(cases)
+
+    def test_rollback_recomputes_complete_weather_and_snapshot_evidence(self):
+        self.close_no_batch_for_rollback()
+        self.assert_rollback_mutations_rejected([
+            ("collector evidence changed", "weather",
+             "UPDATE import_batch SET source_path='changed'", (), False),
+            ("source evidence changed", "weather",
+             "UPDATE source_system SET code='changed' WHERE id=1", (), False),
+            ("snapshot boundary changed", "checkpoints",
+             "UPDATE recovery_attempt_missing_snapshot SET starting_collector_batch_id=8336", (), False),
+        ])
+
+    def test_rollback_no_batch_requires_unchanged_boundary_and_snapshot(self):
+        self.close_no_batch_for_rollback()
+        self.assert_rollback_mutations_rejected([
+            ("newer committed batch", "weather",
+             "INSERT INTO import_batch VALUES(8338,1,'collector','','','completed',0)", (), True),
+            ("boundary history absent", "weather",
+             "DELETE FROM import_batch", (), True),
+            ("different missing minute", "weather",
+             "UPDATE sensor_observation SET timestamp_utc=? WHERE timestamp_utc=?",
+             (MISSING, HOUR), True),
+            ("snapshot outside boundary", "checkpoints",
+             "UPDATE recovery_attempt_missing_snapshot SET starting_collector_batch_id=9999", (), True),
+            ("snapshot absent", "checkpoints",
+             "DELETE FROM recovery_attempt_missing_snapshot", (), True),
+        ])
+
+    def test_rollback_no_batch_requires_exact_terminal_accounting(self):
+        self.close_no_batch_for_rollback()
+        cases = []
+        for table, field, value in (
+            ("recovery_attempt", "verified_inserted", 1),
+            ("recovery_attempt", "remaining_missing", 0),
+            ("recovery_attempt", "attempt_number", 2),
+            ("recovery_attempt", "completed_at", None),
+            ("recovery_attempt", "last_error", "unverified no-batch closure"),
+            ("recovery_checkpoint", "attempt_count", 2),
+            ("recovery_checkpoint", "terminal_failure", 1),
+            ("recovery_checkpoint", "next_retry_at", "2026-12-10T00:00:00+00:00"),
+            ("recovery_checkpoint", "last_error", "unverified no-batch closure"),
+            ("recovery_checkpoint", "updated_at", None),
+            ("recovery_checkpoint", "inserted_total", 1),
+        ):
+            cases.append((
+                f"{table}.{field}", "checkpoints",
+                f"UPDATE {table} SET {field}=?", (value,), True,
+            ))
+        self.assert_rollback_mutations_rejected(cases)
+
+    def test_rollback_reader_uses_read_snapshots_closes_and_never_resolves_recorded_base(self):
+        self.close_no_batch_for_rollback()
+        original = rollback_reader.readonly
+        connections = []
+        transactions = []
+        before = (self.weather.read_bytes(), self.checkpoints.read_bytes())
+
+        def capture(path):
+            db = original(path)
+            connections.append(db)
+            return db
+
+        def check_snapshot(db, name):
+            transactions.append(db.in_transaction)
+
+        with (
+            patch.object(rollback_reader, "readonly", side_effect=capture),
+            patch.object(rollback_reader, "check_database", side_effect=check_snapshot),
+            patch.object(config_module, "_safe_path", side_effect=AssertionError("live target probe")),
+        ):
+            self.assertEqual(rollback_reader.check(self.weather, self.checkpoints), [])
+        self.assertEqual(transactions, [True, True])
+        self.assertEqual((self.weather.read_bytes(), self.checkpoints.read_bytes()), before)
+        for db in connections:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("SELECT 1")
+        connections.clear()
+        with (
+            patch.object(rollback_reader, "readonly", side_effect=capture),
+            patch.object(rollback_reader, "check_database", side_effect=RuntimeError("fixture error")),
+            self.assertRaisesRegex(RuntimeError, "fixture error"),
+        ):
+            rollback_reader.check(self.weather, self.checkpoints)
+        for db in connections:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("SELECT 1")
+
+    def test_rollback_preserves_existing_batch_provenance_regressions(self):
+        from test_production_rollback_provenance import main
+
+        with patch.object(tempfile, "tempdir", str(self.guard.root)), redirect_stdout(io.StringIO()):
+            main()
 
     def test_recon_live_descendant_cannot_be_replaced_by_reaped_parent(self):
         with execution_lock(self.config.lock) as lease:

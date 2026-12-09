@@ -209,11 +209,11 @@ a live state claim from this milestone. Live per-instance credentials were
 not enumerated; absence of generic authorisation would not prove absence
 of all scoped instance authorisations.
 
-The separate sqlite_v3_recovery_production_rollback_check.py reader is
-unchanged, outside the 44-artifact closure and still rejects null-batch
-FAILED rows. Therefore FAILED reconciliation is not yet operationally
-release-complete: rollback-reader provenance/release integration is a
-separate remaining gate, not silently bypassed here.
+At publication of the reconciliation milestone, the separate
+sqlite_v3_recovery_production_rollback_check.py reader was unchanged,
+outside the 44-artifact closure and still rejected null-batch FAILED rows.
+Its subsequent code-only integration is recorded in the follow-up below;
+that follow-up is not yet published or deployed.
 
 Native host compatibility and privileged setup are deliberately unverified.
 Fixture success does not prove that the target host supplies the required
@@ -221,6 +221,9 @@ systemd properties, authenticated bus access, nondelegated cgroup-v2
 hierarchy, filesystem durability or installed permissions.
 
 RECOMMENDED NEXT STEPS, IN SAFE ORDER
+
+This sequence was recorded at implementation completion. See the follow-up
+sections for completed publication and subsequent working-tree changes.
 
 1. Review the exact code-only diff and consolidated evidence. Obtain fresh
    explicit permission before committing/pushing. Run release CI on a
@@ -272,3 +275,121 @@ Stage 8 paths and this results report, pushing main and monitoring fresh
 CI. All 75 pre-existing untracked paths remain excluded. This approval
 does not cover deployment, recovery, database access, services, credential
 changes or rollback-reader implementation.
+
+ROLLBACK-READER INTEGRATION FOLLOW-UP
+
+Source baseline: 2160fef0adca5b3efeb5026fb8b856e99cfb3897.
+The user subsequently requested the next step: code-only rollback-reader
+integration. The earlier publication approval was consumed by 2160fef and
+does not authorise another commit or push.
+
+Implemented narrowly scoped acceptance of supported Stage 8 version-1
+FAILED/no-batch closures. Both trusted worker failure and explicit
+ABORT_NO_BATCH are supported; abort does not fabricate a failed exit and
+may retain UNKNOWN or SUCCESS worker outcome.
+
+Acceptance requires one matching closed execution claim, durable worker
+binding and terminal reconciliation operation. Checks cover canonical
+identifiers, binding schema/digest, action/outcome and invocation linkage,
+explicit matching closure reasons/times, terminal accounting, no retry,
+the original batch boundary, the exact unchanged 59-minute observation
+set and one missing-minute snapshot. The full recorded reconciliation
+evidence digest is recomputed using the existing producer's pure digest
+function; there is no duplicate recovery or accounting coordinator.
+
+Legacy FAILED/null-batch records without supported provenance remain
+REVIEW. Interrupted records remain HOLD. Missing, malformed, contradictory
+or ambiguous provenance is not accepted. Existing batch-provenance checks
+are preserved.
+
+Both database connections now use explicit read transactions and are
+closed deterministically, including error paths. This provides stable
+per-database snapshots, not distributed atomicity or an assertion that
+concurrent candidate changes are safe.
+
+The reader validates recorded bindings without constructing a live
+RehearsalConfig or WorkerRun, resolving their historical base directory,
+or accessing the root ledger, credentials, bus, cgroups or worker process.
+The result is durable consistency evidence only. It does NOT authenticate
+an original grant against a live root trust store, establish current host
+readiness, grant restore permission or authorise recovery.
+
+Twelve guarded regression methods were added to test_stage8_safety.py.
+These exercise records produced by the actual reconciliation code on
+owned disposable fixtures, accepted FAILED/abort outcomes, malformed and
+misbound audit/worker records, changed evidence/boundaries/snapshots,
+accounting drift, read transactions, deterministic connection closure and
+the existing rollback provenance script's five historical scenarios.
+All original 151 safety and 23 preparation test method bodies remain
+AST-identical to the source baseline.
+
+Validation:
+  Before implementation: valid abort regression failed with the expected
+    "Attempt 1 missing recovery batch" finding.
+  Initial targeted integration: 12 tests, OK.
+  Final tracked-source-only export: all 248 tests, OK (181.941 seconds).
+  Full validation reported zero independent-backstop violations and
+    removal of all 462 owned temporary fixture roots.
+  Source syntax and patch-whitespace checks passed.
+
+The clean validation export contains only 65 tracked source/report inputs,
+not any of the 75 pre-existing untracked paths. Only standard-library
+unittest was needed; no packages or new dependencies were installed.
+
+The reader remains an independently released tool outside the 44-artifact
+runtime closure. Stage 8-specific imports are deferred until supported
+reconciliation provenance is encountered. They use modules already in the
+existing runtime closure. No runtime artifact, manifest entry, inventory
+digest, installer policy or historical rollback entry was changed.
+All 44 runtime artifact bytes and the 16/10/28/6 category contract are
+preserved.
+
+Exactly three checkout paths comprise this follow-up:
+  sqlite_v3_recovery_production_rollback_check.py
+  test_stage8_safety.py
+  stage8-reconciliation-only-results.txt
+
+No production/original-clone database, real recovery, network endpoint,
+live host proof, service, authorisation or root provisioning was accessed
+or changed. At code-only implementation completion, no deployment, commit
+or push had been performed in this follow-up.
+
+Remaining release/operational gates:
+  1. Review these three paths and separately approve their publication.
+     Fresh genuine non-1000 CI is required for this new follow-up; the
+     successful 2160fef run validated the preceding reconciliation code.
+  2. Treat the reader as a separately reviewed, hash-pinned sidecar tool,
+     not a 45th Stage 8 runtime artifact. Any future installation must
+     include its existing Stage 8 module dependencies at matching reviewed
+     versions. The current installer does not install this sidecar.
+  3. Separately approve the bounded read-only native-host capability
+     preflight, then any deployment/trust-store/credential/unit setup.
+  4. Only after those gates, separately authorise a NEW disposable-clone
+     rehearsal. The preserved original Stage 8 clone remains ineligible;
+     production activation is not authorised.
+
+Follow-up evidence is retained in the same session files directory:
+  stage8-rollback-integration-baseline.json
+  stage8-rollback-candidate.json
+  stage8-rollback-red.txt
+  stage8-rollback-green.txt
+  stage8-rollback-unittest-final.txt
+  stage8_rollback_runner.py
+
+ROLLBACK-READER RELEASE REVIEW
+
+Direct source review of the three pending paths found no blocking
+correctness issues. The reader's acceptance checks were compared with
+the actual failure-transition SQL, operation-audit schema, WorkerRun
+contract and evidence-digest implementation. Legacy rejection, explicit
+abort semantics, deterministic connection closure and the fixture-only
+test changes were also reviewed.
+
+No Python source changes were needed. The previously validated 248-test
+candidate remains byte-identical; only this report records the review.
+This is not native-host validation or deployment approval. The user
+subsequently explicitly approved committing only these three paths,
+pushing main and monitoring fresh CI. All 75 pre-existing untracked paths
+remain excluded. No deployment, recovery, protected-database access, live
+host probe, service change or authorisation/provisioning change is
+authorised by that publication approval.

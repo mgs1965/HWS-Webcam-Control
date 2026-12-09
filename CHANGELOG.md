@@ -1,3 +1,6 @@
+#### V2026.12.09.01
+- Fix annual timelapse timestamp failures with a validated re-encode fallback
+
 #### V2026.12.04.12
 - Dashboard keeps up to 6500 days of daily history so all 15 years (2011 onward) appear in graphs and on-this-date stats
 

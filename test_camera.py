@@ -325,13 +325,14 @@ def test_period_video_retries_upload_without_losing_samples(tmp_path):
     assert not day_dir.exists()
     assert uploads == ['weekly_timelapse_20261116.mp4'] * 2
 
-def test_period_video_encodes_single_sample_and_joins_days(tmp_path):
+@pytest.mark.parametrize('counts,preset', [((1, 2), 'ultrafast'), ((2, 24), 'medium')])
+def test_period_video_encodes_single_sample_and_joins_days(tmp_path, counts, preset):
     import glob, shutil, threading
     from PIL import Image
     if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
         pytest.skip('FFmpeg and FFprobe are required')
     root = tmp_path / 'samples' / 'annual' / '2026'
-    for day, count in (('20261122', 1), ('20261123', 2)):
+    for day, count in zip(('20261201', '20261203'), counts):
         directory = root / day
         directory.mkdir(parents=True)
         for i in range(count):
@@ -340,21 +341,55 @@ def test_period_video_encodes_single_sample_and_joins_days(tmp_path):
         'unique_temporary_filename', 'probe_video', 'validate_timelapse',
         '_create_timelapse_from_frames_unlocked', 'create_timelapse_from_frames',
         '_concatenate_video_segments_unlocked', 'concatenate_video_segments',
+        'reencode_daily_videos',
         'frame_list_fingerprint', 'period_segment_matches',
         'period_sample_key', 'period_sample_output', 'build_period_so_far',
         PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
         glob=glob, shutil=shutil, datetime=datetime, subprocess=subprocess, json=json, time=time,
-        ffmpeg_lock=threading.Lock(), local_now=lambda: datetime(2026, 11, 23),
+        ffmpeg_lock=threading.Lock(), local_now=lambda: datetime(2026, 12, 3),
         TIMELAPSE_MIN_FILE_SIZE_BYTES=1, TIMELAPSE_MIN_FRAME_COMPLETENESS=.95,
         WEB_WIDTH=64, WEB_HEIGHT=64, TIMELAPSE_FPS=30, TIMELAPSE_FPS_TOLERANCE=.05,
         TIMELAPSE_FFPROBE_TIMEOUT_SECONDS=30, TIMELAPSE_FFMPEG_TIMEOUT_SECONDS=60,
         TIMELAPSE_CONCAT_TIMEOUT_SECONDS=60, FFMPEG_PROGRESS_LOG_INTERVAL_SECONDS=60,
-        TIMELAPSE_PRESET='ultrafast', TIMELAPSE_CRF=23, TIMELAPSE_VIDEO_PROFILE='high',
+        PERIODIC_REENCODE_TIMEOUT_SECONDS=60,
+        TIMELAPSE_PRESET=preset, TIMELAPSE_CRF=23, TIMELAPSE_VIDEO_PROFILE='high',
         TIMELAPSE_VIDEO_LEVEL='5.1', TIMELAPSE_GOP_FRAMES=60, TIMELAPSE_TRACK_TIMESCALE=90000,
         UPLOAD_TIMELAPSE=False, UPLOAD_WEEKLY_TIMELAPSE=True, UPLOAD_MONTHLY_TIMELAPSE=True,
     )
-    assert ns['build_period_so_far']('annual', '2026', datetime(2026, 11, 23).date())
-    assert ns['probe_video'](str(tmp_path / 'annual_timelapse_2026.mp4'))['frames'] == 3
+    assert ns['build_period_so_far']('annual', '2026', datetime(2026, 12, 3).date())
+    probe = ns['probe_video'](str(tmp_path / 'annual_timelapse_2026.mp4'))
+    assert probe['frames'] == sum(counts)
+    assert probe['fps'] == pytest.approx(30, abs=.05)
+    assert probe['duration'] == pytest.approx(sum(counts) / 30, abs=.001)
+
+def test_period_video_failed_fallback_preserves_video_and_samples(tmp_path):
+    import glob, shutil
+    directory = tmp_path / 'samples' / 'annual' / '2026' / '20261209'
+    directory.mkdir(parents=True)
+    (directory / '000000000001.jpg').write_bytes(b'sample')
+    output = tmp_path / 'annual_timelapse_2026.mp4'
+    output.write_bytes(b'previous video')
+    attempts, uploads = [], []
+    def encode(frames, output, label, minimum_file_size):
+        Path(output).write_bytes(b'segment')
+        return output
+    def reencode(segments, output, frames, label):
+        attempts.append((segments, output, frames, label))
+        return None
+    ns = load_timelapse_functions(
+        'frame_list_fingerprint', 'unique_temporary_filename', 'period_segment_matches',
+        'period_sample_key', 'period_sample_output', 'build_period_so_far',
+        PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
+        glob=glob, shutil=shutil, datetime=datetime, json=json,
+        create_timelapse_from_frames=encode, concatenate_video_segments=lambda *a, **k: None,
+        reencode_daily_videos=reencode, UPLOAD_TIMELAPSE=True,
+        upload_to_ftp=lambda *args: uploads.append(args),
+    )
+    assert not ns['build_period_so_far']('annual', '2026', datetime(2026, 12, 9).date())
+    assert attempts == [([str(directory / 'sampled.mp4')], str(output), 1, 'annual-2026')]
+    assert output.read_bytes() == b'previous video'
+    assert (directory / '000000000001.jpg').exists()
+    assert not uploads
 
 def test_period_finalisation_rebuilds_day_after_late_samples(tmp_path):
     import glob, shutil

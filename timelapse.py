@@ -957,7 +957,9 @@ def build_period_so_far(kind, key, today):
         return True
     output = period_sample_output(kind, key)
     if not concatenate_video_segments(segments, output, total, f'{kind}-{key}', minimum_file_size=1):
-        return False
+        logger.warning('[PERIOD TIMELAPSE] STREAM COPY FAILED | Kind=%s | Period=%s | Falling back to re-encode', kind, key)
+        if not reencode_daily_videos(segments, output, total, f'{kind}-{key}'):
+            return False
     upload = UPLOAD_TIMELAPSE and (kind == 'annual' or (UPLOAD_WEEKLY_TIMELAPSE if kind == 'weekly' else UPLOAD_MONTHLY_TIMELAPSE))
     if upload:
         if not upload_to_ftp(output, os.path.basename(output)):

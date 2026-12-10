@@ -386,7 +386,11 @@ def main():
 
     failures = 0
     if a.commit and not a.no_finalise and totals["days"]:
-        finaliser = Path(__file__).with_name("finalise_daily_summary.py")
+        here = Path(__file__).resolve().parent
+        finaliser = next((c for c in (here / "finalise_daily_summary.py",
+                                      here / "meteobridge" / "tools" / "finalise_daily_summary.py",
+                                      Path("/mnt/weathercam/weather/finalise_daily_summary.py"))
+                          if c.exists()), here / "finalise_daily_summary.py")
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         failures = finalise_days(
             totals["days"], today,

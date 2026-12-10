@@ -1333,6 +1333,101 @@ def data_quality_data(c,now):
   out.append(m)
  return {'source':'sqlite-v3','updated':iso(now),'months':out}
 
+QUALITY_STATIONS={0:'Davis VP2 Plus',1:'Ecowitt',2:'Tempest'}
+QUALITY_MIN_ROWS=360  # a month needs six hours of rows to count as the start of a sensor's minute record (a few stray old rows do not)
+QUALITY_REFRESH_SECONDS=6*3600
+QUALITY_RECOMPUTE_MONTHS=3
+
+def quality_kind(code):
+ """Lightning is event-driven and rain totals are counters, so neither can be judged by minute coverage."""
+ if code.startswith('lgt'):return 'event'
+ if code.startswith('rain') and code.endswith('total'):return 'counter'
+ return 'continuous'
+
+def month_start_ts(y,m):return int(dt.datetime(y,m,1,tzinfo=UTC).timestamp())
+def next_month(y,m):return (y+1,1) if m==12 else (y,m+1)
+
+def station_quality_data(c,now,previous=None,full=False):
+ """Per-station, per-sensor minute completeness. Each sensor is scored only from when its minute record began
+ (the first month with a day of rows) until now, or until its last row if the channel is inactive."""
+ cur=dt.datetime.fromtimestamp(now,UTC)
+ prev={}
+ if not full and isinstance(previous,dict) and previous.get('version')==2:
+  prev={s_['id']:s_ for s_ in previous.get('stations',[]) if isinstance(s_,dict)}
+ y,m=cur.year,cur.month
+ for _ in range(QUALITY_RECOMPUTE_MONTHS-1):y,m=(y-1,12) if m==1 else (y,m-1)
+ cutoff=month_start_ts(y,m) if prev else 0
+ cutoff_month=f'{y:04d}-{m:02d}'
+ sensors=c.execute('SELECT id,station_id,code,measurement,is_active FROM sensor ORDER BY station_id,id').fetchall()
+ counts={}
+ ids=[r[0] for r in sensors if quality_kind(r[2])!='counter']
+ for sid,mon,n in c.execute("SELECT sensor_id,strftime('%%Y-%%m',timestamp_utc,'unixepoch'),COUNT(*) FROM sensor_observation WHERE timestamp_utc>=? AND sensor_id IN (%s) GROUP BY 1,2"%','.join('?'*len(ids)),(cutoff,*ids)):
+  counts[(sid,mon)]=n
+ stations=[]
+ for stn in sorted({r[1] for r in sensors}):
+  old=prev.get(stn,{});old_sensors={x['code']:x for x in old.get('sensors',[])}
+  info=[]
+  for sid,st,code,meas,active in sensors:
+   if st!=stn:continue
+   kind=quality_kind(code);rec={'id':sid,'code':code,'measurement':meas,'kind':kind if active else 'inactive'}
+   if kind=='continuous' and active:
+    start=old_sensors.get(code,{}).get('start')
+    if start is None:
+     first=sorted(mo for (s_,mo),n in counts.items() if s_==sid and n>=QUALITY_MIN_ROWS)
+     if first:
+      yy,mm=int(first[0][:4]),int(first[0][5:])
+      row=c.execute('SELECT MIN(timestamp_utc) FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=?',(sid,month_start_ts(yy,mm))).fetchone()
+      start=row[0]
+    rec['start']=start
+    last=c.execute('SELECT MAX(timestamp_utc) FROM sensor_observation WHERE sensor_id=?',(sid,)).fetchone()[0]
+    rec['last_seen']=last
+   elif kind=='event' and active:
+    rec['last_seen']=c.execute('SELECT MAX(timestamp_utc) FROM sensor_observation WHERE sensor_id=?',(sid,)).fetchone()[0]
+   info.append(rec)
+  starts=[r['start'] for r in info if r.get('start')]
+  if not starts:continue
+  y0,m0=dt.datetime.fromtimestamp(min(starts),UTC).year,dt.datetime.fromtimestamp(min(starts),UTC).month
+  old_months={x['month']:x for x in old.get('months',[])}
+  months=[]
+  yy,mm=y0,m0
+  while (yy,mm)<=(cur.year,cur.month):
+   key=f'{yy:04d}-{mm:02d}';ms=month_start_ts(yy,mm);ny,nm=next_month(yy,mm);me=min(month_start_ts(ny,nm),now)
+   if key<cutoff_month and key in old_months:
+    months.append(old_months[key])
+   else:
+    per={};events={}
+    for r in info:
+     if r['kind']=='continuous':
+      lo=max(ms,r['start'] or me);hi=me
+      expected=max(0,(hi-lo)//60)
+      if expected>0:per[r['code']]=[min(counts.get((r['id'],key),0),expected),expected]
+     elif r['kind']=='event':
+      n=counts.get((r['id'],key),0)
+      if n:events[r['code']]=n
+    pcts={k:100*p/e for k,(p,e) in per.items()}
+    month={'month':key,'sensors':per}
+    if pcts:
+     month['completeness_pct']=round(sum(pcts.values())/len(pcts),1)
+     worst=min(pcts,key=pcts.get);month['worst']=[worst,round(pcts[worst],1)]
+    if events:month['events']=events
+    months.append(month)
+   yy,mm=ny,nm
+  stations.append({'id':stn,'name':QUALITY_STATIONS.get(stn,'Station %s'%stn),'sensors':info,'months':months})
+ return stations
+
+def write_data_quality(c,now,out_dir,force=False):
+ path=out_dir/'weather_data_quality.json'
+ try:previous=json.loads(path.read_text())
+ except (OSError,ValueError):previous=None
+ try:age=now-dt.datetime.strptime(previous['updated_stations'],'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC).timestamp()
+ except (TypeError,KeyError,ValueError):age=None
+ feed=data_quality_data(c,now);feed['version']=2
+ if not force and age is not None and 0<=age<QUALITY_REFRESH_SECONDS and previous.get('version')==2:
+  feed['stations']=previous.get('stations',[]);feed['updated_stations']=previous['updated_stations']
+ else:
+  feed['stations']=station_quality_data(c,now,previous,full=force);feed['updated_stations']=iso(now)
+ atomic_json(path,feed)
+
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('--db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather.db'))
@@ -1340,12 +1435,17 @@ def main():
  p.add_argument('--minutes',type=int,default=90)
  p.add_argument('--stale-seconds',type=int,default=300)
  p.add_argument('--now',type=int,help='Testing only: Unix UTC now')
+ p.add_argument('--quality-only',action='store_true',help='Only rebuild weather_data_quality.json, then exit')
+ p.add_argument('--quality-full',action='store_true',help='Recompute every month of the per-station quality feed')
  a=p.parse_args()
  if not a.db.is_file():p.error('Database not found')
  if not 5<=a.minutes<=1440 or not 60<=a.stale_seconds<=86400:p.error('Invalid retention/stale threshold')
  c=connect_ro(a.db)
  try:
   if c.execute('PRAGMA user_version').fetchone()[0]!=3:raise RuntimeError('Expected schema v3')
+  if a.quality_only:
+   write_data_quality(c,a.now or int(dt.datetime.now(UTC).timestamp()),a.out_dir,a.quality_full)
+   return
   ids,catalogue=sensor_ids(c,CURRENT);minute_ids,_=sensor_ids(c,MINUTE_FIELDS)
   now=a.now or int(dt.datetime.now(UTC).timestamp())
   current,latest=latest_values(c,ids,now,a.stale_seconds)
@@ -1485,7 +1585,7 @@ def main():
   atomic_json(a.out_dir/'weather-stations.json',stations)
   atomic_json(a.out_dir/'weather_stations_compare.json',compare_data(c,catalogue,now))
   atomic_json(a.out_dir/'weather_daily_history.json',daily_history_data(c,now))
-  atomic_json(a.out_dir/'weather_data_quality.json',data_quality_data(c,now))
+  write_data_quality(c,now,a.out_dir,a.quality_full)
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)

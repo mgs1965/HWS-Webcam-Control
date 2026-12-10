@@ -802,3 +802,33 @@ def test_data_quality_feed_summarises_every_month(tmp_path):
     assert dec['days'] == 1  # today is not complete
     (tmp_path / 'weather_data_quality.json').write_text(json.dumps(feed))
     assert [m['month'] for m in _dash(tmp_path).weather_data_quality()['months']] == ['2023-01', '2026-12']
+
+
+def test_station_quality_scores_each_sensor_from_its_own_start(tmp_path):
+    import sqlite3
+    pub = load_source_module('pub_station_quality', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    c = sqlite3.connect(':memory:')
+    c.execute('create table sensor(id integer, station_id integer, code text, measurement text, is_active integer)')
+    c.execute('create table sensor_observation(timestamp_utc integer, sensor_id integer)')
+    c.executemany('insert into sensor values(?,?,?,?,?)', [
+        (1, 0, 'th0temp', 'temperature', 1), (2, 0, 'th11temp', 'temperature', 0),
+        (3, 0, 'rain0total', 'rain', 1), (4, 2, 'th2!0temp', 'temperature', 1), (5, 2, 'lgt2!0total', 'lightning', 1)])
+    day = 86400
+    jan = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp())
+    feb = int(datetime(2026, 2, 1, tzinfo=timezone.utc).timestamp())
+    c.executemany('insert into sensor_observation values(?,?)',
+                  [(jan + i * 60, 1) for i in range(31 * 24 * 60)] +  # complete January
+                  [(feb + i * 120, 1) for i in range(27 * 24 * 30)] +  # half of February
+                  [(feb + 5, 1)] + [(jan - day, 1)] +  # a stray row before the record starts
+                  [(feb + i * 60, 4) for i in range(600)] +  # new station begins in February
+                  [(feb + 60, 5)])
+    now = feb + 27 * day
+    stations = pub.station_quality_data(c, now, None, full=True)
+    davis, tempest = stations
+    assert davis['name'] == 'Davis VP2 Plus' and tempest['name'] == 'Tempest'
+    assert [r['kind'] for r in davis['sensors']] == ['continuous', 'inactive', 'counter']
+    assert [m['month'] for m in davis['months']] == ['2026-01', '2026-02']
+    assert davis['months'][0]['completeness_pct'] == 100.0
+    assert 49 < davis['months'][1]['completeness_pct'] < 51
+    assert [m['month'] for m in tempest['months']] == ['2026-02']
+    assert tempest['months'][0]['events'] == {'lgt2!0total': 1} and 'lgt2!0total' not in tempest['months'][0]['sensors']

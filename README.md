@@ -1,6 +1,6 @@
-# Harpenden Weather Camera V2026.12.10.14
+# Harpenden Weather Camera V2026.12.10.15
 
-Raspberry Pi weather camera and the Harpenden Weather Station site generator. Releases are date-numbered (`V2026.12.10.14`); `CHANGELOG.md` lists what changed in each. Telemetry-v4 is unchanged.
+Raspberry Pi weather camera and the Harpenden Weather Station site generator. Releases are date-numbered (`V2026.12.10.15`); `CHANGELOG.md` lists what changed in each. Telemetry-v4 is unchanged.
 
 ## Camera and image features
 
@@ -44,8 +44,8 @@ All settings live in `/etc/weathercam/dashboard.env` (see `dashboard.env.example
 Create `/etc/weathercam/dashboard.env` from `dashboard.env.example` and set `HWS_FTP_PASSWORD` before installing on a new host.
 
 ```bash
-unzip HWS-Webcam-Control-2026.12.10.14.zip
-cd HWS-Webcam-Control-2026.12.10.14
+unzip HWS-Webcam-Control-2026.12.10.15.zip
+cd HWS-Webcam-Control-2026.12.10.15
 python3 verify.py
 sudo bash ./install.sh
 ```

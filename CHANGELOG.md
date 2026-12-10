@@ -1,3 +1,6 @@
+#### V2026.12.10.15
+- Data quality page is now per station (Davis VP2 Plus, Ecowitt, Tempest) and per sensor, scored from each sensor's own start; lightning and rain counters are not scored; installer now deploys the weather publisher
+
 #### V2026.12.10.14
 - New Data quality page in the Health section showing completeness for every year and month in the database
 

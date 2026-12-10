@@ -72,6 +72,7 @@ done
 for script in weather_qc.py finalise_daily_summary.py; do
   sudo install -m 0644 "$DEST/meteobridge/tools/$script" "/mnt/weathercam/weather/$script"
 done
+sudo install -m 0644 "$DEST/meteobridge/tools/sqlite_weather_json_publisher_v1_2.py" /mnt/weathercam/weather/dashboard.py
 sudo install -m 0644 "$DEST/meteobridge/meteobridge-schema-v3.sql" /mnt/weathercam/weather/meteobridge-schema-v3.sql
 sudo rm -f "$BASE/current"
 sudo ln -s "$DEST" "$BASE/current"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect completed Wittboy rain minutes hourly
+
+[Timer]
+OnCalendar=*-*-* *:03:00 UTC
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

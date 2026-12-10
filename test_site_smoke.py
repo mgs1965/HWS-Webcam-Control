@@ -33,6 +33,40 @@ class SiteSmoke(unittest.TestCase):
             self.assertIn('site.js', page.read_text(), page.name)
 
     @unittest.skipUnless(CHROME, 'Chrome not installed')
+    def test_stations_direction_wrap_and_difference_mode(self):
+        fixture = '''<script>
+        const samples={t:['2026-12-10T00:00:00Z','2026-12-10T00:05:00Z'],
+          wind_direction_deg_0:[359,1],wind_direction_deg_1:[1,359],wind_direction_deg_2:[90,92],
+          wind_speed_mph_0:[3,4],wind_speed_mph_1:[4,3],wind_gust_mph_0:[5,6],wind_gust_mph_1:[6,5],
+          dew_point_c_0:[1,1],dew_point_c_1:[2,2],rain_rate_mm_h_0:[0,1],rain_rate_mm_h_1:[0.5,0]};
+        window.fetch=async url=>({ok:true,json:async()=>url.startsWith('weather_stations_compare.json')
+          ?{source:'sqlite-v3',periods:{'24h':samples,'7d':samples}}:{source:'sqlite-v3',samples:[]}});
+        </script>'''
+        probe_js = '''<script>
+        addEventListener('load',()=>setTimeout(()=>{
+          const wrap=[...document.querySelectorAll('svg[aria-label="Wind direction"] path')]
+            .map(p=>p.getAttribute('d').replace(/[^ML]/g,'')).join(',');
+          document.querySelector('#stnmode').value='diff';
+          document.querySelector('#stnmode').dispatchEvent(new Event('change'));
+          document.querySelector('[data-p="7d"]').click();
+          const data=stnData('7d');
+          const titles=['Wind direction','Wind speed','Wind gust','Rain rate','Dew point'];
+          const present=titles.every(t=>document.querySelector(`svg[aria-label="${t} difference"] path`));
+          const output=document.createElement('pre');
+          output.id='station-check';
+          output.textContent=[wrap,data.wind_direction_deg_d1.join(','),present].join(';');
+          document.body.append(output);
+        },100));
+        </script>'''
+        html = (self.out / 'graphs.html').read_text()
+        probe = self.out / 'stations-probe.html'
+        probe.write_text(html.replace('<head>', '<head>' + fixture, 1).replace('</body>', probe_js + '</body>', 1))
+        res = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--no-sandbox',
+                              '--virtual-time-budget=3000', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+                              '--dump-dom', probe.as_uri() + '#stations'], capture_output=True, text=True, timeout=60, check=True)
+        self.assertIn('<pre id="station-check">MM,MM,ML;2,-2;true</pre>', res.stdout)
+
+    @unittest.skipUnless(CHROME, 'Chrome not installed')
     def test_no_javascript_errors(self):
         for page in sorted(self.out.glob('*.html')):
             html = page.read_text()

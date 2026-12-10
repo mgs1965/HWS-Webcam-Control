@@ -3,21 +3,22 @@
 
 Stages exact-second physical samples durably, then finalizes closed UTC minutes
 into sensor_observation. Arithmetic sensors use mean/min/max; direction uses a
-circular mean; lightning event/counter fields use latest sample. Rain total
-sum1 remains diagnostic-only pending window-alignment validation.
+circular mean; lightning event/counter fields use latest sample. Rolling rain
+sum1 is diagnostic-only; the separate Wittboy hour mode uses archived minutes.
 
 Default is one read-only probe. Database writes require --all-sensors --commit.
 """
-import argparse, base64, datetime as dt, json, math, os, re, signal, sqlite3, sys, time
+import argparse, base64, datetime as dt, html, json, math, os, re, signal, sqlite3, sys, time
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 UTC=dt.timezone.utc
 STOP=False
-FLAG_WIND=1048576
 FLAG_ENERGY=2097152
 FLAG_DISTANCE=4194304
 FLAG_LIVE_MINUTE=67108864
 RAIN_TOTAL_CODES={'rain0total','rain1!0total','rain1!1total','rain2!0total'}
+WITTBOY_RAIN='rain1!1total'
+RAIN_ARCHIVE_SOURCE='meteobridge:minute-history:wittboy'
 DIRECTION_CODES={'wind0dir','wind1dir','wind2!0dir'}
 LATEST_CODES={'lgt1!0dist','lgt1!0energy','lgt1!0total','lgt2!0dist','lgt2!0energy','lgt2!0total'}
 M=[]
@@ -33,7 +34,7 @@ for code,unit,lo,hi,flag in [
  ('th1!0temp','c',-60,60,0),('th1!0hum','percent',0,100,0),('thb1!0temp','c',-60,60,0),('thb1!0hum','percent',0,100,0),
  ('thb1!0press','hpa',800,1150,0),('thb1!0seapress','hpa',800,1150,0),('rain1!0rate','mmh',0,500,0),('rain1!0total','mm',0,500,0),
  ('rain1!1rate','mmh',0,500,0),('rain1!1total','mm',0,500,0),('sol1!0rad','wm2',0,1800,0),('uv1!0index','index',0,20,0),
- ('wind1wind','mph',0,250,FLAG_WIND),('wind1avgwind','mph',0,250,FLAG_WIND),('wind1dir','degree',0,360,FLAG_WIND),
+ ('wind1wind','mph',0,250,0),('wind1avgwind','mph',0,250,0),('wind1dir','degree',0,360,0),
  ('lgt1!0dist','km',0,40,0),('lgt1!0energy','raw',0,1e12,FLAG_ENERGY),('lgt1!0total','count',0,100000,0)]:add(1,code,code,unit,lo,hi,flag)
 for code,unit,lo,hi,flag in [
  ('th2!0temp','c',-60,60,0),('th2!0hum','percent',0,100,0),('thb2!0temp','c',-60,60,0),('thb2!0hum','percent',0,100,0),
@@ -95,10 +96,7 @@ def fetch(rows,base,env,timeout):
   fields.extend((f'd{i}',expr) for i,(_name,expr) in enumerate(DERIVED_FIELDS))
   fields.extend((f'y{i}',expr) for i,(_name,expr) in enumerate(DAILY_FIELDS))
  template=';'.join(f'{k}=[{e}]' for k,e in fields);url=base+'?template='+urllib.parse.quote(template,safe='')
- headers={'User-Agent':'HWS-Meteobridge-v3.3/1'};password=env.get('HWS_METEOBRIDGE_PASSWORD','')
- if password:
-  user=env.get('HWS_METEOBRIDGE_USER','meteobridge');headers['Authorization']='Basic '+base64.b64encode(f'{user}:{password}'.encode()).decode()
- with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=timeout) as response:
+ with urllib.request.urlopen(urllib.request.Request(url,headers=request_headers(env)),timeout=timeout) as response:
   raw=response.read(65537)
   if len(raw)>65536:raise ValueError('Response exceeded 64KiB')
  values={}
@@ -106,6 +104,77 @@ def fetch(rows,base,env,timeout):
   k,sep,v=part.partition('=')
   if sep:values[k.strip()]=v.strip()
  return values
+def request_headers(env):
+ headers={'User-Agent':'HWS-Meteobridge-v3.3/1'};password=env.get('HWS_METEOBRIDGE_PASSWORD','')
+ if password:
+  user=env.get('HWS_METEOBRIDGE_USER','meteobridge');headers['Authorization']='Basic '+base64.b64encode(f'{user}:{password}'.encode()).decode()
+ return headers
+
+def fetch_rain_archive(base,env,hour,timeout):
+ stamp=dt.datetime.fromtimestamp(hour,UTC)
+ form={'page':'7','subpage':'2','debug':'0','session':'','stype':'',
+       'xhistsensor':WITTBOY_RAIN,'xhistyear':stamp.year,'xhistmonth':stamp.month,
+       'xhistday':stamp.day,'xhisthour':stamp.hour,'setdate':'set date'}
+ url=base.removesuffix('template.cgi')+'meteobridge'
+ req=urllib.request.Request(url,data=urllib.parse.urlencode(form).encode(),headers=request_headers(env))
+ with urllib.request.urlopen(req,timeout=timeout) as response:
+  raw=response.read(2097153)
+ if len(raw)>2097152:raise ValueError('Rain archive response exceeded 2 MiB')
+ return parse_rain_archive(raw.decode('utf-8','replace'),hour)
+
+def parse_rain_archive(text,hour):
+ pattern=rf"edit\('{re.escape(WITTBOY_RAIN)}','\d\d:\d\d',(\d+),'[^']*',\d+,'val',(-?\d+),(-?\d+),(-?\d+),\d+\)"
+ rows={}
+ for match in re.finditer(pattern,html.unescape(text)):
+  epoch,raw,minimum,maximum=map(int,match.groups())
+  if epoch in rows:raise ValueError(f'Duplicate rain archive minute: {epoch}')
+  rows[epoch]=raw if all(0<=v<=500000 for v in (raw,minimum,maximum)) else None
+ if rows.keys()!=set(range(hour,hour+3600,60)):
+  raise ValueError('Rain archive did not return exactly the requested 60 UTC minutes')
+ return rows
+
+def eligible_rain_minutes(rows,hour,previous):
+ accepted={};unavailable=reconnect=0
+ for epoch in range(hour,hour+3600,60):
+  raw=rows[epoch]
+  if raw is None:unavailable+=1
+  # A nonzero increment after a gap can include rain accumulated while offline.
+  elif raw>0 and previous is None:reconnect+=1
+  else:accepted[epoch]=raw/1000
+  previous=raw
+ return accepted,unavailable,reconnect
+
+def write_rain_archive(db,hour,rows):
+ mapping=[r for r in M if r[1]==WITTBOY_RAIN]
+ source,sensors=validate_db(db,mapping);sid=sensors[1,WITTBOY_RAIN]
+ c=sqlite3.connect(db.resolve().as_uri()+'?mode=rw',uri=True,timeout=30)
+ try:
+  c.execute('PRAGMA foreign_keys=ON')
+  with c:
+   c.execute('BEGIN IMMEDIATE')
+   existing=dict(c.execute('SELECT timestamp_utc,value FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<?',(sid,hour,hour+3600)))
+   conflicts=[t for t,v in rows.items() if t in existing and (existing[t] is None or not math.isclose(existing[t],v,rel_tol=0,abs_tol=1e-6))]
+   if conflicts:raise ValueError(f'Rain archive conflicts with {len(conflicts)} stored minute(s); no rows written')
+   pending={t:v for t,v in rows.items() if t not in existing}
+   if not pending:return 0
+   batch=c.execute('''INSERT INTO import_batch(source_system_id,source_path,selection_start,selection_end,started_at,completed_at,status,message,rows_read,rows_inserted,rows_rejected)
+    VALUES(?,?,?,?,datetime('now'),datetime('now'),'completed','Timestamped Wittboy rain archive minutes',?,?,?)''',
+    (source,RAIN_ARCHIVE_SOURCE,dt.datetime.fromtimestamp(hour,UTC).isoformat(),
+     dt.datetime.fromtimestamp(hour+3600,UTC).isoformat(),60,len(pending),60-len(rows))).lastrowid
+   c.executemany('''INSERT INTO sensor_observation(timestamp_utc,sensor_id,value,source_resolution_minutes,import_batch_id,quality_flags)
+    VALUES(?,?,?,1,?,0)''',((epoch,sid,value,batch) for epoch,value in pending.items()))
+  return len(pending)
+ finally:c.close()
+
+def collect_wittboy_rain(a,base,env):
+ hour=int(dt.datetime.now(UTC).timestamp())//3600*3600-3600
+ rows=fetch_rain_archive(base,env,hour,a.timeout)
+ previous=fetch_rain_archive(base,env,hour-3600,a.timeout)[hour-60] if (rows[hour] or 0)>0 else None
+ accepted,unavailable,reconnect=eligible_rain_minutes(rows,hour,previous)
+ count=write_rain_archive(a.db,hour,accepted) if a.commit else 0
+ print(f'Wittboy rain hour={dt.datetime.fromtimestamp(hour,UTC).isoformat()} eligible={len(accepted)} '
+       f'total_mm={sum(accepted.values()):.3f} unavailable={unavailable} after_gap={reconnect} written={count} commit={a.commit}',flush=True)
+ return 0
 def parse(rows,values,now,max_age):
  accepted=[];rejected=[]
  for i,(st,code,physical,unit,lo,hi,flags) in enumerate(rows):
@@ -320,15 +389,18 @@ def main():
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('--env-file',type=Path,default=Path('/etc/weathercam/dashboard.env'));p.add_argument('--db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather.db'))
  p.add_argument('--all-sensors',action='store_true');p.add_argument('--commit',action='store_true');p.add_argument('--once',action='store_true')
+ p.add_argument('--wittboy-rain-hour',action='store_true',help='Collect exact Wittboy rain totals for the last completed UTC hour')
  p.add_argument('--interval',type=int,default=0);p.add_argument('--timeout',type=float,default=20);p.add_argument('--max-age',type=int,default=180)
  p.add_argument('--station',type=int,choices=(0,1,2));p.add_argument('--finalize-lag',type=int,default=1,help='Whole extra minutes to hold before finalizing')
  p.add_argument('--raw-retention-days',type=int,default=7)
  a=p.parse_args()
  if a.interval and (not a.commit or a.once):p.error('--interval requires --commit and cannot combine with --once')
  if a.interval and a.interval<30:p.error('interval must be at least 30 seconds')
- if a.commit and not a.all_sensors:p.error('--commit requires --all-sensors')
+ if a.wittboy_rain_hour and (a.all_sensors or a.station is not None or a.interval):p.error('--wittboy-rain-hour is a separate one-shot mode')
+ if a.commit and not (a.all_sensors or a.wittboy_rain_hour):p.error('--commit requires --all-sensors or --wittboy-rain-hour')
  if not 0<=a.finalize_lag<=10 or not 1<=a.raw_retention_days<=90:p.error('invalid finalize/retention')
  env=config(a.env_file);base=endpoint(env.get('HWS_METEOBRIDGE_URL'));rows=M if a.all_sensors else PROBES
+ if a.wittboy_rain_hour:return collect_wittboy_rain(a,base,env)
  if a.station is not None:rows=[r for r in rows if r[0]==a.station]
  if a.commit:
   if not a.db.is_file():p.error('Destination DB not found')

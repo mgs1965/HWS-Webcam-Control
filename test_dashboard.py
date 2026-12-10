@@ -746,7 +746,7 @@ def test_station_compare_feed_buckets_rain_and_missing_stations():
     c = sqlite3.connect(':memory:')
     c.execute('create table sensor(id integer, station_id int, code text)')
     c.execute('create table sensor_observation(sensor_id int, timestamp_utc int, value real)')
-    c.executemany('insert into sensor values(?,?,?)', [(1, 0, 'th0temp'), (2, 1, 'th1!0temp'), (3, 0, 'rain0rate'), (4, 1, 'rain1!0rate')])
+    c.executemany('insert into sensor values(?,?,?)', [(1, 0, 'th0temp'), (2, 1, 'th1!0temp'), (3, 0, 'rain0rate'), (4, 1, 'rain1!1rate')])
     now = 1_800_000_000
     for i in range(0, 600, 60):
         c.executemany('insert into sensor_observation values(?,?,?)', [(1, now - i, 10.0), (2, now - i, 12.0), (3, now - i, 12.0), (4, now - i, 6.0)])

@@ -1,3 +1,6 @@
+#### V2026.12.10.01
+- Add station wind direction and dew point comparisons; verify Wittboy wind and collect archived rainfall
+
 #### V2026.12.09.01
 - Fix annual timelapse timestamp failures with a validated re-encode fallback
 

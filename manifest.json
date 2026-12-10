@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.09.01",
+  "release": "V2026.12.10.01",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.09.01.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.09.01",
-  "built": "2026-12-09",
+  "package": "HWS-Webcam-Control-2026.12.10.01.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.10.01",
+  "built": "2026-12-10",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Add station wind direction and dew point comparisons; verify Wittboy wind and collect archived rainfall",
     "Fix annual timelapse timestamp failures with a validated re-encode fallback",
     "Dashboard keeps up to 6500 days of daily history so all 15 years (2011 onward) appear in graphs and on-this-date stats",
     "Daily history feed also carries ground temperature, so Daily by year and Monthly by year charts use all years",

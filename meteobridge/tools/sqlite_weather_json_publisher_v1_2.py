@@ -21,6 +21,7 @@ import os
 import sqlite3
 import tempfile
 from pathlib import Path
+from itertools import groupby
 from urllib.parse import quote
 UTC=dt.timezone.utc
 # Dashboard field -> station, canonical sensor.
@@ -1239,7 +1240,8 @@ def one_hour_changes(c, catalogue, now):
 
     return result
 
-# The collector deliberately does not write rain*total, so rain per bucket is estimated from rain rate (mean mm/h x hours).
+# Use rate-based estimates consistently while measured minute totals are not available for all stations.
+COMPARE_RAIN_CODES=('rain0rate','rain1!1rate','rain2!0rate')
 # Same quantity from each station: field -> (aggregate, codes for stations 0,1,2).
 COMPARE_FIELDS={
  'temperature_c':('AVG',('th0temp','th1!0temp','th2!0temp')),
@@ -1247,12 +1249,29 @@ COMPARE_FIELDS={
  'pressure_hpa':('AVG',('thb0seapress','thb1!0seapress','thb2!0seapress')),
  'wind_speed_mph':('AVG',('wind0avgwind','wind1avgwind','wind2!0avgwind')),
  'wind_gust_mph':('MAX',('wind0wind','wind1wind','wind2!0wind')),
- 'rain_rate_mm_h':('MAX',('rain0rate','rain1!0rate','rain2!0rate')),
+ 'wind_direction_deg':('CIRCULAR',('wind0dir','wind1dir','wind2!0dir')),
+ 'rain_rate_mm_h':('MAX',COMPARE_RAIN_CODES),
  'solar_radiation_wm2':('AVG',('sol0rad','sol1!0rad','sol2!0rad')),
  'uv_index':('AVG',('uv0index','uv1!0index','uv2!0index')),
- 'rain_mm':('RAIN',('rain0rate','rain1!0rate','rain2!0rate')),
+ 'rain_mm':('RAIN',COMPARE_RAIN_CODES),
 }
 COMPARE_PERIODS={'24h':(24*3600,300),'7d':(7*24*3600,3600)}
+def compare_wind_directions(c,sid,first,now,step):
+ rows=c.execute('''SELECT (timestamp_utc/?)*?,value FROM sensor_observation
+  WHERE sensor_id=? AND timestamp_utc BETWEEN ? AND ? AND value BETWEEN 0 AND 360
+  ORDER BY timestamp_utc''',(step,step,sid,first,now))
+ for bucket,samples in groupby(rows,key=lambda row:row[0]):
+  angles=[math.radians(v) for _,v in samples]
+  x=sum(map(math.cos,angles));y=sum(map(math.sin,angles))
+  if math.hypot(x,y)>1e-9*len(angles):
+   yield bucket,round(math.degrees(math.atan2(y,x))%360,2)%360
+
+def compare_dew_point(temp,humidity):
+ if not finite(temp) or not finite(humidity) or not -60<=temp<=60 or not 0<humidity<=100:return None
+ # Same Magnus formula as the daily summary, applied to this comparison bucket's means.
+ gamma=math.log(humidity/100)+17.625*temp/(243.04+temp)
+ return round(243.04*gamma/(17.625-gamma),2)
+
 def compare_data(c,catalogue,now):
  """Per-station series on a shared time axis, so stations can be overlaid on one graph."""
  periods={}
@@ -1264,10 +1283,14 @@ def compare_data(c,catalogue,now):
    for st,code in enumerate(codes):
     values=[None]*len(times);sid=catalogue.get((st,code))
     if sid is not None:
-     for bucket,value in c.execute('SELECT (timestamp_utc/?)*?,%s FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? AND value IS NOT NULL GROUP BY 1'%(('AVG(value)*%d/3600.0'%step) if agg=='RAIN' else agg+'(value)'),(step,step,sid,first,now)):
+     rows=compare_wind_directions(c,sid,first,now,step) if agg=='CIRCULAR' else c.execute(
+      'SELECT (timestamp_utc/?)*?,%s FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? AND value IS NOT NULL GROUP BY 1'%(('AVG(value)*%d/3600.0'%step) if agg=='RAIN' else agg+'(value)'),(step,step,sid,first,now))
+     for bucket,value in rows:
       i=(bucket-first)//step
       if 0<=i<len(values) and finite(value):values[i]=round(value,2)
     out['%s_%d'%(field,st)]=values
+  for st in STATION_NAMES:
+   out[f'dew_point_c_{st}']=[compare_dew_point(t,h) for t,h in zip(out[f'temperature_c_{st}'],out[f'humidity_percent_{st}'])]
   periods[name]=out
  return {'source':'sqlite-v3','updated':iso(now),'stations':[{'station_id':k,'name':v} for k,v in STATION_NAMES.items()],'periods':periods}
 

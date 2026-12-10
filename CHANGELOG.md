@@ -1,3 +1,6 @@
+#### V2026.12.10.03
+- Automatic Meteobridge gap back-fill: every six hours, finds missing minutes in the last 30 days for all 46 Davis, Wittboy and Tempest sensors the collector writes, inserts only absent minutes and re-finalises the affected daily and monthly summaries (enable with HWS_BACKFILL=1)
+
 #### V2026.12.10.02
 - Annual, monthly and weekly timelapses no longer log a false 'stream copy failed' warning: the join check now tolerates the small frame-rate drift of concatenated sample clips
 

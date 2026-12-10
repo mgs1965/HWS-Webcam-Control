@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.10.06",
+  "release": "V2026.12.10.07",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.10.06.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.10.06",
+  "package": "HWS-Webcam-Control-2026.12.10.07.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.10.07",
   "built": "2026-12-10",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Back-fill: skips sensors with no history, spends one request per offline station-hour, lists incomplete hours per sensor in the dry run",
     "Reorganised: tests moved to tests/, release tooling to tools/; superseded publisher and one-off tools archived",
     "Archived the one-off Weather Display import tools",
     "Repository clean-up: retired recovery framework moved to archive/, junk and backup files removed, CI simplified",

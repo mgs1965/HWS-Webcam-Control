@@ -1,3 +1,6 @@
+#### V2026.12.10.07
+- Back-fill: skips sensors with no history, spends one request per offline station-hour, lists incomplete hours per sensor in the dry run
+
 #### V2026.12.10.06
 - Reorganised: tests moved to tests/, release tooling to tools/; superseded publisher and one-off tools archived
 

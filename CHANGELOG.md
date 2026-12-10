@@ -1,3 +1,6 @@
+#### V2026.12.10.10
+- Back-fill budget counts Meteobridge requests only, so skipped offline station-hours no longer use it up
+
 #### V2026.12.10.09
 - Back-fill finds the daily-summary finaliser in the release tree
 

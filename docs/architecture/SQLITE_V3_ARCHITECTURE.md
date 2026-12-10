@@ -355,6 +355,10 @@ The nightly provenance finaliser enhancement was tested and subsequently reporte
 
 ## 13. Operational acceptance and remaining work
 
+### Gap back-fill (replaces the Stage 7/8 recovery framework)
+
+`backfill_sqlite_v3_missing.py` runs every six hours (`weathercam-backfill.timer`, opt-in via `HWS_BACKFILL=1`). It finds minutes missing in the last 30 days for every sensor the collector writes, fetches them from Meteobridge, inserts absent rows only (`INSERT OR IGNORE`) and re-finalises affected daily/monthly summaries. The earlier Stage 5B-8 framework is retired in `archive/`.
+
 ### Confirmed complete
 
 - SQLite v3 canonical storage and three-station collection.

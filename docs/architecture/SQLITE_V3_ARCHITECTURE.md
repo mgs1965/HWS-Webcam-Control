@@ -102,6 +102,7 @@ Tempest `thb2!0temp`/humidity can mirror its outdoor values and must not be assu
 | Wittboy indoor temperature (separate history) | `thb1!0temp` | station 1 sensor ID **25**, code `thb1!0temp` |
 | Ground-level temperature | `t3temp` | Ground-level sensor |
 | Greenhouse temperature | `th11temp` | Greenhouse sensor |
+| Soil temperature / soil wetness | `th10temp` / `th10hum` | Four-channel Davis temp/soil unit; wetness in cbar (0–200). `th11hum`, `th12*`, `th13*` have no data |
 | Davis rain rate | `rain0rate` / physical `rain0!0rate` | Rate, mm/h |
 | Davis daily rainfall counter | `rain0total-sumday` | Current-day accumulated rainfall, mm |
 
@@ -138,7 +139,7 @@ For a complete catalogue, export the live `sensor` table and the collector's `M`
 
 ### 4.4 Health tables
 
-Meteobridge live health observations are populated. Other schema objects, including `meteobridge_health_daily`, `pi_health`, `pi_health_daily` and `repository_health`, were identified as empty or not actively written during the audit. Their existence is not evidence of a failing service; implementation is deferred unless a specific operational requirement is agreed.
+Meteobridge live health observations are populated. Other schema objects, including `meteobridge_health_daily`, `pi_health`, `pi_health_daily` and `repository_health`, were identified as empty or not actively written during the audit. Their existence is not evidence of a failing service; implementation is deferred unless a specific operational requirement is agreed. Nothing in the shipped code reads or writes these tables (only the schema defines them); they may be dropped or left unused, and any future health reporting should be built on `meteobridge_health` and the QC status JSON instead.
 
 ## 5. Ingestion and minute aggregation
 
@@ -191,6 +192,8 @@ Existing `RECONSTRUCTED_MINUTE` and `UNRESOLVED` classifications are not overwri
 - Low `completeness_pct` in some legacy years (especially 2016–2019) does **not** mean the daily fields are absent; historical recording frequency and field availability are separate dimensions.
 - 2021 gaps were examined against original Weather Display files. Supplementary Vantage data existed for some missing days but did not supply complete outdoor weather/rainfall records. Recovery of those partial records was **explicitly declined**.
 - Historic channel identity changes must be handled through dated evidence, not assumptions that a channel always represented the same sensor.
+
+**`daily_summary.completeness_pct` definition:** `100 × count(th0temp minutes in the UTC day) / 1440`. It is therefore a measure of Davis outdoor-temperature minutes only, not of every sensor. Days below 95% (`--minimum-completeness`) get the `PARTIAL_OBSERVATION` quality flag, and monthly `complete_days`/`incomplete_days` use the same 95% threshold. The back-fill's per-sensor-hour test (fewer than 60 rows) is stricter and independent of this figure.
 
 Completeness measures must state their denominator: observed minutes, days with a particular field, or days with known rainfall. Monthly/annual rainfall totals are not described as complete when any constituent day is unknown.
 

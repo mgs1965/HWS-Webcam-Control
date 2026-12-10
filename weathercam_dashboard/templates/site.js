@@ -12,7 +12,10 @@ const HWS={units,theme,
  label(unit){const r=rule(unit);if(!r)return unit;const lead=String(unit).match(/^\s*/)[0];return lead+r[2]},
  digits(unit,d){const r=rule(unit);return r&&r[3]?Math.max(d,r[3]):d},
  fmt(v,d,unit,delta){if(!has(v))return'–';d=d||0;unit=unit||'';return Number(HWS.conv(v,unit,delta)).toFixed(HWS.digits(unit,d))+HWS.label(unit)},
+ sync(url){if(location.protocol==='file:')return null;try{const x=new XMLHttpRequest();x.open('GET',url+'?ts='+Date.now(),false);x.send();return x.status===200?JSON.parse(x.responseText):null}catch(e){return null}},
  page(id){const n=document.getElementById(id||'data'),raw=n?n.textContent.trim():'',D=raw.startsWith('{')?JSON.parse(raw):{},$=i=>document.getElementById(i);
+  // Static build: no embedded data, so load <page>.data.json (synchronous; the page scripts are not async).
+  if(!raw.startsWith('{')){const stem=(location.pathname.split('/').pop()||'index').replace(/\.html$/,'');Object.assign(D,HWS.sync(stem+'.data.json')||{})}
   const el=(tag,cls,text,parent)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;if(parent)parent.append(e);return e};
   const tile=(box,k,v)=>{const t=el('div','s-tile',undefined,box);el('div','k',k,t);el('div','v',v,t)};
   return{D,$,has,el,tile}},

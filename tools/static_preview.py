@@ -29,7 +29,12 @@ HEAD = (
     '<link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
 )
 # Pages whose data comes entirely from feeds fetched in the browser.
-PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile", "compare.html": "Compare", "records.html": "Records", "wind.html": "Wind", "graphs.html": "Graphs"}
+PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile", "compare.html": "Compare", "records.html": "Records", "wind.html": "Wind", "graphs.html": "Graphs",
+         "almanac.html": "Almanac", "forecast.html": "Forecast", "radar.html": "Radar", "webcam.html": "Webcam",
+         "news.html": "News", "reports.html": "Reports", "about.html": "About"}
+# Pages that load <page>.data.json (their embedded data in the live build), and templates shared between pages.
+DATA_PAGES = ("almanac.html", "forecast.html", "radar.html", "webcam.html", "news.html", "about.html")
+TEMPLATE_FOR = {"about.html": "info.html"}
 FEEDS = (
     "weather-live.json",
     "weather_rainfall_daily.json",
@@ -91,11 +96,33 @@ def derive_feeds(feeds: Path, out: Path) -> None:
     }))
 
 
+def derive_page_data(feeds: Path, out: Path) -> None:
+    """Write <page>.data.json for each data page.
+
+    The publisher writes these itself once the new release is installed; until then
+    the data is read from the embedded JSON of the already published page.
+    """
+    for name in DATA_PAGES:
+        target = out / (name[:-5] + ".data.json")
+        published = feeds / target.name
+        page = feeds / name
+        if published.exists():
+            shutil.copyfile(published, target)
+        elif page.exists():
+            match = re.search(r'<script type="application/json" id="data">(.*?)</script>', page.read_text(), re.S)
+            if match:
+                target.write_text(match.group(1).replace("<\\/", "</"))
+                continue
+            print(f"warning: no embedded data in {name}", file=sys.stderr)
+        else:
+            print(f"warning: no data for {name}", file=sys.stderr)
+
+
 def render(name: str, title: str, nav: str) -> str:
-    text = (TEMPLATES / name).read_text()
+    text = (TEMPLATES / TEMPLATE_FOR.get(name, name)).read_text()
     text = text.replace("__VERSION__", "static").replace("__NAV__", nav)
     # Empty embedded data: the page falls back to its feed fetches.
-    text = text.replace("__DATA__", '{"graphs":{"daily":[]}}', 1)
+    text = text.replace("__DATA__", "" if name in DATA_PAGES or name == "reports.html" else '{"graphs":{"daily":[]}}', 1)
     text = text.replace("</head>", HEAD, 1)
     return re.sub(r"<title>.*?</title>", f"<title>Harpenden Weather Station - {title}</title>", text, count=1, flags=re.S)
 
@@ -116,6 +143,7 @@ def build(out: Path, feeds: Path | None) -> None:
             else:
                 print(f"warning: feed {feed} not found in {feeds}", file=sys.stderr)
         derive_feeds(feeds, out)
+        derive_page_data(feeds, out)
 
 
 def main() -> None:

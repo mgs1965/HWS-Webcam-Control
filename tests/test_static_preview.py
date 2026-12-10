@@ -1,0 +1,22 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import static_preview  # noqa: E402
+
+
+def test_page_data_comes_from_published_feed_or_embedded_page(tmp_path):
+    feeds, out = tmp_path / "feeds", tmp_path / "out"
+    feeds.mkdir()
+    out.mkdir()
+    (feeds / "news.data.json").write_text('{"news":[1]}')
+    (feeds / "forecast.html").write_text(
+        '<script type="application/json" id="data">{"forecast":{"a":"<\\/b>"}}</script>'
+    )
+    static_preview.derive_page_data(feeds, out)
+    assert json.loads((out / "news.data.json").read_text()) == {"news": [1]}
+    assert json.loads((out / "forecast.data.json").read_text()) == {"forecast": {"a": "</b>"}}
+    assert not (out / "almanac.data.json").exists()

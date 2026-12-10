@@ -6,6 +6,7 @@
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const {D,$,has,el,tile}=HWS.page();
+if(!D.daily)D.daily=HWS.sync('weather_daily_series.json')||[];
 const F=(v,d,u,delta)=>HWS.fmt(v,d,u,delta),day=s=>new Date(s+'T12:00:00'),hm=s=>s?new Date(s).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'–';
 const days=(D.daily||[]).filter(d=>d.date),VIEWS=[['month','Day by day'],['year','Month by month'],['all','Year by year']];let view='month';
 const U={t:'°C',mm:'mm',mph:'mph',p:'mb'};

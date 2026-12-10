@@ -50,3 +50,7 @@ Goal: replace the 5-minute full-site build in `weathercam_dashboard/dashboard.py
 ## Rollback
 
 The current `weathercam-dashboard` build is untouched; disabling a static page means re-enabling its entry in the existing build. No database or collector change is required.
+
+## Remaining content pages (2026-12-10)
+
+Almanac, forecast, radar, webcam, news, reports and about/info now render from feeds in the preview. Mechanism: `HWS.page()` (and forecast and info, which parse their own data) load `<page>.data.json` with a synchronous request when no data is embedded. `dashboard.py` writes those files for `DATA_PAGES` and also `weather_daily_series.json` and `weather_records.json` (used by reports, compare and records); all are in the FTP upload list (`STATIC_FEEDS`). Until the new release is installed, `tools/static_preview.py` reads each page's data from the embedded JSON of the already published HTML. Left: health pages, and deployment (gated on the Pi catch-up and a release).

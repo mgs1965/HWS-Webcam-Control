@@ -299,7 +299,7 @@ def publish_with(ftp,host,user,pw,remote,desired):
   try:ftp.voidcmd('TYPE I');remote_size=ftp.size(KEOGRAM_NAME)
   except (ftplib.error_perm,ftplib.error_reply,AttributeError):remote_size=None
   if remote_size!=keogram.stat().st_size:atomic_send(keogram,KEOGRAM_NAME)
- for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json','weather_wind_rose.json','weather_graphs.json')+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
+ for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json')+STATIC_FEEDS+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
   local=OUT/name
   if local.is_file():atomic_send(local,name)
  if 'data.html' in {Path(n).name for n in remote_names()}:ftp.delete('data.html')
@@ -400,6 +400,9 @@ def health_navigation(name):
  views=''.join(f'<label class="health-tab" for="view-{key}">{label}</label>' for key,label in HEALTH_VIEWS)
  return '<nav id="viewNav" class="health-nav" aria-label="Health sections">'+views+'</nav>'
 SITE_EXTRAS=('share.png',)
+# Pages that also publish their data as <page>.data.json so a static copy of the page can load it.
+DATA_PAGES=('almanac.html','forecast.html','radar.html','webcam.html','news.html','about.html','station.html')
+STATIC_FEEDS=('weather_wind_rose.json','weather_graphs.json','weather_daily_series.json','weather_records.json')+tuple(p[:-5]+'.data.json' for p in DATA_PAGES)
 SITE_ASSETS=('site.css','site.js','favicon.svg','favicon.png','logo.svg','logo.png','banner.jpg')
 SITE_HEAD='<link rel="icon" href="favicon.png" type="image/png"><link rel="apple-touch-icon" href="logo.png"><link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
 SITE_FOOT='<footer id="hws-foot"><p class="hws-disclaimer">This information is provided by a private automatic weather station.<br>Though we strive to achieve accurate reporting for our own use, it is important that you DO NOT depend <br>on the data provided here for any purpose.</p><p class="hws-disclaimer">If you have found this site useful please visit the <a href="donate.html">donation page</a>.</p><p>&copy; 2026 Mark Sanders &nbsp; <a href="mailto:info@harpendenweatherstation.co.uk">Contact Me</a></p></footer>'
@@ -645,6 +648,7 @@ def generate(upload=False):
  def page(name,data,out=None):
   text=site_document(out or name,(Path(__file__).resolve().parent/'templates'/name).read_text())
   atomic(OUT/(out or name),text.replace('__DATA__',json.dumps(data,separators=(',',':')).replace('</','<\\/'),1))
+  if (out or name) in DATA_PAGES:atomic(OUT/((out or name)[:-5]+'.data.json'),json.dumps(data,separators=(',',':')))
  for asset in SITE_ASSETS:
   src=Path(__file__).resolve().parent/'templates'/asset;dest=OUT/asset;dest.parent.mkdir(parents=True,exist_ok=True)
   tmp_asset=dest.with_name(dest.name+'.tmp');tmp_asset.write_bytes(src.read_bytes());os.replace(tmp_asset,dest)
@@ -670,6 +674,7 @@ def generate(upload=False):
  page('radar.html',{'site':site})
  page('satellite.html',{'site':site,'satellite':True})
  page('compare.html',{'daily':daily})
+ atomic(OUT/'weather_daily_series.json',json.dumps(daily,separators=(',',':')))
  page('rainfall.html',{'graphs':{k:graphs.get(k) for k in ('24h','7d','month','daily')},'generated':now.isoformat()})
  page('wind.html',{'rose':rose,'weather':weather,'generated':now.isoformat()})
  atomic(OUT/'weather_wind_rose.json',json.dumps({'rose':rose,'weather':weather,'generated':now.isoformat()},separators=(',',':')))
@@ -679,7 +684,9 @@ def generate(upload=False):
   target='health.html#'+section
   redirect='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url='+target+'"><title>Health</title></head><body class="s-base"><div class="s-page"><header class="s-head"><h1>Health</h1><div class="s-nav muted">__NAV__</div></header><p>Health information has moved to <a href="'+target+'">the Health dashboard</a>.</p></div></body></html>'
   atomic(OUT/old_name,site_document(old_name,redirect))
- page('records.html',{'legacy':LEGACY_RECORDS,'records':records_data(daily,now),'year_records':(whistory or {}).get('year_records')})
+ records_feed={'legacy':LEGACY_RECORDS,'records':records_data(daily,now),'year_records':(whistory or {}).get('year_records')}
+ page('records.html',records_feed)
+ atomic(OUT/'weather_records.json',json.dumps(records_feed,separators=(',',':')))
  page('reports.html',{'daily':daily})
  page('almanac.html',{'sun_moon':payload['sun_moon'],'almanac':almanac_data(now),'weather':weather,'scene':scene})
  (OUT/'data.html').unlink(missing_ok=True)

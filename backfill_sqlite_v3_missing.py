@@ -106,8 +106,8 @@ CREATE TABLE IF NOT EXISTS hws_backfill_hour_attempt (
 
 
 def find_incomplete_hours(db, sensor_id, start, end, now, retry_after):
-    """Return hour starts in [start, end) with <60 observations, oldest first,
-    excluding hours attempted recently."""
+    """Return (hour start, rows present) for hours in [start, end) with <60
+    observations, oldest first, excluding hours attempted recently."""
     first_hour = (start // 3600) * 3600
     counts = dict(
         db.execute(
@@ -132,7 +132,7 @@ def find_incomplete_hours(db, sensor_id, start, end, now, retry_after):
     hour = first_hour
     while hour + 3600 <= end:
         if counts.get(hour, 0) < 60 and hour not in recent:
-            hours.append(hour)
+            hours.append((hour, counts.get(hour, 0)))
         hour += 3600
     return hours
 
@@ -203,9 +203,10 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
         ).fetchone():
             inactive.append((station, code))  # never written: nothing to back-fill into
             continue
-        for hour in find_incomplete_hours(db, sid, start, end, now, RETRY_AFTER_SECONDS):
-            work.append((hour, station, code, source_sensor, scale, sid, lo, hi, flags))
-    work.sort(key=lambda w: (w[0], w[1], w[2] not in CORE_SENSORS, w[2]))
+        for hour, present in find_incomplete_hours(db, sid, start, end, now, RETRY_AFTER_SECONDS):
+            work.append((hour, station, code, source_sensor, scale, sid, lo, hi, flags, present))
+    # Biggest gaps first; core sensors lead each station-hour so offline hours are cheap.
+    work.sort(key=lambda w: (w[9], w[0], w[1], w[2] not in CORE_SENSORS, w[2]))
     per_sensor = {}
     for w in work:
         per_sensor[(w[1], w[2])] = per_sensor.get((w[1], w[2]), 0) + 1
@@ -229,7 +230,7 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
     consecutive = 0
     offline = set()  # (station, hour) where the station's core sensor had no source data
     try:
-        for hour, station, code, source_sensor, scale, sid, lo, hi, flags in work[:budget]:
+        for hour, station, code, source_sensor, scale, sid, lo, hi, flags, _present in work[:budget]:
             if consecutive >= MAX_CONSECUTIVE_ERRORS:
                 log("Stopping: too many consecutive Meteobridge errors.")
                 break
@@ -293,6 +294,33 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
     return totals
 
 
+def probe(db, fetch, code, hour):
+    """Fetch one sensor-hour and compare it with the DB without writing."""
+    entry = next((c for c in CATALOGUE if c[2] == code), None)
+    if entry is None:
+        raise SystemExit(f"unknown sensor code {code}")
+    source_sensor, station, _code, scale, lo, hi, _flags = entry
+    sid = db.execute(
+        "SELECT id FROM sensor WHERE station_id=? AND code=?", (station, code)
+    ).fetchone()
+    if sid is None:
+        raise SystemExit("sensor missing from destination DB")
+    rows = mb.parse_minutes(fetch(source_sensor, hour), source_sensor, scale)
+    present = {
+        r[0] for r in db.execute(
+            "SELECT timestamp_utc FROM sensor_observation "
+            "WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<?",
+            (sid[0], hour, hour + 3600))
+    }
+    valid = [r for r in rows if not r["sentinel"] and hour <= r["ts"] < hour + 3600]
+    return {
+        "source_rows": len(rows),
+        "source_sentinels": sum(1 for r in rows if r["sentinel"]),
+        "db_rows": len(present),
+        "would_insert": sum(1 for r in valid if r["ts"] not in present),
+    }
+
+
 def finalise_days(days, today, finalise, log=print):
     """Re-run the daily/monthly finaliser for completed days that gained rows.
     Returns the number of failures."""
@@ -318,6 +346,8 @@ def main():
     p.add_argument("--only", action="append", help="limit to sensor code(s)")
     p.add_argument("--no-finalise", action="store_true",
                    help="do not re-finalise daily/monthly summaries for back-filled days")
+    p.add_argument("--probe", nargs=2, metavar=("CODE", "HOUR"),
+                   help="read-only: fetch one sensor-hour (HOUR like 2026-11-12T08:00 UTC) and report")
     p.add_argument("--lock", default=str(DEFAULT_LOCK))
     a = p.parse_args()
     if not 1 <= a.budget <= 2000 or not 1 <= a.delay <= 60:
@@ -339,10 +369,16 @@ def main():
     elif not exists:
         # Dry run must not alter the database schema.
         db.execute(ATTEMPT_DDL.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
-    url, authorization = mb.credentials() if a.commit else (None, None)
+    url, authorization = mb.credentials() if a.commit or a.probe else (None, None)
 
     def fetch(sensor, hour):
         return mb.fetch_hour(url, authorization, sensor, hour)
+
+    if a.probe:
+        hour = int(datetime.strptime(a.probe[1], "%Y-%m-%dT%H:%M")
+                   .replace(tzinfo=timezone.utc).timestamp()) // 3600 * 3600
+        print(probe(db, fetch, a.probe[0], hour))
+        return 0
 
     totals = run(db, fetch, time.sleep, int(time.time()), a.budget, a.delay,
                  a.commit, set(a.only) if a.only else None)

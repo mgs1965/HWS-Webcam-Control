@@ -117,6 +117,19 @@ class BackfillTests(unittest.TestCase):
         n = self.db.execute("SELECT COUNT(*) FROM hws_backfill_hour_attempt WHERE sensor_id=11").fetchone()[0]
         self.assertGreater(n, 0)
 
+    def test_biggest_gaps_first_and_probe_is_read_only(self):
+        # HOUR-1 is half full, HOUR is empty: the emptier hour is fetched first.
+        for m in range(30):
+            self.db.execute("INSERT INTO sensor_observation VALUES(?,10,1.0,1,1,NULL,NULL,1,NULL,0)",
+                            (HOUR - 3600 + m * 60,))
+        self.run_only({"th0temp"}, lambda s, h: "")
+        hours = [c[1] for c in self.calls]
+        self.assertLess(hours.index(HOUR), hours.index(HOUR - 3600))
+        before = self.count()
+        info = bf.probe(self.db, lambda s, h: page("th0temp", h, range(5)), "th0temp", HOUR)
+        self.assertEqual(info["would_insert"], 5)
+        self.assertEqual(self.count(), before)
+
     def test_never_written_sensor_is_skipped(self):
         t = self.run_only({"th11hum"}, lambda s, h: "")
         self.assertEqual(self.calls, [])

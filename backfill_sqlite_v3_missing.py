@@ -230,7 +230,9 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
     consecutive = 0
     offline = set()  # (station, hour) where the station's core sensor had no source data
     try:
-        for hour, station, code, source_sensor, scale, sid, lo, hi, flags, _present in work[:budget]:
+        for hour, station, code, source_sensor, scale, sid, lo, hi, flags, _present in work:
+            if totals["requests"] >= budget:
+                break
             if consecutive >= MAX_CONSECUTIVE_ERRORS:
                 log("Stopping: too many consecutive Meteobridge errors.")
                 break

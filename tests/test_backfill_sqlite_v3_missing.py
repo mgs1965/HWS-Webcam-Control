@@ -117,6 +117,14 @@ class BackfillTests(unittest.TestCase):
         n = self.db.execute("SELECT COUNT(*) FROM hws_backfill_hour_attempt WHERE sensor_id=11").fetchone()[0]
         self.assertGreater(n, 0)
 
+    def test_budget_counts_requests_not_skipped_offline_hours(self):
+        def fetch(sensor, hour):
+            self.calls.append((sensor, hour))
+            return ""
+        t = bf.run(self.db, fetch, lambda s: None, NOW, 2, 1, True,
+                   only={"th0temp", "th0hum"}, log=lambda *_: None)
+        self.assertEqual(t["requests"], 2)
+
     def test_biggest_gaps_first_and_probe_is_read_only(self):
         # HOUR-1 is half full, HOUR is empty: the emptier hour is fetched first.
         for m in range(30):

@@ -54,6 +54,25 @@ else
   done
 fi
 
+echo "== Unused scripts in $WEATHER to move to $HOLD"
+# Live files (weather_collector.py, dashboard.py, finaliser, QC, back-fill) are NOT listed.
+unused=(collector.py summaries.py dashboard.baseline.py
+        weather_collector.v3.3-baseline.py weather_collector_v3_3_base.py)
+moved=0
+for name in "${unused[@]}"; do
+  f=$WEATHER/$name
+  [[ -f $f ]] || continue
+  if grep -rqF -- "$name" "$SYSTEMD" --include='*.service' --include='*.timer' 2>/dev/null &&
+     grep -rEq -- "(^|[^_a-z])${name//./\\.}" "$SYSTEMD" --include='*.service' --include='*.timer' 2>/dev/null; then
+    echo "skip $name (referenced by a systemd unit)"
+    continue
+  fi
+  ((moved)) || run sudo mkdir -p "$HOLD"
+  moved=1
+  run sudo mv -- "$f" "$HOLD/"
+done
+((moved)) || echo "none found"
+
 if ((APPLY)); then
   run sudo systemctl daemon-reload
   echo "== Remaining hws/weathercam timers"

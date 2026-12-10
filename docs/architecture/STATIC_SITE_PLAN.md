@@ -1,0 +1,48 @@
+# Static site plan (draft)
+
+Goal: replace the 5-minute full-site build in `weathercam_dashboard/dashboard.py` with static HTML/JS that reads small JSON feeds in the browser. The existing publisher stays running as the fallback until each page is proven.
+
+## Where things stand
+
+- `sqlite-weather-publisher` (every 60 s) already writes the feeds below to `/mnt/weathercam/logs/`.
+- `weathercam-dashboard` (every 5 min) renders ~25 templates, injecting a JSON blob at `__DATA__` and the menu at `__NAV__`, then FTP-uploads the result.
+- Only 4 feeds are fetched by pages today (`weather-live.json`, `weather_rainfall_daily/minute.json`, `weather_stations_compare.json`). Every other page depends on its `__DATA__` blob.
+- **Proven:** `rainfall.html` renders completely (tiles, charts, year table, wettest days) from feeds alone. Build it with `tools/static_preview.py --feeds <dir> --serve`.
+
+## Feeds (publisher, 60 s unless noted)
+
+| Feed | Size | Used for |
+|---|---|---|
+| `weather-live.json`, `weather_live.json` | 1 KB | current conditions |
+| `weather-stations.json`, `weather_stations_compare.json` | 2 / 89 KB | per-station and comparison |
+| `weather_station_minute.json`, `weather_station_series.json`, `weather_station_history.json` | 29 / 221 / 29 KB | live and short-term charts |
+| `weather_rainfall_minute/today/daily.json` | 64 / 51 / 740 KB | rainfall page |
+| `weather_daily_history.json`, `weather_station_daily_log.json` | 1.5 MB / 242 KB | graphs, records |
+| `weather_qc_status.json` (daily, 00:20) | <1 KB | health |
+
+`weather_daily_history.json` (1.5 MB) is the one to watch: fetch it only on pages that need it and serve it gzipped.
+
+## Page order
+
+1. **rainfall** – done in prototype; deploy first.
+2. **console / weather34 / mobile** – need only `weather-live.json` and the minute/series feeds; add a small `weather_forecast.json` or call the forecast source from the browser.
+3. **graphs, wind, records, compare** – need the history feeds; compare already fetches one.
+4. **almanac, forecast, radar, webcam, news, reports, info pages** – need new small feeds (sun/moon is deterministic and can be computed client-side; news/reports from a single `site.json`).
+5. **health pages** – last, they read Pi and webcam state that has no feed yet.
+
+## Work per page
+
+1. Move the `__DATA__` fields it uses into a feed (or a new `*.json` written by the publisher).
+2. Change the page to fetch that feed and re-poll at the feed's refresh rate.
+3. Preview locally with `tools/static_preview.py`, compare with the live page.
+4. Upload the static page alongside the existing one under the same file name only after the check; keep the old build for rollback.
+
+## Gates before deploy
+
+- Back-fill catch-up finished, timer enabled and healthy.
+- Legacy cleanup applied.
+- 8-day counter-history retention verified (12–13 Dec).
+
+## Rollback
+
+The current `weathercam-dashboard` build is untouched; disabling a static page means re-enabling its entry in the existing build. No database or collector change is required.

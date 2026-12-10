@@ -5,7 +5,7 @@ The catch-up (`backfill_sqlite_v3_missing.py --commit --budget 2000`) runs in a 
 1. **Confirm it finished.** `ssh pi 'pgrep -af backfill_sqlite_v3_missing'` returns nothing, the `TOTAL` line shows `errors=0`, the status file exists, and `systemctl --failed` is empty.
 2. **Check the database.** `sqlite3 -readonly /mnt/weathercam/data/harpenden_weather.db 'PRAGMA integrity_check'` returns `ok`.
 3. **Install the release.** Run the installer from the release zip (see `DEPLOYMENT.md`). This publishes the new feeds (`weather_graphs.json`, `weather_wind_rose.json`, `weather_daily_series.json`, `weather_records.json`, `<page>.data.json`).
-4. **Enable the back-fill timer.**
+4. **Enable the back-fill timer** (only on V.12 or later: V.10 and V.11 re-finalise days with NULL rain and wipe `daily_summary.rain_mm`).
    ```
    sudo sh -c 'echo HWS_BACKFILL=1 >> /etc/weathercam/dashboard.env'
    sudo systemctl enable --now weathercam-backfill.timer

@@ -48,5 +48,26 @@ class CompletenessTests(unittest.TestCase):
         self.assertTrue(self.summary(1000)["quality_flags"] & fin.PARTIAL_OBSERVATION)
 
 
+    def test_refinalise_without_rain_source_keeps_existing_daily_rain(self):
+        db, cat = self.build(1440)
+        db.executescript(
+            """
+            CREATE TABLE daily_summary(day TEXT PRIMARY KEY, temperature_min REAL, temperature_max REAL,
+              temperature_mean REAL, humidity_mean REAL, dew_point_mean REAL, pressure_min REAL,
+              pressure_max REAL, pressure_mean REAL, rain_mm REAL, wind_gust_max_mph REAL,
+              solar_max_wm2 REAL, uv_max REAL, ground_temperature_min REAL, ground_temperature_max REAL,
+              ground_temperature_mean REAL, observation_count INT, expected_observation_count INT,
+              completeness_pct REAL, quality_flags INT);
+            """
+        )
+        summary = fin.build_daily_summary(db, cat, DAY, 95.0)
+        self.assertIsNone(summary["rain_mm"])
+        summary["rain_mm"] = 3.2
+        fin.upsert_daily_summary(db, summary)
+        summary["rain_mm"] = None
+        fin.upsert_daily_summary(db, summary)
+        self.assertEqual(db.execute("SELECT rain_mm FROM daily_summary").fetchone()[0], 3.2)
+
+
 if __name__ == "__main__":
     unittest.main()

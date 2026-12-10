@@ -735,7 +735,7 @@ def upsert_daily_summary(connection, summary):
             pressure_min=excluded.pressure_min,
             pressure_max=excluded.pressure_max,
             pressure_mean=excluded.pressure_mean,
-            rain_mm=excluded.rain_mm,
+            rain_mm=COALESCE(excluded.rain_mm, daily_summary.rain_mm),
             wind_gust_max_mph=excluded.wind_gust_max_mph,
             solar_max_wm2=excluded.solar_max_wm2,
             uv_max=excluded.uv_max,

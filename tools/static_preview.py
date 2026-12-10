@@ -122,6 +122,20 @@ def derive_page_data(feeds: Path, out: Path) -> None:
             print(f"warning: no data for {name}", file=sys.stderr)
 
 
+def derive_graphs_feed(feeds: Path, out: Path) -> None:
+    """weather_graphs.json is published by the live build; otherwise lift it from the published graphs page."""
+    target = out / "weather_graphs.json"
+    if (feeds / target.name).exists():
+        shutil.copyfile(feeds / target.name, target)
+        return
+    page = feeds / "graphs.html"
+    match = page.exists() and re.search(r'<script type="application/json" id="graph-data">(.*?)</script>', page.read_text(), re.S)
+    if match:
+        target.write_text(match.group(1).replace("<\\/", "</"))
+    else:
+        print("warning: no graphs data found", file=sys.stderr)
+
+
 def derive_health_data(feeds: Path, out: Path) -> None:
     """dashboard-data.json is published by the live build; otherwise lift it from the published health page."""
     target = out / "dashboard-data.json"
@@ -164,6 +178,7 @@ def build(out: Path, feeds: Path | None) -> None:
         derive_feeds(feeds, out)
         derive_page_data(feeds, out)
         derive_health_data(feeds, out)
+        derive_graphs_feed(feeds, out)
 
 
 def main() -> None:

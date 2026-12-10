@@ -138,6 +138,16 @@ class BackfillTests(unittest.TestCase):
         n = self.db.execute("SELECT COUNT(*) FROM hws_backfill_hour_attempt WHERE sensor_id=11").fetchone()[0]
         self.assertGreater(n, 0)
 
+    def test_progress_is_logged_every_n_requests(self):
+        lines = []
+        bf.PROGRESS_EVERY = 1
+        try:
+            bf.run(self.db, lambda s, h: page("th0temp", h, range(60)), lambda s: None, NOW, 2, 1, True,
+                   only={"th0temp"}, log=lines.append)
+        finally:
+            bf.PROGRESS_EVERY = 25
+        self.assertEqual([l for l in lines if l.startswith("PROGRESS")][0][:21], "PROGRESS requests=1/2")
+
     def test_budget_counts_requests_not_skipped_offline_hours(self):
         def fetch(sensor, hour):
             self.calls.append((sensor, hour))

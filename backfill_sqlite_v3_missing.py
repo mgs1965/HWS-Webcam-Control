@@ -41,6 +41,7 @@ EVENT_SPARSE_SENSORS = {"lgt2!0dist", "lgt2!0energy", "lgt2!0total"}
 RETRY_AFTER_SECONDS = 3 * 86400
 DEFAULT_BUDGET = 400
 MAX_CONSECUTIVE_ERRORS = 5
+PROGRESS_EVERY = 25
 DEFAULT_STATUS = Path("/mnt/weathercam/logs/weather_backfill_status.json")
 DEFAULT_LOCK = Path("/mnt/weathercam/meteobridge-analysis/sqlite-v3-backfill.lock")
 SOURCE_CODE = "METEOBRIDGE_LIVE_RECOVERY"
@@ -289,6 +290,9 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
             db.commit()
             totals["inserted"] += inserted
             totals["conflicts"] += conflicts
+            if totals["requests"] % PROGRESS_EVERY == 0:
+                log(f"PROGRESS requests={totals['requests']}/{min(budget, len(work))} "
+                    f"inserted={totals['inserted']} errors={totals['errors']}")
             sleep(delay)
     finally:
         if batch_id is not None:

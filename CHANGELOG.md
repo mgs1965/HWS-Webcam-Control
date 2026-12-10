@@ -1,3 +1,6 @@
+#### V2026.12.10.05
+- Archived the one-off Weather Display import tools
+
 #### V2026.12.10.04
 - Repository clean-up: retired recovery framework moved to archive/, junk and backup files removed, CI simplified
 

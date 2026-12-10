@@ -1,3 +1,6 @@
+#### V2026.12.10.12
+- Fix finaliser wiping daily rain on re-finalise; back-fill progress logging and real attempt stamps; static pages and data feeds
+
 #### V2026.12.10.11
 - Docs and tooling: soil/greenhouse sensor mapping, completeness_pct definition, static-site plan, rainfall static preview tool, Pi legacy cleanup script (not run automatically)
 

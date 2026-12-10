@@ -180,7 +180,9 @@ def backfill_hour(db, sensor_id, rows, hour, batch_id, lo=-1e300, hi=1e300, flag
     return inserted, conflicts, days
 
 
-def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
+def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, clock=None):
+    # Attempts are stamped with the real time of each request (clock), so long runs can be monitored live.
+    clock = clock or (lambda: now)
     start = now - LOOKBACK_DAYS * 86400
     end = ((now - SAFE_LAG_SECONDS) // 3600) * 3600
 
@@ -247,7 +249,7 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
             if (station, hour) in offline:
                 db.execute(
                     "INSERT OR REPLACE INTO hws_backfill_hour_attempt VALUES(?,?,?,0)",
-                    (sid, hour, now),
+                    (sid, hour, int(clock())),
                 )
                 db.commit()
                 continue
@@ -285,7 +287,7 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
             affected_days |= days
             db.execute(
                 "INSERT OR REPLACE INTO hws_backfill_hour_attempt VALUES(?,?,?,?)",
-                (sid, hour, now, inserted),
+                (sid, hour, int(clock()), inserted),
             )
             db.commit()
             totals["inserted"] += inserted
@@ -422,7 +424,7 @@ def main():
         return 0
 
     totals = run(db, fetch, time.sleep, int(time.time()), a.budget, a.delay,
-                 a.commit, set(a.only) if a.only else None)
+                 a.commit, set(a.only) if a.only else None, clock=time.time)
     db.close()
 
     failures = 0

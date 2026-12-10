@@ -32,6 +32,10 @@ class BackfillTests(unittest.TestCase):
               import_batch_id, quality_flags, PRIMARY KEY(timestamp_utc, sensor_id));
             INSERT INTO source_system VALUES(1,'METEOBRIDGE_LIVE_RECOVERY');
             INSERT INTO sensor VALUES(10,0,'th0temp');
+            INSERT INTO sensor VALUES(11,0,'th0hum');
+            INSERT INTO sensor VALUES(12,0,'th11hum');
+            INSERT INTO sensor_observation VALUES(1,10,0,0,0,NULL,NULL,1,NULL,0),(2,10,0,0,0,NULL,NULL,1,NULL,0),
+              (1,11,0,0,0,NULL,NULL,1,NULL,0),(2,11,0,0,0,NULL,NULL,1,NULL,0),(1,12,0,0,0,NULL,NULL,1,NULL,0);
             """
         )
         self.db.execute(bf.ATTEMPT_DDL)
@@ -45,7 +49,7 @@ class BackfillTests(unittest.TestCase):
                       only={"th0temp"}, log=lambda *_: None)
 
     def count(self):
-        return self.db.execute("SELECT COUNT(*) FROM sensor_observation").fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM sensor_observation WHERE timestamp_utc>2").fetchone()[0]
 
     def test_inserts_only_missing_minutes_and_never_overwrites(self):
         self.db.execute("INSERT INTO sensor_observation VALUES(?,10,99.0,99,99,NULL,NULL,1,NULL,0)", (HOUR,))
@@ -98,6 +102,25 @@ class BackfillTests(unittest.TestCase):
             log=lambda *_: None)
         self.assertEqual(done, ["2026-01-01", "2026-01-02"])
         self.assertEqual(failures, 1)
+
+    def run_only(self, only, pages):
+        def fetch(sensor, hour):
+            self.calls.append((sensor, hour))
+            return pages(sensor, hour)
+        return bf.run(self.db, fetch, lambda s: None, NOW, 1000, 1, True,
+                      only=only, log=lambda *_: None)
+
+    def test_offline_station_hour_costs_one_request_and_is_not_retried(self):
+        t = self.run_only({"th0temp", "th0hum"}, lambda s, h: "")
+        self.assertEqual({c[0] for c in self.calls}, {"th0temp"})
+        self.assertEqual(t["requests"], len(self.calls))
+        n = self.db.execute("SELECT COUNT(*) FROM hws_backfill_hour_attempt WHERE sensor_id=11").fetchone()[0]
+        self.assertGreater(n, 0)
+
+    def test_never_written_sensor_is_skipped(self):
+        t = self.run_only({"th11hum"}, lambda s, h: "")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(t["hours_needed"], 0)
 
     def test_out_of_range_values_rejected(self):
         t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")

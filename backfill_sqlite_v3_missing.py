@@ -31,6 +31,9 @@ import recover_live_meteobridge_minutes_v2 as mb
 
 LOOKBACK_DAYS = 30
 SAFE_LAG_SECONDS = 3 * 3600
+# Per-station temperature sensors, fetched first: if Meteobridge has no data for
+# one of them in an hour, the station was offline and its other sensors are skipped.
+CORE_SENSORS = {"th0temp", "th1!0temp", "th2!0temp"}
 RETRY_AFTER_SECONDS = 3 * 86400
 DEFAULT_BUDGET = 400
 MAX_CONSECUTIVE_ERRORS = 5
@@ -187,6 +190,7 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
 
     work = []
     skipped = []
+    inactive = []
     for source_sensor, station, code, scale, lo, hi, flags in CATALOGUE:
         if only and code not in only:
             continue
@@ -194,16 +198,28 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
         if sid is None:
             skipped.append((station, code))
             continue
+        if not db.execute(
+            "SELECT 1 FROM sensor_observation WHERE sensor_id=? LIMIT 1 OFFSET 1", (sid,)
+        ).fetchone():
+            inactive.append((station, code))  # never written: nothing to back-fill into
+            continue
         for hour in find_incomplete_hours(db, sid, start, end, now, RETRY_AFTER_SECONDS):
             work.append((hour, station, code, source_sensor, scale, sid, lo, hi, flags))
-    work.sort()
+    work.sort(key=lambda w: (w[0], w[1], w[2] not in CORE_SENSORS, w[2]))
+    per_sensor = {}
+    for w in work:
+        per_sensor[(w[1], w[2])] = per_sensor.get((w[1], w[2]), 0) + 1
 
     affected_days = set()
     totals = {"hours_needed": len(work), "requests": 0, "inserted": 0,
               "conflicts": 0, "errors": 0, "skipped_sensors": len(skipped)}
     for station, code in skipped:
         log(f"WARNING: destination sensor missing station={station} code={code}")
+    for station, code in inactive:
+        log(f"Skipping inactive sensor (no history in DB) station={station} {code}")
     log(f"Incomplete sensor-hours: {len(work)}; budget {budget}")
+    for (station, code), n in sorted(per_sensor.items()):
+        log(f"  station={station} {code}: {n} incomplete hours")
 
     if not commit:
         log("DRY RUN: no requests made, no changes written.")
@@ -211,11 +227,19 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
 
     batch_id = None
     consecutive = 0
+    offline = set()  # (station, hour) where the station's core sensor had no source data
     try:
         for hour, station, code, source_sensor, scale, sid, lo, hi, flags in work[:budget]:
             if consecutive >= MAX_CONSECUTIVE_ERRORS:
                 log("Stopping: too many consecutive Meteobridge errors.")
                 break
+            if (station, hour) in offline:
+                db.execute(
+                    "INSERT OR REPLACE INTO hws_backfill_hour_attempt VALUES(?,?,?,0)",
+                    (sid, hour, now),
+                )
+                db.commit()
+                continue
             totals["requests"] += 1
             try:
                 text = fetch(source_sensor, hour)
@@ -240,6 +264,8 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
                      datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                      "Automatic Meteobridge gap backfill"),
                 ).lastrowid
+            if code in CORE_SENSORS and not any(not r["sentinel"] for r in rows):
+                offline.add((station, hour))
             inserted, conflicts, days = backfill_hour(db, sid, rows, hour, batch_id, lo, hi, flags)
             affected_days |= days
             db.execute(

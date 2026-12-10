@@ -63,7 +63,12 @@ sudo install -m 0644 "$DEST/systemd/weathercam-daily-summary.service" /etc/syste
 sudo install -m 0644 "$DEST/systemd/weathercam-daily-summary.timer" /etc/systemd/system/weathercam-daily-summary.timer
 sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.service" /etc/systemd/system/weathercam-weather-qc.service
 sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.timer" /etc/systemd/system/weathercam-weather-qc.timer
+sudo install -m 0644 "$DEST/systemd/weathercam-backfill.service" /etc/systemd/system/weathercam-backfill.service
+sudo install -m 0644 "$DEST/systemd/weathercam-backfill.timer" /etc/systemd/system/weathercam-backfill.timer
 sudo mkdir -p /mnt/weathercam/weather
+for script in backfill_sqlite_v3_missing.py recover_live_meteobridge_minutes_v2.py; do
+  sudo install -m 0644 "$DEST/$script" "/mnt/weathercam/weather/$script"
+done
 for script in weather_qc.py finalise_daily_summary.py; do
   sudo install -m 0644 "$DEST/meteobridge/tools/$script" "/mnt/weathercam/weather/$script"
 done
@@ -105,6 +110,11 @@ if sudo grep -Eq '^HWS_DIGEST=1$' /etc/weathercam/dashboard.env; then
   sudo systemctl enable --now weathercam-digest.timer
 else
   echo "Weekly digest not enabled: add HWS_DIGEST=1 to /etc/weathercam/dashboard.env, then run: sudo systemctl enable --now weathercam-digest.timer"
+fi
+if sudo grep -Eq '^HWS_BACKFILL=1$' /etc/weathercam/dashboard.env; then
+  sudo systemctl enable --now weathercam-backfill.timer
+else
+  echo "Meteobridge gap back-fill not enabled: add HWS_BACKFILL=1 to /etc/weathercam/dashboard.env after a dry run, then run: sudo systemctl enable --now weathercam-backfill.timer"
 fi
 sudo -u mgs /usr/bin/python3 "$BASE/current/weathercam_dashboard/dashboard.py" --import-news-archive
 sudo -u mgs /usr/bin/python3 "$BASE/current/weathercam_dashboard/dashboard.py"

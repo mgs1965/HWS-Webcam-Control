@@ -1,3 +1,6 @@
+#### V2026.12.10.08
+- Back-fill fetches biggest gaps first and adds a read-only --probe diagnostic
+
 #### V2026.12.10.07
 - Back-fill: skips sensors with no history, spends one request per offline station-hour, lists incomplete hours per sensor in the dry run
 

@@ -13,7 +13,10 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:cen
 <div class="tabs" role="tablist" id="tabs"></div><select class="s-btn" id="stnmode" aria-label="Stations view" hidden><option value="values">Stations overlaid</option><option value="diff">Difference vs Davis</option></select><select class="s-btn" id="year" aria-label="Year" hidden></select><div class="muted" id="note" style="margin-bottom:8px"></div><div class="grid" id="grid"></div></div>
 <script type="application/json" id="graph-data">__DATA__</script>
 <script>
-const raw=document.getElementById('graph-data').textContent.trim(),D=raw.startsWith('{')?JSON.parse(raw):{},G=D.graphs||{},PIG=D.pi||{};let rainTodaySeries=[];
+const raw=document.getElementById('graph-data').textContent.trim(),D=raw.startsWith('{')?JSON.parse(raw):{};
+// Static build: no embedded data, so load the feed. Synchronous on purpose: the rest of the script and its globals are not async.
+if(!(D.graphs&&D.graphs['24h'])&&location.protocol!=='file:'){try{const x=new XMLHttpRequest();x.open('GET','weather_graphs.json?ts='+Date.now(),false);x.send();if(x.status===200)Object.assign(D,JSON.parse(x.responseText))}catch(e){}}
+const G=D.graphs||{},PIG=D.pi||{};let rainTodaySeries=[];
 const has=v=>v!==null&&v!==undefined&&isFinite(Number(v)),NS='http://www.w3.org/2000/svg';
 const PERIODS=[['24h','24h'],['7d','7d'],['month','Current month'],['day','Daily by year'],['year','Monthly by year']];
 const CHARTS=[['Indoor temperature','°C',[['indoor_temperature_c','#b69cff']],1],['Temperature','°C',[['temperature_c','#ffd166'],['dew_point_c','#4ea9ff']],1],['Humidity','%',[['humidity_percent','#4ea9ff']],0],['Pressure','mb',[['pressure_hpa','#c9d1d9']],1],['Wind','mph',[['wind_speed_mph','#7bdff2'],['wind_gust_mph','#ff9f43']],0],['Rain','mm/h',[['rain_rate_mm_h','#4ea9ff']],1],['Rain today','mm',[['rain_today_mm','#4ea9ff']],1],['Solar radiation','W/m²',[['solar_radiation_wm2','#ff9f43']],0],['Ground temperature','°C',[['ground_temperature_c','#90be6d']],1],['Greenhouse soil wetness','cbar',[['soil_wetness_cbar','#43aa8b']],0],['Greenhouse soil temperature','°C',[['soil_temperature_c','#f8961e']],1],['Greenhouse temperature','°C',[['greenhouse_temperature_c','#ff9b85']],1]];

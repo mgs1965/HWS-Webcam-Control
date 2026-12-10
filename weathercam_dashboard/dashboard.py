@@ -299,7 +299,7 @@ def publish_with(ftp,host,user,pw,remote,desired):
   try:ftp.voidcmd('TYPE I');remote_size=ftp.size(KEOGRAM_NAME)
   except (ftplib.error_perm,ftplib.error_reply,AttributeError):remote_size=None
   if remote_size!=keogram.stat().st_size:atomic_send(keogram,KEOGRAM_NAME)
- for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json')+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
+ for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json','weather_wind_rose.json','weather_graphs.json')+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
   local=OUT/name
   if local.is_file():atomic_send(local,name)
  if 'data.html' in {Path(n).name for n in remote_names()}:ftp.delete('data.html')
@@ -652,7 +652,9 @@ def generate(upload=False):
  media=os.getenv('DASHBOARD_MEDIA_BASE','').strip();media=media+('/' if media and not media.endswith('/') else '')
  page('console.html',{k:payload.get(k) for k in ('weather','weather_series','weather_history','wind_rose','sun_moon','config')})
  page('weather34.html',{})
- page('graphs.html',{'graphs':graphs,'pi':pi_graphs(chart_series),'generated':now.isoformat()})
+ graph_feed={'graphs':graphs,'pi':pi_graphs(chart_series),'generated':now.isoformat()}
+ page('graphs.html',graph_feed)
+ atomic(OUT/'weather_graphs.json',json.dumps(graph_feed,separators=(',',':')))
  page('forecast.html',{'forecast':forecast})
  page('mobile.html',{'weather':weather,'forecast':forecast})
  for kind in ('about','station'):page('info.html',{'kind':kind,'site':site,'weather':weather},kind+'.html')
@@ -670,6 +672,7 @@ def generate(upload=False):
  page('compare.html',{'daily':daily})
  page('rainfall.html',{'graphs':{k:graphs.get(k) for k in ('24h','7d','month','daily')},'generated':now.isoformat()})
  page('wind.html',{'rose':rose,'weather':weather,'generated':now.isoformat()})
+ atomic(OUT/'weather_wind_rose.json',json.dumps({'rose':rose,'weather':weather,'generated':now.isoformat()},separators=(',',':')))
  page('news.html',{'news':news})
  page('donate.html',{'paypal_button':os.environ.get('DASHBOARD_PAYPAL_BUTTON_ID','EX92D2ZBL7V3Y')})
  for old_name,section in HEALTH_REDIRECTS.items():

@@ -29,7 +29,7 @@ HEAD = (
     '<link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
 )
 # Pages whose data comes entirely from feeds fetched in the browser.
-PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile", "compare.html": "Compare", "records.html": "Records"}
+PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile", "compare.html": "Compare", "records.html": "Records", "wind.html": "Wind", "graphs.html": "Graphs"}
 FEEDS = (
     "weather-live.json",
     "weather_rainfall_daily.json",
@@ -37,6 +37,8 @@ FEEDS = (
     "weather_rainfall_today.json",
     "weather_stations_compare.json",
     "dashboard_forecast.json",
+    "weather_wind_rose.json",
+    "weather_graphs.json",
 )
 
 
@@ -48,7 +50,7 @@ def _dashboard_records():
     """
     pkg = ROOT / "weathercam_dashboard"
     ns: dict = {"num": _num}
-    for filename, names in (("forecast.py", {"records_data"}), ("extras.py", {"LEGACY_RECORDS"})):
+    for filename, names in (("forecast.py", {"records_data", "PLAUSIBLE"}), ("extras.py", {"LEGACY_RECORDS"})):
         tree = ast.parse((pkg / filename).read_text())
         keep = [
             n for n in tree.body

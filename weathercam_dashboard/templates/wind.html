@@ -7,7 +7,7 @@
 <div class="s-card"><h2 id="rt">Wind rose</h2><div id="rose" style="max-width:420px;margin:auto"></div><p class="muted" id="rn"></p><div id="key" class="muted"></div></div>
 <script type="application/json" id="data">__DATA__</script>
 <script>
-const {D,$,has,el,tile}=HWS.page();
+const {D,$,has,el,tile}=HWS.page();(async()=>{if(!D.rose&&location.protocol!=='file:'){try{Object.assign(D,await(await fetch('weather_wind_rose.json?ts='+Date.now(),{cache:'no-store'})).json())}catch(e){}}
 const F=(v,d,u,delta)=>HWS.fmt(v,d,u,delta),NS='http://www.w3.org/2000/svg';
 
 const W=D.weather||{},R=D.rose||{},T=$('tiles'),COL=['#4ea9ff','#4bd66a','#ffd166','#ff6075'],LAB=['0.5–5','5–10','10–20','20+'];
@@ -22,4 +22,4 @@ function draw(k){const r=R[k],b=$('rose');b.textContent='';for(const t of $('tab
  $('key').innerHTML=LAB.map((l,i)=>'<span style="color:'+COL[i]+'">&#9632;</span> '+l+' mph').join(' &nbsp; ')}
 for(const[k,l]of[['24h','24h'],['7d','7d'],['month','Month']]){const a=el('button','s-btn',l,$('tabs'));a.dataset.range=k;a.onclick=()=>draw(k)}
 draw(R['24h']?'24h':R['7d']?'7d':'month');
-</script></div></body></html>
+})();</script></div></body></html>

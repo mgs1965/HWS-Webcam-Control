@@ -51,7 +51,7 @@ assert "'coverage':chart_coverage" in dashboard
 assert "'timelapse':timelapse," in dashboard
 assert 'def recommended_checks' in (root / 'weathercam_dashboard/recommendations.py').read_text(encoding='utf-8')
 assert template.count('__DATA__') == 1
-assert "dataText.startsWith('{')?JSON.parse(dataText):{}" in template
+assert "dataText.startsWith('{')?JSON.parse(dataText):(()=>{" in template
 assert "D.series?.[period]?.[key]" in template
 assert "template.replace('__DATA__'" in dashboard
 assert "template.count('__DATA__') != 1:raise RuntimeError" in dashboard

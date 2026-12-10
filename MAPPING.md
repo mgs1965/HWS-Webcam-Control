@@ -190,9 +190,11 @@ Confirmed additional sensor identities include:
 | Meteobridge sensor | Physical sensor |
 |---|---|
 | t3temp | Outside ground-level temperature |
+| th10temp | Soil temperature |
+| th10hum | Soil wetness (cbar, range 0-200) |
 | th11temp | Greenhouse temperature |
 
-The Davis installation also includes soil temperature and soil wetness instrumentation.
+The greenhouse/soil station is a four-channel unit with two temperature sensors and one soil moisture sensor attached. The unused channels (`th11hum`, `th12temp`, `th12hum`, `th13temp`, `th13hum`) hold no data.
 
 Historical Weather Display/controller channel numbers must not automatically be treated as permanent physical sensor identities. Sensors were moved between controller channels over time because of sensor/controller issues.
 

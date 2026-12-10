@@ -1,0 +1,203 @@
+STAGE 8 - SINGLE UNPRIVILEGED A-D VERIFICATION SCOPE
+Status: PREPARED FOR REVIEW; NOT APPROVED OR EXECUTED
+Host: existing Linux system; never substitute a Mac's state
+Purpose: evidence for inert H2 diagnostic readiness, NOT recovery
+
+APPROVAL BOUNDARY
+
+One approval of this complete scope would allow implementation, guarded
+offline validation and one bounded read-only Linux verification phase.
+No live checks are approved merely by preparing or transferring this file.
+No intermediate approval requests are needed within an approved scope.
+Any required extension is NOT performed: report UNKNOWN and stop that
+branch. Do not keep adding partial probes to make the result look ready.
+
+The current consolidated review checks local evidence, not live settings.
+CONFIRMED text in a checklist/result is an assertion, not proof that its
+underlying verification happened. Do not alter user-entered assertions
+or fill missing references/timestamps on the user's behalf.
+
+READ-ONLY INPUTS
+
+1. Reuse the current repository's readiness packet, source fingerprints,
+   exact launch JSON and existing H1/H2/M1 evidence. Do not rerun consumed
+   H1/M1 drivers, run H2 or modify any of their bindings/receipts.
+
+2. Check metadata for these fixed tools and their lexical/resolved
+   ancestors: /usr/bin/python3, /usr/bin/busctl, /usr/bin/systemd-run,
+   /usr/bin/dpkg-query and /usr/bin/sleep.
+   At most three reference helpers:
+     /usr/bin/busctl --version
+     /usr/bin/systemd-run --version
+     /usr/bin/dpkg-query --show --showformat='${binary:Package} ${Version} ${source:Package} ${source:Version}\n' systemd libsystemd0 coreutils python3-minimal
+   These are version/package-metadata reads, not weather database access.
+   No package installation, apt update, shell evaluation or escalation.
+
+3. Fixed local reference files, if readable:
+   /usr/share/man/man1/busctl.1.gz
+   /usr/share/man/man1/systemd-run.1.gz
+   /usr/share/man/man5/systemd.unit.5.gz
+   /usr/share/man/man5/systemd.service.5.gz
+   /usr/share/man/man5/systemd.exec.5.gz
+   /usr/share/man/man5/systemd.resource-control.5.gz
+   /usr/share/man/man5/systemd-system.conf.5.gz
+   /usr/share/doc/systemd/changelog.Debian.gz
+   Bounded decompression: at most 1 MiB per reference, 4 MiB total.
+
+4. Configuration candidates under exactly:
+   /etc/systemd, /run/systemd, /usr/local/lib/systemd,
+   /usr/lib/systemd and /lib/systemd:
+     system.conf
+     system.conf.d/*.conf (immediate directory entries only)
+   Also use only the 13 standard unit lookup paths already recorded by
+   M1. A fresh UnitPath reply outside that allowlist leaves A UNKNOWN;
+   never traverse an unexpected returned path.
+
+   Under each approved unit lookup root, inspect only the exact H2
+   target file; service.d/*.conf; applicable dash-prefix/exact-name
+   .service.d/*.conf; and immediate entries in the exact target's
+   .wants, .requires and .upholds directories.
+   Exact target:
+   hws-stage8-reconcile-fd9b066f-de7e-4c41-aef7-4fada7d73ee5.service
+   Dash prefixes are formed only by truncating this stem immediately
+   after each literal hyphen and appending .service.d.
+
+   Never follow a configuration/dependency symlink. Record only its
+   presence and stop the affected review branch as UNKNOWN. The only
+   permitted directory alias is a root-owned /lib -> usr/lib or
+   /lib -> /usr/lib. Treat /dev/null masks as metadata, not content.
+   Require root ownership and no group/world-writable trusted ancestors.
+   Permission denial is UNKNOWN, not permission to use root or sudo.
+   Limits: 64 configuration files, 64 KiB/file, 1 MiB content total;
+   1,024 enumerated entries total, no recursive directory traversal.
+   Do not read the reserved unit's file contents if a collision exists.
+
+   Configuration values stay in memory only. Persist no raw text,
+   environment/credential values, arbitrary paths or dependency names.
+   Do not invent an INI parser to claim systemd's effective semantics.
+   Unsupported resets, includes/specifiers or precedence remain UNKNOWN.
+
+5. At most two bounded /proc/sys/kernel/random/boot_id reads.
+   At most one bounded /proc/1/mountinfo read (256 KiB) for the manager's
+   mount namespace. Retain only whether mount ancestry for /tmp and
+   /var/tmp is understood; never retain source/option values or the
+   mount table. Do not stat/traverse these paths to trigger an automount.
+   A namespace mismatch, unfamiliar encoding or denied read is UNKNOWN.
+   The only mount seeds derivable here are -.mount, var.mount,
+   tmp.mount and var-tmp.mount, when corresponding mountpoints occur.
+
+BOUNDED D-BUS SCOPE
+
+Use only trusted /usr/bin/busctl, system bus, no pager, timeout 5s.
+No more than 128 D-Bus calls, 16 distinct queried units and one child
+at a time. No retry, alternate method or repeated same-phase query.
+Reserve capacity for final identity/boot continuity checks.
+
+Authenticate before and after using exactly these bus-daemon methods:
+  GetNameOwner("org.freedesktop.systemd1")
+  GetId()
+  GetConnectionUnixUser(authenticated unique owner)
+  GetConnectionUnixProcessID(authenticated unique owner)
+Require stable bus/owner/boot, UID 0 and PID 1; stop on invalid identity.
+
+On the authenticated unique manager owner, allow only:
+  Properties.Get on /org/freedesktop/systemd1:
+    org.freedesktop.systemd1.Manager: Version, SystemState, UnitPath
+  org.freedesktop.systemd1.Manager.GetUnit(exact reviewed unit name)
+  Properties.Get on an exact GetUnit-returned object:
+    org.freedesktop.systemd1.Unit:
+      LoadState, ActiveState, SubState, Job,
+      Requires, Requisite, Wants, BindsTo, Upholds, PartOf, ConsistsOf,
+      Conflicts, ConflictedBy, Before, After, OnFailure, OnSuccess,
+      PropagatesReloadTo, ReloadPropagatedFrom,
+      PropagatesStopTo, StopPropagatedFrom, Triggers, TriggeredBy,
+      RequiresMountsFor
+
+Unit seeds: exact reserved H2 target (absence check only), sysinit.target,
+basic.target, shutdown.target, system.slice,
+systemd-tmpfiles-setup.service, plus applicable mount seeds above.
+Additional units may be queried ONLY when reached through an allowed
+relationship property or reviewed target dependency link, within both
+caps. Validate names/object paths; keep arbitrary names in memory only.
+RequiresMountsFor values are not permission to access their paths.
+An expected NoSuchUnit response establishes absence only at that instant.
+Any other error/unsupported property leaves the affected item UNKNOWN;
+do not load a missing unit or substitute a different query.
+
+These are a dependency-bounded traversal, not permission to inventory
+all units/jobs. If the full relevant effects graph exceeds either cap,
+D remains UNKNOWN. Active direct dependencies alone do not prove D.
+
+TRANSPORT / PRIVACY / STOP RULES
+
+Per child: parent deadline 6s after Popen returns; stdout 256 KiB;
+stderr 8 KiB; owned-child cleanup at most 6s. Overall scheduling window
+180s: start no further query once it expires. No absolute kernel/exec
+wall-clock promise. Kill/reap only this phase's recorded query children.
+Budget exhaustion, changed source/configuration during review or
+unstable identity cannot produce CONFIRMED or launch permission.
+
+Explicitly forbidden: GetAll, ListUnits, ListJobs, LoadUnit, subscriptions,
+start/stop/restart/reload/reset operations, test units, manager environment
+queries, /proc/1/environ, journal/process/cgroup inventory, credentials,
+production/original-clone databases or original-clone access.
+
+MATCHED IMPLEMENTATION EVIDENCE FOR B/C
+
+Public reads may use only sources.debian.org for the exact installed
+systemd source-package version identified above; no repository/private
+code, configuration or host replies are uploaded. At most ten source
+files, 1 MiB/file and 5 MiB total, no external redirects or code execution:
+  src/run/run.c
+  src/shared/bus-unit-util.c
+  src/core/dbus-manager.c
+  src/core/dbus-service.c
+  src/core/dbus-execute.c
+  src/core/dbus-unit.c
+  src/core/dbus-cgroup.c
+  src/core/load-fragment.c
+  src/core/unit.c
+  src/core/service.c
+URL form:
+https://sources.debian.org/data/main/s/systemd/<exact-source-version>/<file>
+Unavailable/mismatched source is UNKNOWN, not permission to use a
+generic upstream version as proof. Manual keyword matches cannot clear B.
+This is implementation evidence, not proof against malicious root or
+a substituted binary. Do not run downloaded code or install dependencies.
+
+OUTPUT AND FINAL DECISION
+
+Use one dedicated phase receipt/result under the existing private session
+files directory, with exclusive creation and no retry after a started or
+uncertain phase. Preserve all prior evidence. Raw replies, stderr,
+identifiers, config and mount data are never persisted or printed.
+Only counts, digests, standard allowlisted names and specific non-secret
+findings/limitations may enter the single consolidated result.
+Implementation/test files permitted by a future approval of this scope:
+  hws_stage8_ad_verification.py
+  test_stage8_ad_verification.py
+Existing operator files that may be integrated, without widening scope:
+  hws_stage8_readiness_review.py
+  test_stage8_readiness_review.py
+  stage8-readiness-start-here.txt
+The single visible result remains stage8-readiness-result.json.
+Private evidence/guard artifacts under the current session files folder:
+  stage8_ad_verification_driver.py
+  stage8-ad-verification-binding.json
+  stage8-ad-verification-attempt.json
+  stage8-ad-verification-result.json
+  stage8-ad-verification-offline-validation.json
+All implementation artifacts must be hash-bound and independently
+guarded/offline-tested before any native phase. These are operator
+sidecars, not runtime deployment files. Existing evidence is not replaced.
+
+Report A-D evidence as supported, contradicted or UNKNOWN, separately
+from human attestation. Do not change the administrator checklist,
+H2/Stage 8 authorisation or 44-file deployment contract automatically.
+
+Even a clean snapshot cannot establish control of future shared-host
+changes. Unreadable/ambiguous effective configuration, unobserved
+manager-level environment inheritance or an incomplete effects graph
+must remain explicit blockers. E still needs a responsible human and
+reviewed lifecycle/cleanup commands; it is not delegated by this scope.
+No result from this phase is operational or recovery authorisation.

@@ -1,0 +1,571 @@
+STAGE 8 RECONCILIATION-ONLY ARCHITECTURE AND IMPLEMENTATION PLAN
+Date: 2026-12-09
+Inspected HEAD: 0ce55d8941d78dc00920bb2500fe98f022c16451
+Status: DESIGN ONLY - AWAITING ARCHITECTURE/IMPLEMENTATION APPROVAL
+
+1. PURPOSE, SELECTED SCOPE AND CURRENT CHECKPOINT
+
+The operator selected:
+  "Design the complete restart-safe worker-proof and authorisation
+   architecture before any implementation"
+
+Design a way to close an interrupted, already registered Stage 8 attempt
+without launching or replaying recovery. A safe decision needs all three:
+  - Exact registered-attempt and database evidence.
+  - Positive evidence that the old invocation can no longer write.
+  - A separate, single-use reconciliation permission.
+
+None substitutes for either of the others.
+
+Phase 1/2 safeguards are committed/published at 0ce55d8. Fresh GitHub Actions
+run 48289005067 passed 193 Stage 8 methods and 101 subtests on native
+UID/effective UID/GID/effective GID 1001. General, Chrome and release checks
+also passed. That publication approval has been consumed.
+
+At this planning baseline the tracked tree/index are clean and all 74
+pre-existing untracked files are unchanged. Only this plan is added here.
+No runtime source is edited, imported or executed; no database is opened.
+
+The original Stage 8 clone remains historical evidence and is explicitly
+ineligible for this design's first implementation or operational rehearsal.
+Do not inspect it to fill gaps in this plan or fabricate missing run records.
+
+2. SOURCE FINDINGS THAT DRIVE THE DESIGN
+
+Worker cleanup:
+  sqlite_v3_recovery_stage8_subprocess.py:180-273,301-319
+  run_guarded_subprocess() starts a new session, waits, then always calls
+  cleanup_process_group(). Cleanup sends SIGKILL to the process group and
+  waits for the direct child. It does not record a restart-safe launch/run
+  identity or positively observe that a contained descendant tree is empty.
+  A successful signal or wait is not a reusable stopped-worker credential.
+  A Popen exception alone is not a universal proof that no child ever existed.
+
+Durable claim:
+  sqlite_v3_recovery_stage8_lifecycle.py:226-302
+  stage8_execution_claim pins authorisation UUID, attempt, base, state and
+  starting batch. It deliberately prevents execution replay. It contains no
+  boot ID, service invocation ID, cgroup identity or durable stop evidence.
+  Do not reset or replace this claim to make reconciliation possible.
+
+Existing execution lifecycle:
+  sqlite_v3_recovery_stage8_lifecycle.py:310-387
+  _execute_lifecycle() validates pre-execution conditions, consumes a claim
+  and invokes a runner before reconciling. It is not a reconciliation-only
+  entrypoint and must not be used to resume a registered interrupted attempt.
+
+Database transitions:
+  sqlite_v3_recovery_stage8_lifecycle.py:116-163
+  sqlite_v3_recovery_stage8_failure.py:100-195
+  Existing helpers reserve the weather writer, recheck evidence and update
+  checkpoint/attempt/claim together in the checkpoint transaction, with a
+  final lease check before commit. Preserve these boundaries.
+  require_mutation() currently permits nonfixture mutation only with the
+  execution/finalisation flags enabled. Reconciliation must get a distinct
+  validated mutation context, not turn those flags on.
+
+Evidence:
+  sqlite_v3_recovery_stage8_verification.py:20-135
+  reconcile_stage8() now has a consistent batch-history snapshot. BATCH is
+  candidate identification, not proof of provenance/completeness.
+  verify_stage8() supplies the additional exact insertion/coverage checks.
+  Neither routine independently proves worker termination.
+
+Service containment:
+  hws-stage8-davis-clone.service
+  The source template already has KillMode=control-group, Restart=no,
+  RemainAfterExit=yes, NoNewPrivileges=yes and a separate UUID instance.
+  These are source intentions, not verified effective settings on the Pi.
+  No systemd/cgroup/process capability probe was performed for this plan.
+
+Authorisation:
+  sqlite_v3_recovery_stage8_authorisation.py
+  sqlite_v3_recovery_stage8_service_authorisation.py
+  sqlite_v3_recovery_stage8_service.py
+  Existing credentials authorise recovery, not an independently scoped
+  reconciliation action. Their UUID also identifies the execution claim.
+  A new reconciliation UUID must not replace that original execution UUID.
+
+  The unit uses stage8-clone-authorisation-%i.conf, whereas the older generic
+  checker defaults to stage8-clone-authorisation.conf. Absence of the generic
+  file alone does not establish absence of every per-instance credential.
+  Planning checked only generic-file absence by metadata; it did not enumerate
+  /etc/weathercam or inspect live credentials. Future activation must verify
+  the exact target instance and purpose, not rely on that generic check.
+
+Rollback-reader integration:
+  sqlite_v3_recovery_production_rollback_check.py
+  The current checker flags every missing recovery_batch_id for review,
+  including a potentially legitimate closed no-batch failure. It is not in
+  the 44-file Stage 8 runtime manifest. Do not silently relax that checker or
+  add it to the manifest as part of this reconciliation implementation.
+
+3. THREAT MODEL AND REQUIRED INVARIANTS
+
+Protect against crashes, coordinator restart, host reboot, stale identifiers,
+PID/PGID reuse, delayed children, duplicate invocations, changed evidence,
+lock/path replacement, stale permissions and incomplete authorisation.
+
+The trusted chain is root-managed systemd, the kernel, approved root-owned
+code/configuration and guarded application entrypoints. This is not a sandbox
+against malicious root or an authorised database owner deliberately rewriting
+all evidence outside the protocol. Python types are not unforgeable security
+capabilities. Document that boundary rather than invent a secret Boolean.
+
+Always require:
+  - The exact nonproduction, nonpreserved rehearsal and pinned file identities.
+  - Checkpoint 1, attempt 1, station/sensor/hour and positive starting batch.
+  - The original CLAIMED execution record, unchanged and correctly pinned.
+  - One continuously held, hardened clone-lock lease during reconciliation.
+  - A nonreplayable new reconciliation grant, for that original claim only.
+  - A fresh, identity-bound worker fence through the final checkpoint commit.
+  - Recomputed evidence inside the existing writer-reservation transaction.
+  - No engine launch, command preparation, credentials for Meteobridge,
+    execution-flag activation or service-control fallback from this path.
+
+No automatic adoption or migration of an old interrupted attempt that lacks
+the new durable run binding. Missing prerequisites mean REVIEW and no
+checkpoint/attempt/original-claim transition.
+
+4. RESTART-SAFE WORKER IDENTITY AND POSITIVE STOP PROOF
+
+4.1 Persist identity BEFORE any possible launch.
+
+For future newly prepared rehearsals, add a versioned stage8_worker_run table
+in the checkpoint database. Create/register it in the same durable claim
+transaction, not in an unrelated JSON file after Popen.
+
+Required bindings:
+  run UUID; original execution-authorisation UUID; checkpoint/attempt IDs;
+  starting batch; canonical base; pinned base/weather/checkpoint identities;
+  approved engine/code identity; host boot ID; exact execution unit name;
+  systemd InvocationID; authenticated manager/bus identity; cgroup identity;
+  containment-policy version and launch state.
+
+Use constrained types, uniqueness and foreign-key relationships. Persist
+LAUNCH_INTENT before Popen. A crash between spawn and recording a PID leaves
+an ambiguous launch intent; never replay it. Child PID/start time/PGID can be
+diagnostics, not authority to terminate or declare an attempt stopped.
+
+The producer must verify its actual manager/unit/cgroup identity before
+launching. No valid systemd containment binding means no real launch under
+the new protocol. A fixture backend is explicitly labelled fixture-only.
+
+An exception after a launch intent is not silently rewritten as NO_SPAWN.
+The same containment proof handles an unrecorded child, constructor failure
+or coordinator death. Claim/run registration failure must prevent launch.
+
+4.2 Use the existing systemd containment boundary, not PID scanning.
+
+Chosen backend: a narrowly whitelisted, machine-readable system-bus query
+adapter using an absolute trusted busctl binary plus read-only kernel/cgroup
+observations. No shell, session-bus fallback or caller-selected bus address.
+No new third-party Python dependency is planned.
+
+Authenticate the system manager's unique bus owner and root/PID-1 identity;
+pin the bus generation and check identity continuity around observations.
+Read the exact unit, InvocationID, ControlGroup, main/control process state,
+jobs and effective containment policy. Never identify an invocation merely
+by a reusable unit name, PID or cgroup pathname.
+
+Require unified cgroup v2, nondelegated root-managed containment, no effective
+ability for the worker to migrate outside it, and sufficient read access to
+the exact pinned cgroup. Read cgroup.events populated for the entire subtree,
+not only cgroup.procs of its top directory. Validate the cgroup filesystem
+and path/fd identity; no symlink or unrelated namespace/path fallback.
+
+KillMode=control-group, lack of delegation, capabilities and effective
+containment must be verified, not inferred from the repository unit text.
+Any required unit hardening is a reviewed source change and a later
+deployment prerequisite, not an instruction to reload/start the Pi service.
+
+Feature-check the actual busctl JSON/API and kernel/systemd capabilities in
+a separately approved preflight. Unknown/unsupported interfaces fail closed.
+Do not assume the online latest documentation matches the installed host.
+
+4.3 Fence future activation as well as observing emptiness.
+
+Before granting reconciliation, the operator must separately revoke/inhibit
+the exact execution grant and ensure no pending start/restart/control job can
+launch a worker. The durable original execution claim remains consumed.
+Reconciliation does not stop, restart, mask or signal services itself.
+
+The worker fence combines this independently established activation fence,
+the original single-use claim, manager/invocation identity and positive
+subtree-empty evidence. Revalidate it before classifying and immediately
+before committing. An empty cgroup without a restart fence is insufficient.
+
+An old compliant coordinator cannot survive an empty nonescaping subtree;
+a new compliant invocation cannot replay the consumed claim. Root is trusted
+not to deliberately remove the activation fence during the operation.
+An arbitrary unregistered process writing the clone is outside that protocol
+and must not be treated as something an advisory lease can sandbox.
+
+4.4 Restart and reboot rules.
+
+Coordinator restart, same boot:
+  Re-establish evidence from the durable binding and authenticated manager.
+  Require the same invocation and valid containment/fence. If its retained
+  object/cgroup identity is unavailable or has been recycled, return REVIEW.
+  Do not accept a missing process, missing cgroup or historical log as proof.
+
+Host reboot:
+  A verified different current boot ID means processes from the recorded
+  previous boot cannot still run. Accept that fact only with a valid prior
+  run binding, a new current-boot reconciliation grant, matching database
+  identities and the execution replay/activation fence.
+  A reboot alone does not establish batch correctness or grant permission.
+
+Manager/bus restart, PID reuse, changed invocation, malformed/missing run
+record, uncertain cgroup migration, lost monitoring or permission errors:
+  REVIEW, no terminal transition. Prefer loss of availability to guessed proof.
+
+Stored stop observations are forensic records, not reusable authority.
+Fresh OS/fence verification is required after a restart. No Boolean,
+operator assertion alone, cached receipt or generic callback is accepted as
+the production worker-stopped verifier.
+
+5. SEPARATE PURPOSE-BOUND AUTHORISATION AND ANTI-REPLAY
+
+5.1 Separate identifiers and credentials.
+
+Keep the original execution UUID in RehearsalConfig and require_claim().
+Introduce a separate reconciliation operation/grant UUID and parser with a
+distinct credential name and explicit RECONCILE_ONLY purpose.
+The existing recovery credential must not authorise this new action, and a
+reconciliation credential must never reach an execution entrypoint.
+
+The versioned root-owned grant binds:
+  reconciliation UUID; original execution UUID; run UUID; target base and
+  pinned database identity digest; checkpoint/attempt; starting batch;
+  expected worker boot/unit/invocation; current grant boot and expiry;
+  allowed terminal action; expected evidence digest and candidate batch if any;
+  activation-fence policy; approved code/proof-policy identity; trust-store
+  generation; and any expressly reviewed superseded reconciliation operation.
+
+Strict parsing rejects duplicate/unknown fields, path aliases, invalid UUIDs,
+wrong purpose/target, stale grant, wrong batch or mismatched evidence.
+Expiry is an additional limit, not a substitute for one-time consumption or
+fresh process/fence checks. A host reboot requires a new grant.
+
+5.2 Keep consumption outside the database that may be restored.
+
+A claim in checkpoints alone is not sufficient anti-replay if that database
+is restored from a backup. Use an independently root-owned durable grant
+consumption ledger, outside the rehearsal and outside its database backups.
+
+Proposed root trust state:
+  /var/lib/hws-recovery/stage8-reconciliation-claims/
+  A provisioned root-controlled directory, with a persistent generation ID
+  and append-only-by-protocol operation records. Not a Git-tracked secret.
+
+A separately reviewed root preflight mode, in the existing service module,
+validates the original root-owned grant and atomically burns the operation
+UUID using exclusive no-follow creation plus file/directory fsync. Bind that
+consumption record to the exact current reconciliation service invocation
+and grant digest before permitting database mutation.
+
+The unprivileged reconciler can read a strictly validated root-owned receipt
+but cannot alter the ledger or consume arbitrary grants. A possible policy
+is root-owned directory 0750 and receipt 0640, read-only to the service group.
+Final ownership/credential-delivery policy must be tested, not guessed from
+CREDENTIALS_DIRECTORY or environment variables.
+
+The root preflight opens no weather/checkpoint database and executes no
+engine, service-control command or caller-provided executable. It only
+validates the scoped grant/launch binding and burns that grant.
+
+Ledger records are never deleted to retry an operation. Missing ledger
+generation/state is an error, not permission to initialise a fresh ledger.
+Restoring/replacing the trust store is an explicit administrative event
+requiring grant revocation and generation rotation, not automatic recovery.
+
+5.3 Invocation and crash behaviour.
+
+Grant consumption is intentionally not atomic with the checkpoint database.
+If the process crashes after root consumption and before its checkpoint
+transaction, the permission remains burned. A retry needs a new expressly
+approved grant naming the prior consumed operation; never clear its record.
+
+Add a versioned stage8_reconciliation_operation table to checkpoints for
+attempt/run/grant binding, evidence digest, outcome and audit information.
+Its applied outcome is committed atomically with the checkpoint, attempt and
+original execution-claim terminal updates. Root consumption is permanent
+even if this database row/transaction is absent or rolled back.
+
+Existing recovery/finalisation/transition flags stay false throughout
+reconciliation. Extend require_mutation() only with a concrete independently
+validated reconciliation context; never satisfy it by toggling execution
+flags or accepting an optional no-op callback.
+
+6. ENTRYPOINT, PERMISSIONS AND RELEASE SHAPE
+
+Use an explicit reconciliation-only branch in the existing
+sqlite_v3_recovery_stage8_service.py, with distinct arguments/credential
+handling and no fallback into execute_service()/execute_single_use_stage8().
+Keep the existing recovery CLI behaviour guarded and compatible.
+
+Run this future branch outside the execution unit's cgroup, in a separately
+approved transient systemd service bound to the reconciliation UUID.
+Do not run the witness inside the group whose emptiness it must observe.
+
+Specify and validate the transient unit's launch policy as part of the grant
+and code contract: exact executable/arguments and unit identity, minimal
+environment, only the reconciliation credential, no dashboard.env or
+Meteobridge secrets, no network-online dependency, appropriate filesystem
+protection, no delegation/capability escalation and no restart policy.
+Allow only required AF_UNIX system-bus communication, not IP networking.
+
+The transient unit needs only the target clone mutation paths and the
+root-preflight ledger path. Unix permissions keep the latter unwritable to
+the ordinary service process. Do not bind the shared engine lock writable.
+No transient unit is created, started or stopped during development.
+
+The proposed runtime code belongs in existing manifest modules:
+  config: typed identities and purpose-scoped context data;
+  registered: run/claim/operation consistency;
+  subprocess: producer run registration and read-only supervisor adapter;
+  verification: reconciliation assessment, not engine invocation;
+  lifecycle/failure: guarded terminal transitions;
+  authorisation/service_authorisation: separate grant parser/validators;
+  service: explicit mode dispatch and narrowly scoped root preflight.
+
+Keep exactly the existing 44 runtime artifacts and 16 staged / 10 rollback /
+28 preserved / 6 new category contract. No new Python runtime module or
+45th permanent service artifact is proposed. A transient launch definition
+is nevertheless an explicit operational prerequisite requiring review; it
+must not be treated as a way to hide an unreviewed deployment dependency.
+
+busctl, cgroup-v2/systemd capability, the root trust-store generation and
+credential/permission provisioning are new explicit environment inputs.
+Declare and preflight them; do not claim clean-checkout Python import closure
+alone proves the system is ready. Do not install tools, provision directories
+or edit root configuration under a code-only implementation approval.
+
+Refresh STAGED hashes only for changed already-staged sources. Preserve all
+ten current historical rollback entries. This remains a candidate for the
+same reviewed historical deployment baseline, not a generic upgrade path
+from arbitrary installed bytes.
+
+If implementation needs a preserved-module change, new permanent service
+artifact, external Python dependency or changed installer category, stop and
+seek a revised release design instead of silently extending this contract.
+
+7. EVIDENCE AND DECISION POLICY
+
+Read-only assessment and authorised mutation are separate APIs. Assessment
+accepts a caller-held validated clone lease; it does not create lock files,
+claim permissions or perform service-control operations.
+Read-only means no weather/checkpoint/claim updates; explicitly test SQLite
+WAL/SHM behaviour rather than promise zero incidental filesystem activity
+from mode=ro alone.
+
+Do not change existing reconcile_stage8() result/exception semantics merely
+to introduce the new operation. The new assessment can report REVIEW and a
+specific reason while preserving underlying evidence exceptions.
+
+Decision table:
+
+  Missing/invalid worker proof, fence, grant, claim or run binding:
+    REVIEW; no transition, regardless of observed batch count.
+
+  More than one post-boundary batch, invalid/missing/regressed history,
+  changed snapshot, invalid provenance, partial coverage or off-target insert:
+    REVIEW; preserve RUNNING/STARTED/CLAIMED.
+
+  Exactly one batch passing full verify_stage8(), plus positive stopped proof:
+    Eligible COMPLETE, but only with a grant explicitly permitting COMPLETE
+    and naming the matching batch/evidence digest. Nonzero/unknown worker exit
+    cannot convert a valid committed recovery into a no-batch failure.
+
+  No newer batch, exact unchanged boundary, original 59 observations and
+  snapshot, positive stopped proof and trusted failed/aborted outcome:
+    Eligible closed no-batch FAILED only with a grant permitting that action.
+
+  No batch with a nominally successful worker, unknown launch outcome or
+  incomplete abort evidence:
+    REVIEW. Do not infer failure merely to close a RUNNING checkpoint.
+
+  Explicit administrative abort:
+    Must be a separately named grant action with positive containment/stop
+    evidence. Record "reconciled aborted with no committed batch", not a
+    fabricated subprocess exit or launch-failure claim.
+
+No PARTIAL completion or new execution attempt is introduced. Grant action
+and evidence cannot be silently upgraded from FAILED to COMPLETE or vice versa.
+
+For the new reconciliation no-batch closure, leave next_retry_at unset and
+record the explicit closure provenance. Do not inherit the existing failure
+helper's automatic two-minute retry timestamp. A new execution would require
+a separately approved new attempt/grant, not reuse of either consumed UUID.
+Keep existing execution-path behaviour unchanged unless separately approved.
+
+A closed no-batch failure is not automatically rollback-ready: the separate
+rollback reader currently requires review. Its tightly scoped provenance
+support/release plan must be approved and tested before real FAILED
+reconciliation is advertised as operationally complete. Never make all
+FAILED/null-batch rows acceptable.
+
+8. TRANSACTION AND CRASH CONSISTENCY
+
+Acquire one hardened clone lease and validate target/claim/run/fence.
+Assess the evidence and exact proposed action, validate the separate grant,
+and verify its independent root-consumption receipt.
+
+Use the existing lock order:
+  weather BEGIN IMMEDIATE, then checkpoints BEGIN IMMEDIATE.
+
+Inside that reservation/transaction:
+  Recheck target identity, original execution claim and run binding.
+  Recompute batch/snapshot/provenance/coverage and the grant's evidence digest.
+  Recheck the live worker fence and grant expiry/receipt binding.
+  Apply only the authorised checkpoint/attempt/original-claim terminal change,
+  with conditional row counts and the operation audit outcome.
+  Immediately before checkpoint commit, validate configuration, lock lease,
+  worker fence and purpose-scoped mutation context again.
+
+Do not duplicate transition/accounting SQL in a parallel coordinator.
+Extend existing helpers with the strict context and explicit reconciliation
+failure policy. Missing context is not a production bypass.
+
+Any precommit failure rolls back checkpoint/attempt/claim/operation changes.
+The independently consumed grant stays burned. Weather data is not deleted,
+rewritten or falsely represented as rolled back.
+
+Crash matrix:
+  Before execution claim/run commit: no launch permitted.
+  After durable launch intent: unknown launch stays unresolved; never replay.
+  After weather commit, before checkpoint commit: preserve weather; a later
+    new authorised reconciliation must independently verify it.
+  After grant burn, before checkpoint commit: burned grant, unchanged terminal
+    accounting; a new reviewed grant is required.
+  After checkpoint commit, before response: the operation outcome is already
+    durable. A retry may report the matching applied result read-only; it must
+    not apply accounting or consume another execution claim.
+  Partial/inconsistent terminal records: REVIEW, not automatic repair.
+
+No claim of distributed atomicity between weather, checkpoints, manager state
+and the root ledger. Safety comes from ordering, irrevocable consumption,
+writer reservation, identity checks and fail-closed ambiguity.
+
+9. IMPLEMENTATION PACKAGE AND VALIDATION
+
+Only after architecture approval, implement as one bounded code milestone
+with internal checkpoints, rather than many independent approval loops:
+
+  A. Typed contracts, versioned schema and durable producer registration.
+     Use new disposable fixtures. Never migrate/adopt the preserved original
+     clone or an unsupported historical running attempt.
+
+  B. Read-only supervisor/fence adapter and strict grant/ledger protocol.
+     All manager, kernel, root-ledger and clock observations use concrete
+     fixture fakes. No actual busctl, cgroup access or service operation.
+
+  C. Explicit reconciliation entrypoint and scoped transaction integration.
+     No execution runner, Popen, engine preparation, network or recovery flag
+     activation on this path. Preserve normal guarded execution assertions.
+
+  D. Focused red/green tests, then one final complete candidate validation.
+     Repeat full validation only after a material change/failure warrants it.
+     Save evidence and a single consolidated result/release report.
+
+Expected code allowlist, subject to approval:
+  sqlite_v3_recovery_stage8_config.py
+  sqlite_v3_recovery_stage8_registered.py
+  sqlite_v3_recovery_stage8_subprocess.py
+  sqlite_v3_recovery_stage8_verification.py
+  sqlite_v3_recovery_stage8_lifecycle.py
+  sqlite_v3_recovery_stage8_failure.py
+  sqlite_v3_recovery_stage8_authorisation.py
+  sqlite_v3_recovery_stage8_service_authorisation.py
+  sqlite_v3_recovery_stage8_service.py
+  sqlite_v3_recovery_stage8_deployment.py
+  hws-stage8-davis-clone.service (only justified containment hardening)
+  stage8-deployment-inventory.txt
+  test_stage8_safety.py
+  test_stage8_deployment.py
+  test_stage8_installer.py (only directly affected release expectations)
+  hws_stage8_test_fixtures.py (fixture-only supervisor/ledger adapters)
+
+Do not weaken hws_stage8_test_safety.py or its independent backstop. Any
+bootstrap extension must remain owned-fixture-only and restore all state.
+Existing mocked real-adapter tests must get an explicitly synthetic supervisor
+through fixture bootstrap, not accidentally call live busctl. Preserve their
+method bodies/assertions wherever possible; report any required change first.
+
+Focused scenarios:
+  - Claimed no-batch, one fully valid batch, ambiguity and changed evidence.
+  - Parent reaped but descendant alive: no transition.
+  - PID/PGID, unit/cgroup reuse, different invocation and lost manager.
+  - Crash around Popen with no PID receipt; no duplicate launch.
+  - Same-boot coordinator restart; host reboot with new versus stale grant.
+  - Failed/missing supervisor capabilities and permission/parse errors.
+  - Fake Boolean/JSON/callback stop proof rejected for nonfixture contexts.
+  - Wrong-purpose, wrong-target, wrong-run/batch/identity and expired grants.
+  - Independent root-ledger replay, database restoration and lost generation.
+  - Crash after grant burn, before/inside/after checkpoint commit.
+  - Stop/fence loss, claim/boundary drift and lease replacement before commit.
+  - Committed weather retained after finalisation rejection.
+  - Replay/terminal retries do not duplicate accounting or execution.
+  - New failure closure has no automatic retry and explicit provenance.
+  - Root preflight cannot open databases, invoke arbitrary commands or execute
+    recovery; reconcile mode cannot enter the existing execution branch.
+
+Start in a private source-only export. Reuse the established disposable
+runner/environment policy; no system dependency changes. Explicitly count
+the newly collected methods rather than dropping the 193-method baseline
+assertions. Extend the runner only for the precise new method inventory.
+
+Run focused cases first, then all seven Stage 8 suites in normal/reverse
+order, unittest and direct entrypoints. Check per-case guard/API/environment/
+flag restoration, portable identity negatives and all owned fixture cleanup.
+Validate 44-file import closure, staged hashes, all ten rollback entries,
+installer/deployment fixtures and changed-entrypoint inert collection.
+No new workflow split is expected.
+
+Commit/push and genuine non-1000 CI need their own publication approval.
+Root provisioning, live read-only capability preflight, service/grant changes,
+deployment, schema activation and any new-clone rehearsal each remain explicit
+operational gates. None is granted by approving a source implementation.
+
+10. ACCEPTANCE, REMAINING GATES AND SAFETY
+
+Architecture acceptance must explicitly cover:
+  - Systemd/cgroup-v2 positive proof with no PID/PGID fallback.
+  - New claim/run/operation schema for newly prepared rehearsals only.
+  - Separate purpose-bound grants and independent root consumption ledger.
+  - A reviewed transient reconciliation unit outside execution containment.
+  - New explicit busctl/cgroup/root-state environment prerequisites.
+  - Existing 44/16/10/28/6 release categories and all historical rollback hashes.
+  - No automatic no-batch failure, administrative abort or retry without the
+    exact approved evidence/action policy.
+
+This design is restart-safe by refusing ambiguity; it does not promise that
+every historical interruption is automatically recoverable. An unavailable
+identity/receipt/fence remains a manual-review case, not an excuse to rerun.
+
+Outstanding operational evidence:
+  Host capabilities/effective unit containment have not been inspected.
+  Per-instance live credentials have not been enumerated or read.
+  Root ledger/transient-unit provisioning has not occurred.
+  Rollback-reader support for evidenced no-batch closure remains separately
+  gated and is outside the present 44-file runtime contract.
+  No original-attempt adoption or production activation is proposed.
+
+Only this plan was written in the repository. No production/original-clone
+database, service, Meteobridge endpoint, cgroup/process state or restricted
+credential was accessed. No recovery, sudo, commit, push or runtime/default
+authorisation change occurred. Generic Stage 8 authorisation was absent by
+metadata only; production disablement still rests on the earlier operator
+confirmation HWS_PRODUCTION_RECOVERY_ENABLED=0.
+
+References consulted for architecture semantics (not host capability proof):
+  https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html
+  https://www.freedesktop.org/software/systemd/man/258/org.freedesktop.systemd1.html
+  https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html
+
+The cgroup documentation defines populated over the complete subtree and
+describes process membership inheritance/migration. The systemd documents
+define manager/unit/job identity and control-group killing. These facts do
+not make a stale observation, stopped-service label or successful signal a
+restart fence. Implementation must test the complete combined protocol.

@@ -1,0 +1,81 @@
+STAGE 8 M1 - SINGLE READ-ONLY UNITPATH OBSERVATION
+Decision: REVIEW
+Native observation: COMPLETED, attempt 1; permission consumed
+Driver exit status: 2 (expected REVIEW, not operational readiness)
+
+RESULT
+
+The running system manager's UnitPath was observed successfully.
+Before and after the property read, the manager authenticated as UID 0,
+PID 1, with stable manager owner, bus identity and boot identity.
+
+Exactly nine busctl children/queries and two boot-ID reads were recorded.
+All owned children were reaped. Independent audit violations: zero.
+This was a native observation, not a fixture.
+
+The manager returned 13 paths, all on the reviewed standard allowlist.
+No unexpected paths were returned:
+
+  /etc/systemd/system.control
+  /run/systemd/system.control
+  /run/systemd/transient
+  /run/systemd/generator.early
+  /etc/systemd/system
+  /etc/systemd/system.attached
+  /run/systemd/system
+  /run/systemd/system.attached
+  /run/systemd/generator
+  /usr/local/lib/systemd/system
+  /lib/systemd/system
+  /usr/lib/systemd/system
+  /run/systemd/generator.late
+
+These are manager-reported lookup paths, not proof that each exists.
+The observation did not inspect or follow any returned path.
+
+AUTHORISATION AND EVIDENCE
+
+The user explicitly approved exactly one bounded M1 read-only observation.
+Only the separate M1 native/manager-metadata approval fields were enabled.
+The reviewed disabled binding was archived unchanged before that change.
+The completed attempt and result are retained and prohibit another run.
+Do not delete, reset, overwrite or retry the attempt.
+
+M1 service activation, H2 observation and recovery approval remain false.
+No real Stage 8 execution authorisation was changed.
+No service was started, stopped or restarted. No production/original-clone
+database or original clone was accessed; no recovery, deployment,
+privilege escalation, commit or push was performed.
+
+This report supersedes the earlier "native not performed" package status
+only for M1. Historical offline reports and their integrity manifest are
+retained unchanged; their disabled-binding hash identifies the archived
+reviewed binding, not the subsequently approved binding.
+
+PRIVATE EVIDENCE DIRECTORY
+
+/home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files
+
+  stage8-m1-single-observation-approval.json
+  stage8-m1-native-binding-reviewed-disabled.json
+  stage8-m1-native-binding.json
+  stage8-m1-native-preexecution-integrity.json
+  stage8-m1-native-attempt.json
+  stage8-m1-native-result.json
+  stage8-m1-native-postexecution-integrity.json
+
+NEXT GATE
+
+This closes only the running-manager lookup-path evidence gap.
+Operational readiness remains false. Check D is NOT confirmed.
+
+The next step is administrator review of effective service defaults,
+applicable drop-ins and dependency configuration, using this observed
+lookup order and the existing verification checklist. Exact transient
+property/reset support, collision/fail behaviour, no collateral unit
+operations/current dependency readiness, and bounded lifecycle/cleanup
+ownership remain separate unresolved gates.
+
+Do not launch H2, start services or execute recovery to test these gates.
+Any further host inspection or execution needs its own bounded scope
+and approval; this completed M1 permission cannot be reused.

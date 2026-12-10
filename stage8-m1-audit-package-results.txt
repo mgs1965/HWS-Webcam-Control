@@ -1,0 +1,81 @@
+STAGE 8 M1 AUDIT PACKAGE - OFFLINE RESULTS
+Prepared: 2026-12-10
+Decision: REVIEW
+Native execution: NOT APPROVED; NOT PERFORMED
+
+Prepared a separate M1-specific driver, utility-only support, disabled
+binding and private frozen 69-input source directory.
+The M1 source candidate is unchanged from the prior 275-test Stage 8
+validation. That full suite was not rerun for this packaging-only step.
+
+FINAL OFFLINE VALIDATION
+
+- Seven embedded audit self-tests passed.
+- Actual M1 imports/provider construction under native-disabled policy:
+    baseline NOT_REQUESTED; decision REVIEW; exit 2;
+    boot-ID reads 0; busctl children 0; violations 0; empty stderr.
+- Default invocation: NOT_REQUESTED/REVIEW, exit 2; empty stderr.
+- All three final runs had an additional outer guard denying actual
+  process/query creation, boot/protected-path access and database access.
+  Outer violations: zero. No real native approvals were enabled.
+- Both self-test temporary fixture directories were removed.
+- Synthetic integration used the actual M1 observer/capture through the
+  installed audit hooks, but children, metadata and boot data were mocked.
+  Such fixture evidence is explicitly not native host evidence.
+
+The tests cover denied operations/import-only access, the nine-query
+protocol/boot order, ownership/continuity, variant/path parsing, duplicate
+JSON keys, descriptor/output budgets, strict scope/result types, redacted
+output, disabled gates, exclusive receipts and interrupted-attempt rules.
+
+The utility support contains no H2 observer, H2 binding/evidence paths
+or native CLI. Its extracted shared methods were checked against the
+reviewed original. Protocol, result checking, boot capture and evidence
+handling are M1-specific. The original H2 driver was not changed.
+
+Retained development evidence includes an initial self-test rejection:
+the independent expected result initially assumed an adapter-success
+check key that the frozen source does not emit. The driver was corrected
+to the actual schema without changing the source or weakening operation
+limits. Final tests and import/default checks use the final fingerprints.
+
+SAFETY STATE
+
+M1 native_execution_approved: false
+M1 manager_metadata_observation_approved: false
+M1 service_activation_approved: false
+M1 h2_observation_approved: false
+M1 recovery_execution_approved: false
+
+Real M1 native attempt/result: absent.
+H2 binding/source/driver and absent native evidence: preserved.
+Consumed H1 evidence: not reused or rerun.
+Repository source and unrelated existing modifications: preserved.
+Deployment contract: unchanged at 44 runtime files.
+
+No live manager query, service action, production/original-clone database
+access, original-clone access, recovery, privilege escalation, existing
+Stage 8 authorisation change, deployment, commit or push was performed.
+
+LIMITATIONS / NEXT GATE
+
+The shared host is not an OS sandbox. The Python backstop is cooperative,
+not protection against malicious root, same-account code or binaries.
+No absolute wall-clock exit promise is made for kernel/exec I/O.
+Mocked wire fixtures do not establish installed native JSON compatibility.
+
+No administrator readiness item becomes CONFIRMED from these tests.
+In particular, M1 does not prove check D/no collateral unit operations.
+The next possible decision is a separate explicit approval for precisely
+one M1 read-only observation after reviewing the package. H2/service/
+recovery permissions are not part of that decision.
+
+VISIBLE PROCEDURE
+
+/mnt/weathercam/HWS-Webcam-Control/stage8-m1-readonly-observation-procedure.txt
+
+PRIVATE FINAL EVIDENCE
+
+/home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage8-m1-driver-selftest-validated.txt
+/home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage8-m1-import-check-validated.json
+/home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage8-m1-audit-package-integrity.json

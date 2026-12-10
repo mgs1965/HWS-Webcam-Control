@@ -1,0 +1,179 @@
+STAGE 8 H2 ADMINISTRATOR LAUNCH / CLEANUP PROCEDURE
+
+PREPARED ONLY. NOT PERMISSION TO RUN ANY COMMAND.
+
+The shared-host route was selected, but no service creation/activation,
+administrator host inspection, native H2 observation or early stop has
+been approved. The assistant will not use sudo. An administrator performs
+any later approved privileged action; the observer remains unprivileged.
+
+Target, fixed for this packet:
+  hws-stage8-reconcile-fd9b066f-de7e-4c41-aef7-4fada7d73ee5.service
+Workload:
+  /usr/bin/sleep 90
+Purpose:
+  INERT_DIAGNOSTIC API fixture, never a recovery/reconciliation invocation.
+Never reuse the identifier for a real operation, grant or clone.
+
+1. READINESS BEFORE REQUESTING ACTIVATION
+
+Review the observer, independent driver, source binding and this entire
+packet. Native approvals in stage8-h2-native-binding.json remain FALSE.
+They must not be enabled merely because code tests passed or because the
+operator selected this host.
+
+The private session source package contains exactly the 68 previously
+reviewed/tested inputs. Its hashes and the driver hash must match the
+final packet manifest. No installed Stage 8 code is used.
+
+The observer already passed 268 guarded tests. The audit driver has
+synthetic protocol/denial tests and an import-only check; neither is a
+native capability observation. No service is needed for either check.
+
+Before activation, obtain fresh explicit approval covering BOTH:
+  A. Administrator exact-unit creation/activation, bounded lifecycle
+     metadata checks below and conditional exact-unit cleanup.
+  B. One unprivileged H2 observation, its immutable source/driver/binding,
+     11 maximum busctl children, and the named session evidence files.
+
+These are different scopes even if approved in one operator decision.
+Approval does not permit real authorisation, databases, recovery,
+deployment, original-clone use, other services or ListJobs.
+
+The responsible administrator must attest, without sending secret
+values to the assistant:
+  - Existing mgs account/group and root-trusted /usr/bin/sleep,
+    /usr/bin/systemd-run, /usr/bin/busctl support this recipe.
+  - Effective inherited/global unit defaults and drop-ins introduce no
+    extra Exec hooks, credentials, secret-valued properties, writable
+    recovery paths, triggers or unsafe dependencies.
+  - Implicit dependencies/sandbox setup will not start, stop or alter
+    unrelated services on this shared host.
+  - The installed systemd-run's transient-unit creation refuses an
+    existing unit name and uses fail job semantics; no replacement.
+  - All proposed property assignments are supported. Any unsupported
+    option/property is STOP/REVIEW, never a weaker automatic retry.
+
+If these facts cannot be established inside an explicitly approved
+administrator review scope, do not launch. Revise the proposal or use an
+isolated host. No exploratory GetAll to discover whether secrets exist.
+
+2. REVIEWED LAUNCH ARGUMENT RECIPE
+
+The accompanying stage8-h2-administrator-launch-argv.json is an argument
+vector proposal, not an executable script or a command already run.
+It uses the SYSTEM manager, a transient Type=exec unit, existing mgs
+identity, /usr/bin/sleep 90, private/sandboxed execution, null streams,
+Restart=no, RuntimeMaxSec=120s and TimeoutStopSec=5s.
+
+Use the approved argument vector without shell evaluation, substitution,
+environment forwarding or added hooks. No --scope, --user, --no-block,
+--wait, --pipe, --pty, timer or path/socket trigger is permitted.
+Type=exec and the normal blocking start behaviour wait for successful
+binary execution but do not wait for the full sleep to complete.
+
+Do not pass --job-mode: that CLI option was only added in systemd 258.
+The installed implementation's default fail semantics must be reviewed;
+do not infer host support from the latest online manual.
+
+No persistent unit installation, daemon-reload, account/package change,
+root trust store or recovery credential is involved. Service-local
+namespaces/cgroups and normal audit/journal activity are expected effects
+of an approved service launch, not a read-only operation.
+
+Capture a sanitised administrator start record: exact name, argument
+vector hash, start outcome and a digest of the resulting invocation ID.
+No environment/credential values, journal dump or unrelated unit state.
+If start fails, the name collides or the outcome is uncertain, halt.
+Do not assume ownership and stop/reset/delete a possibly pre-existing
+unit. There is no automatic new UUID or relaunch.
+
+3. ONE OBSERVATION
+
+Only after explicit approval and an administrator's verified start/
+configuration attestation, prepare a final native binding referencing
+the packet hashes and approval. Rehash source and driver before launch.
+Do not change any Stage 8 authorisation or execution flag.
+
+The unprivileged invocation is exactly the approved driver under:
+  /usr/bin/python3 -E -s -B -S
+with environment exactly:
+  PATH=/usr/bin:/bin
+  LC_ALL=C
+and only its --inspect-host option.
+
+The driver exclusively creates stage8-h2-native-attempt.json before
+observation. Existing attempt/result files prohibit another run. A
+STARTED marker left by interruption is consumed/uncertain evidence, not
+permission to retry or delete it.
+
+The driver enforces boot-read/query order, exact target, independently
+parsed bus owner and unit-object bindings, root UID/PID-1 authentication,
+output budgets, descriptor ownership, read-only paths and no engine,
+database, socket, ctypes, service-control or arbitrary process access.
+It retains only sanitised output and reaps only its own busctl children.
+
+It does NOT launch/stop the diagnostic service. No ListJobs is allowed.
+It is a cooperative Python backstop, not an OS sandbox or defence
+against malicious root, malicious same-account code or native binaries.
+
+Exit 2 is the intended REVIEW result; it is not operational PASS.
+Audit rejection is exit 3. Missing/expired target or unsupported host JSON
+is REVIEW. Neither outcome permits automatic repair/relaunch/retry.
+
+Successful partial evidence requires exactly 11 owned busctl children,
+two boot reads, zero violations, all children reaped and unchanged source.
+Even then, all operational/activation/restore flags remain false.
+
+4. BOUNDED ADMINISTRATOR CLEANUP
+
+Normal path: allow sleep to finish and transient --collect cleanup.
+RuntimeMaxSec=120s is a secondary bound; it is not evidence that cleanup
+actually occurred. Do not start H2 unless someone owns this cleanup duty.
+
+The administrator's separately approved lifecycle checks are NOT part
+of the observer's 11-query budget. Limit them to this exact unit and at
+most three rounds: after launch, after normal/maximum expiry, and after
+the single conditional stop if required.
+
+Each round:
+  - Authenticate manager before and after (four bus-daemon calls each).
+  - GetUnit for this exact name only, without LoadUnit.
+  - If present, use Properties.Get for only Unit ActiveState, SubState,
+    InvocationID and Service MainPID, ControlPID.
+  - No unit/job enumeration, GetAll, journal or process/cgroup inventory.
+Maximum 14 bus queries per round; at most 42 across three rounds.
+NoSuchUnit after expiry is expected for a collected transient service.
+
+Record only terminal-state checks and invocation-ID digest; never infer
+that a reused name is the same invocation.
+
+If still active after the expected 90s sleep / 120s runtime cap plus stop
+allowance, do not claim clean completion. Conditional cleanup approval
+must permit at most ONE StopUnit on this exact newly created diagnostic,
+only after its current invocation digest matches the start record.
+This adds at most one service-control query (43 total admin bus queries).
+Do not poll or subscribe to job events. Allow the configured stop interval
+to elapse, then use the final lifecycle round to verify completion.
+
+If ownership/invocation differs, a query fails, the stop allowance
+expires, or the final state is not terminal: halt and record cleanup
+unresolved. No signals to an arbitrary PID, wildcard stop, restart,
+reset-failed, daemon-reload or filesystem deletion is permitted.
+No absolute wall-clock promise is made for uninterruptible kernel I/O.
+
+Only administrator-confirmed exact-target completion closes this gate.
+The observer finishing or its owned busctl children exiting is NOT proof
+that the diagnostic service has stopped.
+
+5. SCOPE AFTER THE DIAGNOSTIC
+
+An API observation does not validate real worker/reconciler launch
+policy, cgroup/caller binding, credential/grant/ledger durability,
+worker disappearance or clone eligibility. Those remain later gates,
+including a separately authorised NEW disposable-clone rehearsal.
+Production recovery remains disabled.
+
+References, checked as public documentation only:
+  https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
+  https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html

@@ -1,0 +1,306 @@
+STAGE 8 TEST INTEGRATION - STAGE B RESULTS
+
+Outcome: Stage B test-lifecycle adaptation completed.
+Latest committed HEAD remains bcd5150dd5534d002e026cc2207420589e02ad2c.
+All Stage A and Stage B working changes remain uncommitted.
+Stage C and Stage D have not been started as implementation stages.
+
+1. APPROVAL AND SAFETY PRECONDITIONS
+
+The operator supplied the production authorisation configuration output:
+  HWS_PRODUCTION_RECOVERY_ENABLED=0
+
+This is operator-provided confirmation, not a successful privileged read by
+the assistant. No sudo or permissions bypass was used. Stage 8 authorisation
+was independently checked absent before development and again after validation:
+  /etc/weathercam/stage8-clone-authorisation.conf
+
+The user explicitly approved continuing Stage B. A newly discovered transitive
+engine import was stopped by the existing guard. Work paused for a decision;
+the user then specifically approved a test-only AST constants adapter.
+
+Development and test execution were initially confined to:
+  /tmp/hws-stage8-stage-b-export-s3fk5cm5
+
+No production/original-clone database, real credential, runtime lock or
+unrelated untracked file was copied into that export.
+
+2. FILES MODIFIED
+
+  test_stage8_safety.py
+    All 89 existing test methods retained with AST-identical bodies.
+    Guarded setUp initialises aliases/constants and immediately owns cleanup.
+    main() is now a thin unittest runner for the same guarded class.
+
+  test_stage8_prepare_clone.py
+    All 23 existing test methods retained with AST-identical bodies.
+    Guarded setUp replaces the main()-only bootstrap and legacy audit hook.
+    main() is now a thin unittest runner for the same guarded class.
+
+FILES CREATED
+
+  hws_stage8_test_fixtures.py
+    Shared guarded unittest lifecycle, fixture-only account/metadata views,
+    local comparison sentinels, and approved AST-only engine constants view.
+
+  test_stage8_test_fixtures.py
+    Five focused bootstrap/identity regression cases.
+
+  stage8-test-integration-stage-b-results.txt
+    This results report.
+
+FILES DELIBERATELY UNCHANGED
+
+  hws_stage8_test_safety.py
+  test_stage8_test_isolation.py
+  stage8-test-isolation-stage-a-results.txt
+  HWS_Stage_8_GitHub_Copilot_Handover.md
+  .github/workflows/test.yml
+  all runtime recovery/authorisation modules and the recovery engine
+  deployment manifest, inventory and all nine historical rollback hashes
+
+No files were staged or committed. Existing untracked work was preserved.
+
+3. IMPLEMENTATION
+
+Guarded lifecycle:
+  Normal unittest setUp enters the existing Stage A guard before importing
+  recovery dependencies or creating case databases. An ExitStack is then
+  registered with unittest cleanup before any subsequent setup action.
+  Module aliases, ROOT, HOUR, MISSING and execution_lock are scoped patches.
+  Cleanup restores their previous values/removes newly introduced aliases.
+  Both suites share this lifecycle under discovery and their direct runners.
+
+Disposable resources:
+  Every case owns a private /tmp/hws-stage8-tests-<unique> guard root.
+  Safety clones remain direct children of that root, preserving require_fixture.
+  Preparation cases use private nested source/clone fixture directories.
+  The existing Stage A guard tracks and explicitly closes SQLite connections
+  before deleting the fixture tree; SQLite context managers alone are not
+  relied on to close connections.
+
+Portable identity views:
+  Actual fixture ownership is checked against the real runner and fixture
+  group before mapping observations to simulated production UID/GID 1000.
+  Only explicitly designated fixture engine artifacts appear root-owned.
+  File type, modes, inode/device, link count, size and timestamps are retained.
+  Explicit incorrect owner/group observations are not repaired by the mapper.
+  Negative ownership and account tests continue to reject invalid identities.
+
+  OS views are installed only in selected recovery modules. A scoped import
+  adapter handles their local "import os" statements, delegating every other
+  import unchanged. The process-global UID/GID getter functions are unchanged.
+  Fixture Path metadata views and all import/API patches are restored after
+  every case.
+
+Protected comparisons:
+  Production and preserved comparison constants in loaded recovery modules
+  are pinned to disposable local sentinels. Literal protected-path rejection
+  tests retain their original inputs and assertions; their metadata lookups
+  use explicit local stand-ins, not the real protected installation.
+
+Deleted reservation descriptors:
+  Preparation deliberately pins descriptors while files are replaced/unlinked
+  to detect inode changes and retain evidence. The test-only fstat identity
+  view supports metadata for those owned, deleted fixture descriptors while
+  preserving native inode/link information. The Stage A guard still rejects
+  reads/writes through deleted descriptors. It was not changed or weakened.
+
+Approved engine constants adapter:
+  Stage 7 weather preflight transitively imports SENSORS, MAX_HISTORY_SECONDS
+  and MAX_WINDOW_SECONDS from the recovery engine. The test bootstrap supplies
+  exactly those three data attributes in a temporary module view.
+  They are extracted from source AST, using literal containers, numeric
+  multiplication and the source's literal MPH_PER_MS conversion dependency.
+  No eval, executable engine compilation, engine module execution or guessed
+  policy values are used. The view contains no executable engine API, is
+  removed after every case, and refuses an already preloaded engine module.
+  The existing audit guard continues to prohibit actual engine execution.
+
+4. TEST EXECUTION AND RESULTS
+
+Final combined run in a fresh interpreter, preparation suite first:
+  23 preparation tests
+  89 safety tests
+  17 unchanged Stage A isolation tests
+   5 new bootstrap/identity tests
+  ----------------------------------
+  134 passed in 49.707 seconds.
+
+The same cases in globally reversed order in the same interpreter:
+  134 passed in 63.903 seconds.
+
+Final total: 268 successful executions; no skipped/deselected original cases.
+Unexpected independent-backstop violations: zero.
+All 528 registered fixture/sentinel roots from that final run were removed.
+
+An earlier focused preparation/adapter run also passed:
+  28 normally + 28 reversed; all 102 registered roots removed.
+
+The five new focused regressions demonstrate:
+  - Owned metadata mapping preserves identity/type/mode/link/timestamp fields,
+    leaves real account getters unchanged, and scopes root-owned artifacts.
+  - Wrong observed owner/group and wrong simulated execution account still fail.
+  - The temporary engine dependency exposes only data, not engine functions.
+  - Non-owned metadata cannot be translated into an accepted fixture identity.
+  - Deleted fixture descriptor identity is preserved while IO remains denied.
+
+Final combined command (export has subsequently been cleaned up):
+  cd /tmp/hws-stage8-stage-b-export-s3fk5cm5
+  env -i PATH=/usr/bin:/bin LC_ALL=C PYTHONPATH=. \
+    /usr/bin/python3 -S -B \
+    /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage_b_runner.py \
+    --prepare-first
+
+The session-artifact runner independently denies external filesystem/network/
+process effects and protected metadata inspection. Only explicitly registered
+disposable trees can receive mutations; export and standard-library code are
+read-only. Descriptor-relative operations retain their actual semantics.
+The helper's own denial is required for negative effect probes; a backstop
+exception is a failure, not a passing substitute.
+
+After EVERY case, the runner checked restoration of:
+  os file APIs and UID/GID getter identities; Path stat/lstat; import hook;
+  both SQLite connect aliases; tempfile state; bytecode setting; environment;
+  module-local os bindings; active guard state; execution/finalisation/
+  transition flags; engine constants-view removal; disposable root removal.
+
+Automated unittest MODULE discovery was separately verified under the same
+independent backstop:
+  test_stage8_safety:          89
+  test_stage8_prepare_clone:   23
+  test_stage8_test_isolation:  17
+  test_stage8_test_fixtures:    5
+
+Collection imported no recovery modules, created no fixture, activated no
+guard and caused no backstop violation. Required aliases are now initialised
+by the normal case lifecycle rather than by invoking main().
+
+Additional verification:
+  - AST comparison against original tracked source preserved all 112 original
+    test bodies/decorators/assertions exactly.
+  - All four changed/new Python files compiled successfully in memory.
+  - git diff --check passed for tracked changes.
+  - New-file no-index whitespace checks produced no whitespace errors.
+    Their status 1 denotes differing/added content, not a whitespace failure.
+  - Promoted files match the tested source hashes below.
+  - Existing deployment-validation scenarios inside the safety suite passed.
+
+5. INTERMEDIATE FAILURES AND CORRECTIONS
+
+1. The first run was blocked before executing engine module code, exposing the
+   transitive preflight import. No guard was disabled. The user approved the
+   AST-only constants view before work resumed.
+
+2. An initial literal-only AST reader rejected SENSORS wind-conversion
+   expressions. It was extended only for numeric multiplication and the
+   literal MPH_PER_MS dependency. It still never evaluates executable code.
+
+3. The first source-export selection lacked four preparation-only Python
+   dependencies. All four were already tracked in the repository:
+     sqlite_v3_recovery_attempts.py
+     sqlite_v3_recovery_checkpoints.py
+     sqlite_v3_recovery_production_snapshot.py
+     sqlite_v3_recovery_retry.py
+   Static import-closure inspection identified them and they were copied into
+   the disposable export. No new runtime dependency or release-contract
+   change was needed.
+
+4. The first fstat adapter reused an IO containment check that rejects deleted
+   descriptors, preventing an existing replaced-sidecar cleanup test from
+   reaching its native inode comparison. The adapter now distinguishes
+   fixture-descriptor METADATA from IO; the existing guard remains unchanged.
+   The deleted-descriptor regression verifies that distinction.
+
+All failed-run fixtures were reported removed by the independent runner.
+No failed run reached production/original-clone storage or external effects.
+
+6. GIT, SOURCE AND EXPORT INTEGRITY
+
+HEAD unchanged:
+  bcd5150dd5534d002e026cc2207420589e02ad2c
+
+Only these tracked paths changed:
+  test_stage8_safety.py
+  test_stage8_prepare_clone.py
+
+New Stage B paths are untracked:
+  hws_stage8_test_fixtures.py
+  test_stage8_test_fixtures.py
+  stage8-test-integration-stage-b-results.txt
+
+Staged diff: empty. File modes unchanged. No commit.
+All 70 pre-existing untracked paths, including Stage A artifacts and handover,
+remain byte-identical.
+
+Pre-existing-untracked aggregate SHA-256:
+  ad3c5972309ab3ec004e8aada1b7750e91a18fdb5b378072e47647ac90b64ecb
+
+Algorithm: SHA-256 of JSON-encoded sorted (relative path, file SHA-256) records;
+the three newly created Stage B paths are excluded from final comparison.
+
+Tested/promoted SHA-256 values:
+  hws_stage8_test_fixtures.py
+    8f355240703758c275abb60d9dd97b0930fecf521190c7fc94da0ef720459902
+  test_stage8_test_fixtures.py
+    30961d7b967dc0a51e3fe25666336e3adb1fc90cc025c584687e198342c4720b
+  test_stage8_safety.py
+    08ec558646d73a146b13596cb071f2e8a537a8ff4a4ba66325f523d443982aaa
+  test_stage8_prepare_clone.py
+    1875c137e9480184a2ee1c80b18e3d188f21fb2fc7274909511b0067dc745660
+
+The final export contained 61 source inputs. All 57 inputs outside the four
+Stage B changes stayed identical to their repository counterparts. After
+promotion/discovery validation, every exported file was compared with its
+repository counterpart, then exactly those 61 copies and their owned
+directories were removed. The source export no longer exists.
+
+The 44-file deployment contract and inventory are unchanged. Stage B helper
+filenames do not enter the sqlite_v3_recovery_stage8_*.py runtime-root scan.
+
+7. REMAINING WORK AND LIMITATIONS
+
+Stage C remains the next implementation/validation stage: focused pytest
+execution with plugin/cache/bytecode controls, broader lifecycle/isolation
+regressions, and explicit non-1000 account observations/runner validation.
+Pytest was not executed or installed during Stage B. No package-network or
+system-interpreter dependency changes were made.
+
+The current tests ran under the existing host account; no real UID/GID was
+changed. The new mapper uses actual ownership rather than requiring 1000,
+but a genuine non-1000 runner has not yet been exercised in this stage.
+
+Stage D CI changes remain outstanding. The CI workflow is untouched.
+No claim is made that the entire repository's general pytest/CI run is already
+verified. The old handover document was deliberately preserved and should be
+read together with this newer checkpoint.
+
+The harness is for trusted, serial Python tests, NOT an OS sandbox. Captured
+native APIs, saved references, pre-existing native objects and unaudited
+operations are not comprehensively sandboxed. Metadata/identity stand-ins are
+test simulations, not evidence about real production files or permissions.
+A preloaded real engine module is rejected rather than silently accepted.
+
+Stage B depends on the still-uncommitted Stage A helper. A future approved
+commit/export must include both layers; committed HEAD alone does not include
+the new test integration. No staging, commit, deployment, recovery rehearsal
+or production activation is implied or authorised by these results.
+
+8. SAFETY CONFIRMATION
+
+- Production and original Stage 8 clone databases were not accessed or changed.
+- Database reads/writes and SQLite backup used only disposable fixtures.
+- No real recovery engine code or recovery worker was executed.
+- Existing lifecycle/timeout/finalisation cases used their original mocked
+  runners/processes and disposable checkpoint transactions.
+- No Meteobridge requests, real socket/DNS effects, service operations or
+  process signals occurred during probes.
+- No services were started or restarted.
+- No authorisation file or persistent execution flag was changed.
+- Existing temporary in-memory test activation paths retained their original
+  assertions and restored all execution flags after every case.
+- Runtime code, engine bytes, release inputs and original clone stayed intact.
+- No sudo, Git staging, commit or prohibited shell-termination command was used.
+
+Stage B is complete within this test-only scope. Stop here pending Stage C
+approval; do not broaden into CI, runtime recovery or clone reconciliation.

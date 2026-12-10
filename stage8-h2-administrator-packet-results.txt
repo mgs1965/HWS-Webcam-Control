@@ -1,0 +1,126 @@
+STAGE 8 H2 ADMINISTRATOR / AUDIT PACKAGE RESULTS
+
+OUTCOME: PREPARED AND OFFLINE-VALIDATED; NOT EXECUTED ON THE HOST
+
+The administrator launch/cleanup procedure and independent native audit
+runner are prepared in this session's files directory.
+Repository source is unchanged in this phase.
+
+Files for review:
+  stage8-h2-administrator-procedure.txt
+  stage8-h2-administrator-launch-argv.json
+  stage8_h2_native_driver.py
+  stage8-h2-native-binding.json
+  stage8-h2-administrator-packet-integrity.json
+
+The binding keeps native execution, administrator attestation, service
+activation and ListJobs approvals FALSE. No approval was inferred from
+"continue", from the selected shared-host route, or from passing tests.
+
+The frozen private stage8-h2-native-source directory contains exactly the
+68 inputs from the previously validated observer candidate. It is an
+intentional persistent handoff resource, not a running service or a
+scratch database. Hashes are checked before and after import/observation.
+The source observer's previous 268-test result remains applicable because
+its input bytes are unchanged; that suite was not unnecessarily rerun.
+
+ADMINISTRATOR PROCEDURE
+
+The proposal starts only the reserved transient diagnostic unit with
+/usr/bin/sleep 90. It neither installs persistent units nor runs recovery.
+It requires administrator verification of binary/account support,
+inherited configuration, secret-free properties, supported assignments,
+collision refusal and absence of collateral service effects.
+
+The procedure distinguishes administrator actions from the unprivileged
+observer. Normal sleep expiry and RuntimeMaxSec are not accepted as
+cleanup proof without exact-target lifecycle verification.
+
+Lifecycle inspection is separately bounded to three rounds for this
+exact unit, no enumeration/GetAll/journal/process inventory, at most
+42 bus queries. One conditional StopUnit requires explicit approval and
+a matching invocation digest, for at most 43 administrator queries.
+This is separate from the observer's maximum 11 busctl children.
+
+Public documentation showed --job-mode was only introduced in
+systemd-run 258, so that flag is deliberately absent. The administrator
+must verify the installed implementation's fail semantics; no unsupported
+setting may be removed silently to force a launch.
+
+No launcher argument was executed. Host compatibility is not yet proven.
+
+INDEPENDENT AUDIT RUNNER
+
+The driver independently validates fixed query order/arguments, bus
+owner/UID/PID and returned unit object using captured replies, rather
+than trusting the observer's own gate or report.
+It bounds reads before receiving data, caps stdout/stderr separately,
+tracks only owned child descriptors/PIDs and rejects unrelated signals,
+processes, paths, writes, sockets, SQLite, native ctypes and engine exec.
+
+Only approved source/standard-library reads, fixed boot reads, trusted
+busctl metadata and its exact subprocess bootstrap are permitted.
+Absent, expected source bytecode-cache lookups are allowed to fail
+normally; an existing unhashed source .pyc is rejected.
+The earlier import failure and final successful check are both retained.
+
+Native mode requires a separately approved binding and attestation.
+It creates an exclusive attempt marker before observation and refuses
+existing attempt/result evidence. Successful persistence updates the
+marker to COMPLETED; interruption leaves STARTED, still consumed.
+Results/markers are private, nofollow, exclusive files. No raw replies,
+stderr, property dictionaries or host identities are written.
+
+The audit runner never creates/starts/stops the diagnostic service.
+It is a cooperative Python backstop, not an OS sandbox or protection
+against malicious root, same-account code or native binaries.
+Only native execution can finally validate its real-host syscall path.
+
+OFFLINE VALIDATION
+
+Six embedded tests passed:
+  - Protected-path, mutation, network/process/SQLite/native-code denials.
+  - Import-only mode denies boot/process observation; unhashed bytecode
+    remains denied while absent cache candidates are harmless.
+  - Malformed identities and unreaped children are rejected.
+  - The actual H2 observer ran through installed audit hooks using
+    mocked children, streams, metadata and boot identities only.
+  - Complete synthetic 11-query sequence, pinned owner/object and
+    stdout/stderr descriptor budgets.
+  - Mocked one-shot persistence: existing outputs prevent execution,
+    a second attempt is refused, completion is recorded and interrupted
+    evidence remains consumed. All persistence fixtures were disposable.
+
+Separate actual import-only check, with native access disabled:
+  baseline NOT_REQUESTED; decision REVIEW; exit 2
+  zero boot reads
+  zero subprocess children
+  zero audit violations
+  empty stderr
+  all operational permissions false
+
+The synthetic observer test is explicitly fixture-labelled. It is not
+counted as a native H2 attempt and creates no real attempt/result marker.
+
+Persistent validation logs:
+  stage8-h2-native-driver-selftest.txt
+  stage8-h2-native-import-check.json
+  stage8-h2-native-import-check-red.json
+
+SAFETY AND NEXT GATE
+
+No native H2 invocation or original H1 repeat; no service lookup,
+creation, activation, stop, provisioning, sudo, authorisation change,
+database access/change, recovery, deployment, commit or push.
+The original Stage 8 clone and production databases remain untouched.
+Native attempt/result paths are absent. All original 75 untracked paths,
+the existing observer/tests, runtime44 and HEAD/index are preserved.
+
+Next: the responsible administrator reviews the procedure and verifies
+the stated prerequisites. Obtain explicit scoped approval before any
+administrator host inspection, setup/activation, conditional cleanup or
+one native observation. Failure/expiry never permits automatic retry.
+
+Readiness remains REVIEW, not PASS. Actual worker/reconciler containment,
+trust/credentials, grant/ledger durability and a NEW disposable-clone
+rehearsal remain later integration gates.

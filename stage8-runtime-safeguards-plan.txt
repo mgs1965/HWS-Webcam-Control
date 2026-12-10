@@ -1,0 +1,349 @@
+STAGE 8 BATCH-BOUNDARY AND LOCK-IDENTITY SAFEGUARDS PLAN
+Date: 2026-12-08
+Inspected HEAD: 1bedbb2501fd6b316e38ad148ebb777b176d7657
+Status: PLAN ONLY - IMPLEMENTATION REQUIRES SEPARATE APPROVAL
+
+1. PURPOSE / CURRENT CHECKPOINT
+
+Close two remaining runtime-safety gaps without changing recovery execution
+permission, database schemas or the original registered attempt:
+
+  A. Reject missing/regressed import-batch history as NO_BATCH evidence.
+  B. Bind the clone execution-lock lease to its actual file identity.
+
+Test integration A-D is complete and published. GitHub Actions run 48160077822
+passed all 168 Stage 8 methods on genuine UID/GID 1001, plus existing general,
+Chrome and release checks. Do not repeat that integration project.
+
+At planning inspection, HEAD and origin/main both equal 1bedbb2; tracked
+working tree/index are clean. There are 71 pre-existing untracked files.
+Only this new plan is written in the repository during this task.
+
+Stage 8 authorisation remains absent by metadata-only inspection.
+Production disablement remains based on the operator-confirmed
+HWS_PRODUCTION_RECOVERY_ENABLED=0 value, not a new independent configuration
+read. No permissions were bypassed.
+
+No runtime module was imported or executed, test was run, or database was
+opened to produce this plan. Conclusions below are source analysis, not new
+runtime test results.
+
+2. CONFIRMED CURRENT-SOURCE FINDINGS
+
+A. Missing/regressed history can reach NO_BATCH.
+
+sqlite_v3_recovery_stage8_verification.py:20-75 queries only import_batch rows
+with id > starting_batch. If none exist, the remaining checks concern the
+59 original observations and missing snapshot; they do not establish that
+the current maximum batch ID still equals starting_batch.
+
+sqlite_v3_recovery_stage8_registered.py:19-51 correctly validates the positive
+registered boundary and durable claim pin. Its latest-batch equality check
+at :103-108 deliberately applies only before_execution=True. Reconciliation
+calls it with before_execution=False.
+
+Consequently, deleting the boundary row or all batch rows in a disposable
+fixture, while leaving its observation/snapshot evidence unchanged, follows
+the same current NO_BATCH branch. An exception requiring review is needed;
+the current result API has no general REVIEW decision to return.
+
+Do not solve this by forcing equality in every post-execution registered
+validation: a legitimate recovery batch must be newer than the boundary.
+
+B. Lease validation checks descriptor liveness, not identity continuity.
+
+sqlite_v3_recovery_stage7_lock.py:19-35 stores a resolved pathname and fd.
+require_active() checks only the active flag and whether fstat succeeds.
+execution_lock() at :43-87 checks regular type, effective-UID ownership and
+absence of group/other permission bits, then takes nonblocking flock.
+It does not reject hard links or compare the current pathname with the fd.
+
+sqlite_v3_recovery_stage7_worker_finalise.py:318-334 delegates to that check,
+then compares resolved path strings. Replacing the pathname can therefore
+leave an apparently valid old-inode lease while a second opener locks a
+different inode.
+
+This is the per-clone Stage 7/8 execution lock. It is NOT the shared engine
+lock. sqlite_v3_recovery_stage8_subprocess.py:37-62 already has separate
+engine-lock identity checks; do not merge or weaken its distinct policy.
+
+C. Existing Stage 8 transaction boundaries already revalidate the lease.
+
+The lifecycle checks before checkpoint commit at
+sqlite_v3_recovery_stage8_lifecycle.py:151-152; failure handling does so at
+sqlite_v3_recovery_stage8_failure.py:183-184. Both retain exception-triggered
+checkpoint rollback and reserve the weather writer while assessing evidence.
+Strengthening the shared lease should protect those existing call sites
+without duplicating checks throughout the lifecycle.
+
+D. Shipping a shared-lock fix needs an explicit release-policy decision.
+
+The manifest already contains sqlite_v3_recovery_stage7_lock.py, but the
+inventory does not stage or back it up. It is one of 29 preserved artifacts.
+The installer will leave its deployed bytes unchanged.
+
+sqlite_v3_recovery_stage8_installer.py:23,74-120 enforces:
+  44 total / 15 staged / 9 rollback / 29 preserved / 6 new.
+Its status messages also hard-code the old counts at :327-330.
+test_stage8_deployment.py:113-127 asserts the same category contract.
+
+Thus editing only the shared source would not ship the lock correction.
+This is a release dependency, not permission to change deployment policy
+silently or to run an installer.
+
+3. RECOMMENDED CONTROLLED ORDER
+
+Phase 1: the smallest independently releasable batch-history correction.
+Phase 2: shared lock correction AND its approved release-input alignment.
+Phase 3: combined isolated validation and review.
+
+Approve each implementation scope explicitly. If the release-category change
+in section 6 is not approved, do Phase 1 only and leave the lock finding
+open. Do not claim a source-only lock prototype is deployable or complete.
+
+No phase approval here implies approval to commit, push, deploy or recover.
+The previous eight-file commit/push permission has been consumed.
+
+4. PHASE 1 - BATCH-HISTORY CORRECTION
+
+Expected changes:
+  sqlite_v3_recovery_stage8_verification.py
+  test_stage8_safety.py
+  stage8-deployment-inventory.txt
+
+Within reconcile_stage8():
+
+- Keep the positive starting boundary, durable execution pin, configuration
+  identity, lease validation, snapshot and observation checks intact.
+- Observe MAX(import_batch.id) and post-boundary candidates consistently.
+  Prefer an explicit read transaction on the existing read-only weather
+  connection so these queries share one SQLite snapshot. Do not open a
+  writable connection or reserve a writer in read-only reconciliation.
+- Reject a missing, invalid or regressed maximum with a descriptive
+  RuntimeError requiring review; never convert it into NO_BATCH.
+- Return NO_BATCH only when the observed maximum equals starting_batch,
+  no later batches exist, and all current observation/snapshot checks pass.
+- Preserve the BATCH path for exactly one newer candidate and preserve
+  ambiguity/provenance rejection. Do not require max == starting_batch
+  on the legitimate newer-batch path.
+- Preserve the existing result shapes and exception-based fail-closed API.
+  Do not introduce a REVIEW return value requiring broad caller changes.
+
+Use the existing connection; introduce no extra unclosed SQLite connection.
+Any explicit read transaction must end on both normal and exceptional paths.
+Do not claim separate weather/checkpoint reads are cross-database atomic.
+The mutation path must retain its weather-writer reservation and recheck.
+
+Refresh only the changed verification source's STAGED digest in the inventory.
+Keep all nine historical ROLLBACK entries byte-for-byte unchanged. Phase 1
+retains the complete 44/15/9/29/6 contract and unchanged manifest bytes.
+
+Focused regressions, extending the already guarded safety suite:
+
+- Empty import_batch history is rejected despite unchanged 59 observations
+  and missing snapshot.
+- A nonempty maximum below the pinned starting boundary is rejected under
+  equivalent evidence. Include supported nonhistorical positive boundaries.
+- A mocked nonzero worker result that regresses/removes batch history leaves
+  checkpoint RUNNING, attempt STARTED and the consumed claim CLAIMED, never
+  falsely FAILED or COMPLETE.
+- Inject the regression after initial lifecycle reconciliation but before
+  entering the failure transaction; its in-transaction evidence recheck must
+  reject and preserve checkpoint/attempt/claim state. Do not attempt a second
+  writer after the weather writer has already been reserved.
+
+Retain existing unchanged-boundary NO_BATCH success, dynamic-boundary success,
+one-newer-batch success, timeout/failure reconciliation, ambiguity, provenance
+and snapshot-mismatch cases. Do not duplicate those already-covered positives
+unless needed to demonstrate the new read-transaction behaviour.
+
+5. PHASE 2 - CLONE EXECUTION-LOCK IDENTITY
+
+Runtime change:
+  sqlite_v3_recovery_stage7_lock.py
+
+Keep the public execution_lock()/LockLease interface and nonblocking flock
+semantics. Implement one shared internal metadata check used at acquisition
+and require_active(), rather than adding parallel lock policies to callers.
+
+Acquisition:
+
+- Keep regular-file, effective-owner and existing permission checks.
+  Add singly-linked-file enforcement.
+- Retain O_NOFOLLOW; never resolve away the final component before applying
+  that protection. Freeze an absolute canonical parent/leaf identity without
+  silently accepting a final symlink.
+- Reject nonregular existing entries without a potentially blocking open;
+  use appropriate no-follow/nonblocking open safeguards and post-open checks.
+- After successful flock, pin the held descriptor's device/inode and compare
+  the current non-followed pathname to it before exposing a lease.
+
+require_active():
+
+- Preserve inactive/invalid-descriptor rejection.
+- Recheck descriptor and current non-followed pathname against the originally
+  pinned device/inode, not merely against each other.
+- Require both observations to remain regular, singly linked, correctly
+  owned and without forbidden permission bits.
+- Missing paths, changed inode/device, new symlinks/hard links, permission
+  drift or invalid descriptors must fail explicitly.
+
+Preserve existing allowed owner permission bits; do not silently add an exact
+0600 or GID policy where the current clone-lock policy does not require one.
+Do not change the separate engine-lock identity, ownership or mode policy.
+
+Invalidate the lease and close the original descriptor on every exit.
+Never repair the lock by unlinking/recreating, truncating, chmod/chown,
+reacquiring a replacement inode, or falling back to another pathname.
+Retain current intentional lock creation for approved fixture callers;
+do not broaden creation into production/protected locations.
+
+Extend test_stage8_safety.py using its existing guarded fixture/bootstrap:
+
+- Reject a pre-existing hard-linked lock and a link added during a lease.
+- Detect deletion/replacement/rename and final-component symlink substitution
+  during an active lease, including replacement around acquisition checks.
+- Preserve ordinary mutual exclusion using independent opens of the same
+  fixture inode; no real subprocess, fork or service is needed.
+- Reject ownership/permission drift without globally replacing UID/GID getters.
+- Inject pathname replacement after the checkpoint/claim updates but before
+  the existing final lease check, separately in finalisation and failure.
+  Assert transaction rollback leaves RUNNING/STARTED/CLAIMED unchanged.
+  In a committed-weather case, preserve that weather evidence rather than
+  falsely claiming its commit was rolled back.
+
+All replacements and aliases belong to private fixtures. Close any additional
+test descriptors explicitly. Do not execute legacy multiprocessing scripts
+on this shared host to obtain cross-process evidence.
+
+Expected to remain unchanged:
+  sqlite_v3_recovery_stage7_worker_finalise.py
+  sqlite_v3_recovery_stage8_lifecycle.py
+  sqlite_v3_recovery_stage8_failure.py
+  sqlite_v3_recovery_stage8_subprocess.py
+
+Their existing validation call sites should inherit the strengthened check.
+If tests demonstrate a missing validation boundary, stop and report before
+expanding this allowlist; do not silently widen the implementation.
+
+6. PHASE 2 RELEASE ALIGNMENT - EXPLICIT APPROVAL REQUIRED
+
+Recommended justified category change, preserving exactly the SAME 44 files:
+
+  Category             Current    Proposed
+  Runtime artifacts       44          44
+  Staged                  15          16
+  Rollback                 9          10
+  Preserved               29          28
+  New                      6           6
+
+Promote only sqlite_v3_recovery_stage7_lock.py from preserved to staged,
+with a new rollback entry. Preserve every one of the nine existing historical
+rollback names/hashes exactly. Add, do not replace, the tenth entry.
+
+Current 1bedbb2 source blob for the old lock has SHA-256:
+  7abdd4dea002185f23b9c79af79f7f4aa723c2641549716c57c66628e7e7eabd
+
+This is a reproducible candidate rollback baseline from Git, NOT proof of
+the currently deployed /opt file. Do not inspect deployment paths during
+implementation or substitute an unverified live hash. A later separately
+approved deployment preflight must reject any deployed-baseline mismatch;
+do not relabel unexpected deployed bytes as an approved rollback baseline.
+
+Directly coupled files, in addition to the Phase 2 runtime/test change:
+
+  stage8-deployment-inventory.txt
+  sqlite_v3_recovery_stage8_installer.py
+  test_stage8_installer.py
+  test_stage8_deployment.py
+
+Add the hardened lock's staged digest and old blob's rollback digest.
+Change the installer's fixed approved counts, dependent checks and status
+messages consistently. Do not make counts auto-accept whatever the inventory
+happens to contain. Update fixture categories and dependent test assumptions
+such as STAGED[9:] so the tenth replaced file is not mistaken for a new file.
+
+Installer tests must demonstrate actual replacement of the named lock Python
+module, restoration of its old bytes on injected failure/explicit rollback,
+and rejection of changed old-lock rollback/deployed-fixture hashes.
+Retain all existing installer safety and rollback cases.
+
+Keep manifest entries, destinations, unit mapping, source-only installer
+policy and engine source/fingerprint unchanged. The installer remains
+excluded ONLY from initial runtime-root discovery, not from recursive
+dependency discovery. No new runtime module or 45th artifact is needed.
+
+Do not edit actual lock files: the deployment artifact is the Python source
+sqlite_v3_recovery_stage7_lock.py, not a .lock file or the shared engine lock.
+
+7. VALIDATION AFTER IMPLEMENTATION APPROVAL
+
+Work first in a new private source-only export and disposable test environment.
+Copy only required tracked/candidate source, SQL and release inputs; no live
+databases, .env, credentials, authorisations or runtime lock files.
+
+Use the existing Stage A guard, Stage B fixture adapter and independent
+backstop. Do not weaken them to accommodate a runtime fix. Keep all existing
+112 safety/preparation methods and assertions; add only defect-focused cases.
+
+Existing seven-file CI selection already covers the proposed test locations.
+No new workflow partition or new test dependency is planned.
+
+Validation order:
+
+1. Static candidate/import/manifest inspection and inert pytest collection.
+   Record the explicit new method inventory; existing local session drivers
+   hard-code old 89/168 counts and must not be reused unchanged or have their
+   count assertions silently removed.
+2. New focused negatives must fail against the unfixed source and pass with
+   the corresponding fix, using guarded disposable fixtures only.
+3. Run all seven Stage 8 suites together normally and in global reverse order,
+   with per-case state/flag/connection/root cleanup checks.
+4. Exercise unittest and the original direct entrypoints through the same
+   independent backstop. Verify wrong-owner/account negatives and simulated
+   non-1000 observations remain effective.
+5. Validate the candidate 44-file closure and all staged source hashes.
+   Phase 1 must preserve 15/9/29/6; Phase 2, only if approved, must enforce
+   16/10/28/6 and preserve the original nine rollback hashes.
+6. Run installer/deployment tests using private destinations and owned fixture
+   metadata only; never invoke real installation, even as a supposed dry-run.
+7. Verify engine, flags, authorisation code, manifest membership and unrelated
+   files against baseline. Remove exact owned exports/environments/fixtures.
+8. Produce a results report. Commit/push requires separate approval. Only
+   after that approval, obtain a new genuine UID/GID-1001 GitHub Actions run
+   for the new source; the successful 1bedbb2 run is not evidence for a fix.
+
+A missing pytest runner may be installed only into a disposable environment
+after a missing-runner check, using the previously approved scrubbed PyPI-only
+policy. Do not alter system/application dependencies.
+
+8. LIMITS / NON-GOALS
+
+- No stopped-worker proof, reconciliation-only completion API, retry,
+  rollback-readiness change or repair of the original unresolved attempt.
+- No engine execution, recorded-response replay, live Meteobridge access,
+  service operations, deployment, production activation or sudo.
+- No database schema change or default authorisation/execution-flag change.
+- No general installer crash journal, directory-policy redesign or unrelated
+  Stage 7 refactor.
+- No claim that metadata checks make advisory locks an OS security sandbox,
+  eliminate all filesystem/SQLite TOCTOU windows, or establish cross-database
+  atomicity. Revalidate at the defined existing mutation/commit boundaries.
+
+Missing worker-termination evidence still requires holding an interrupted
+attempt for review. Fixing NO_BATCH history checks does not independently
+authorise its failure transition, and a lock exception does not prove that
+an already committed weather batch was rolled back.
+
+9. APPROVAL BOUNDARY / SAFETY CONFIRMATION
+
+Recommended next approval is Phase 1 only, then review its results.
+Phase 2 additionally needs explicit approval for both the shared Stage 7
+runtime change and the 16-staged/10-rollback/28-preserved release policy.
+If the existing 15/9/29/6 category counts must remain absolute, stop Phase 2
+and design a separately reviewed release route instead of bypassing them.
+
+Planning modified no pre-existing repository files, index, runtime code,
+databases, authorisations, flags or services, and made no commit or push.
+The original Stage 8 clone was not inspected or modified. Production remains
+outside this work. All prior untracked work is preserved.

@@ -1,0 +1,332 @@
+STAGE 8 RUNTIME SAFEGUARDS - PHASE 2 RESULTS
+Date: 2026-12-09
+Baseline HEAD: 1bedbb2501fd6b316e38ad148ebb777b176d7657
+Status: PHASE 2 IMPLEMENTED AND LOCALLY VERIFIED; UNCOMMITTED
+
+1. APPROVAL / SCOPE
+
+The operator explicitly approved:
+  "Approve lock correction and 16/10/28/6 release categories"
+
+Implemented the shared Stage 7/8 clone execution-lock correction and its
+directly coupled installer/inventory/test alignment. This does not change
+the separate recovery engine lock or enable any recovery operation.
+
+Exactly the same 44 runtime artifacts and destinations remain in the manifest.
+Approved category transition:
+  Staged 15 -> 16; rollback 9 -> 10; preserved 29 -> 28; new remains 6.
+
+Only sqlite_v3_recovery_stage7_lock.py moves from preserved to staged, with
+a tenth rollback entry. All nine previous historical rollback entries are
+unchanged. The existing uncommitted Phase 1 correction is preserved.
+
+2. FILES MODIFIED / ADDED
+
+Six existing files modified in this phase:
+
+  sqlite_v3_recovery_stage7_lock.py
+    Shared metadata/identity validation and hardened lease acquisition.
+
+  test_stage8_safety.py
+    Fifteen guarded lock regressions/compatibility cases and fixture helpers.
+    All previous 96 safety methods, including the seven Phase 1 cases,
+    retain their AST bodies and assertions.
+
+  sqlite_v3_recovery_stage8_installer.py
+    Fixed approved 16/10/44 counts and 28-preserved expectation; matching
+    CLI help, installed count and preflight messages.
+
+  stage8-deployment-inventory.txt
+    Adds the hardened lock's STAGED digest and old Git blob's ROLLBACK digest.
+    No previous entry, including Phase 1's verification digest, changed.
+
+  test_stage8_installer.py
+    Uses the named clone-lock module as the tenth replacement, not a
+    preserved/new artifact. Adds three release-policy/hash regressions.
+    Existing install, injected-failure and explicit-rollback checks include
+    replacement and restoration of that named module.
+
+  test_stage8_deployment.py
+    Enforces 44/16/10/28/6 and verifies the lock is staged and rollback-backed.
+
+New repository file:
+  stage8-runtime-safeguards-phase2-results.txt
+
+No files were staged or added to Git. No commit, push or deployment occurred.
+The verification source was already modified by Phase 1 and is unchanged
+by this phase. All 23 preparation methods are unchanged. Existing isolation
+helpers, CI workflow, manifest, engine and authorisation modules are unchanged.
+
+3. RUNTIME CORRECTION
+
+_lock_identity() validates both the held descriptor and the current
+non-followed pathname:
+  - Regular file.
+  - Exactly one hard link.
+  - Effective-UID ownership.
+  - No group/other permission bits.
+  - Matching device/inode.
+
+LockLease pins that device/inode and rechecks against the original pin on
+every require_active(). Merely making the descriptor and pathname agree on
+a different identity is insufficient.
+
+Acquisition canonicalises the parent while preserving the final component
+for O_NOFOLLOW. O_NONBLOCK prevents a FIFO or other nonregular entry from
+causing a potentially blocking open; post-open metadata rejects such entries.
+The same shared checks run before flock and again after successful
+nonblocking exclusive flock, before the lease is exposed.
+
+Owner permission bits retain their previous policy: no new exact-0600 or GID
+requirement is imposed. Nonblocking mutual exclusion and the public
+execution_lock()/LockLease interface remain intact.
+
+Every context exit invalidates an exposed lease and closes the original
+descriptor. Failed acquisition also closes its descriptor. No lock repair,
+unlink/recreation, truncation, chmod/chown, fallback pathname or reacquisition
+was added. Intentional creation by existing callers is retained.
+
+The lifecycle, failure handler and shared finalisation validator were not
+modified. Their existing lease checks inherit the hardened implementation.
+No missing commit-validation boundary was found in the exercised cases.
+
+4. NEW TEST COVERAGE
+
+Fifteen guarded safety methods cover:
+  - Pre-existing hard links and links added during a held lease.
+  - Deletion, rename, inode replacement and final-component symlink
+    substitution, including a symlink back to the original held inode.
+  - Final symlink rejection at acquisition without modifying its target.
+  - FIFO rejection with an assertion preventing a blocking open even when
+    testing the old, unfixed source.
+  - Replacement immediately after open and immediately after flock.
+  - Permission drift and independent descriptor/pathname ownership drift.
+  - Original device and inode pinning when both metadata observations are
+    made to agree on a different identity.
+  - Retention of allowed owner permission bits.
+  - Exclusion between independent opens and successful subsequent acquisition.
+  - Invalid descriptor rejection and normal/exceptional exit cleanup.
+  - Path replacement after checkpoint, attempt and claim updates, immediately
+    before the existing final lease check, in both finalisation and failure.
+
+Both precommit injections leave RUNNING/STARTED/CLAIMED unchanged after the
+checkpoint transaction rolls back. The finalisation case additionally proves
+that a previously committed weather batch and inserted observation survive:
+checkpoint rollback does not imply weather rollback.
+
+Three new installer methods reject a changed lock rollback copy, a changed
+deployed-fixture lock baseline, and the previous 15/9 category inventory,
+before any unintended destination writes. Existing rollback tests explicitly
+exercise the named lock's new and restored bytes.
+
+All databases, lock files, symlinks, hard links and destinations used here
+belong to disposable fixtures. Worker results are mocks, not real recovery.
+
+5. VALIDATION / RESULTS
+
+All execution occurred in a source-only private export, not the live checkout.
+The final seven-suite method inventory is:
+  Safety 111; preparation 23; isolation 17; fixture bootstrap 5;
+  integration 8; deployment 9; installer 20: TOTAL 193.
+
+Red/green evidence:
+
+  Final 15 lock cases against the original lock source:
+    Ten methods expose original defects; five compatibility cases pass.
+    Pytest's method/subtest accounting reports:
+      17 failed, 10 passed, 178 deselected, 2 subtests passed; 5.94 seconds.
+    These are expected failures, not 17 different collected test methods.
+    Independent backstop clean; all 31 owned roots removed.
+
+  Final lock cases against hardened source:
+    15 passed, 14 subtests passed; 178 intentionally deselected; 6.24 seconds.
+    All 31 owned roots removed.
+
+  Installer/deployment selection against original installer counts:
+    10 failed, 19 passed, 164 deselected, 9 subtests passed; 3.08 seconds.
+    Expected incompatibility with the newly approved inventory/fixtures.
+    Original installer restored to candidate bytes immediately afterwards.
+    All 30 owned roots removed.
+
+  Installer/deployment selection against aligned installer:
+    29 passed, 25 subtests passed; 164 intentionally deselected; 3.87 seconds.
+    All 30 owned roots removed.
+
+Final full validation, using the tightened independent runner:
+
+  Pytest normal order:
+    193 passed, 101 subtests passed; 104.98 seconds.
+    All 354 owned roots removed.
+
+  Pytest global reverse order:
+    193 passed, 101 subtests passed; 110.31 seconds.
+    All 354 owned roots removed.
+
+  Standard unittest module discovery/loading:
+    193 tests, OK; 68.371 seconds.
+    All 354 owned roots removed.
+
+  Original direct script entrypoints through guarded runpy:
+    Safety 111 tests, OK; 90.758 seconds.
+    Preparation 23 tests, OK; 9.563 seconds.
+    All 269 owned roots removed.
+
+Both full pytest collections asserted inert imports and all 193 expected
+methods. Full runs skipped/deselected no methods. Per-case checks verified
+guard deactivation, environment/global/API restoration, absent executable
+engine module and restored false runtime flags.
+
+Static validation parsed candidate Python sources without executing them,
+confirmed the exact six-file change allowlist and preserved all 119 existing
+safety/preparation method bodies. Candidate source whitespace and
+git diff --check passed.
+
+The actual 44-file closure, source hashes and 16/10/28/6 inventory were checked
+by deployment tests. Installer tests used private destination directories
+only, including normal installation, automatic rollback and explicit rollback.
+No real installer invocation or deployment-path inspection occurred.
+
+6. INITIAL FAILURES / ISOLATION LIMITATIONS
+
+Initial source-copy setup needed creation of the tracked workflow's parent
+directory. This was corrected before candidate execution. A subsequent
+diagnostic command had an indentation error and changed no files.
+
+The first normal/reverse pytest runs both passed all 193 methods. An initial
+parallel unittest run stopped at the first preparation setup after 111 safety
+methods: FixtureGuard rejected a nonfixture filesystem-read attempt during
+importlib directory-cache discovery. All 224 owned roots were removed.
+The guard failed closed; this was not permitted external access.
+
+The session-artifact directory containing the independent driver was present
+in Python's default script search path, although it is not an allowed test
+source root. Only the disposable runner was tightened to remove that external
+search-path entry. No guard/read-root permission was expanded, no assertion
+was suppressed, and no repository isolation-helper change was made.
+The final unittest, both pytest orders and both direct entrypoints then passed.
+The initial failure log is retained, not relabelled as a pass.
+
+The runner otherwise retains the established independent filesystem,
+database, network/process/signal and actual-engine-execution backstop.
+Its explicit expected counts and new lock/release selectors were updated.
+The shared host is not an OS sandbox, and these Python safeguards are
+cooperative trusted-test boundaries, not protection against arbitrary native
+code or hostile same-account processes.
+
+No legacy multiprocessing/real-process Stage 7 scripts were executed on this
+host. The existing Stage 8 compatibility paths were exercised under the guard;
+new genuine non-1000 CI and general-suite evidence still require publication.
+
+7. RELEASE INTEGRITY / CANDIDATE HASHES
+
+The manifest is byte-identical: same 44 filenames, destinations and unit map.
+The source-only installer remains excluded only from initial runtime roots;
+recursive imported dependencies are not suppressed.
+
+All nine previous rollback lines are byte-identical. The added tenth baseline:
+  sqlite_v3_recovery_stage7_lock.py
+  7abdd4dea002185f23b9c79af79f7f4aa723c2641549716c57c66628e7e7eabd
+
+That hash was verified against the old Git HEAD blob. It is not a claim about
+currently deployed /opt bytes, which were not inspected. A later authorised
+deployment must reject a mismatched deployed baseline; do not silently replace
+the approved rollback digest with unexpected live bytes.
+
+Final SHA-256:
+  sqlite_v3_recovery_stage7_lock.py
+    e4fbb0be1a7c1ac1475d56520c4466bf57ae6a99b3fa29491b27c738e4c536b8
+  sqlite_v3_recovery_stage8_installer.py
+    a8db85a52fab228fe33dae714afa7c393ffd1d5d5dc344fd43dc3e89d9b38e19
+  stage8-deployment-inventory.txt
+    ef8026b899494db1df79d0edee72532010b5d273fe9b7801bf23d53afe2b0ab1
+  test_stage8_deployment.py
+    04caea8e7ef105e19467d81573e96d10f6ada8c131b7475c1fd17d5d73636fbc
+  test_stage8_installer.py
+    1add3ae857aabfb289e997da563ad42e8a1577e4ebf0d518246387b3dacb0b69
+  test_stage8_safety.py
+    e140d29255054333bc2fa81aa2b3c2c1ef1c28329f146c2af0bb43855794a4c1
+
+All 62 candidate repository inputs were byte-identical with the promoted
+checkout before cleanup. Every input outside the six-file Phase 2 allowlist
+remained identical to the Phase 2 baseline, including Phase 1 verification,
+engine/fingerprint, runtime defaults, authorisation code and workflow.
+
+8. ENVIRONMENT / CLEANUP / EVIDENCE
+
+System Python lacked pytest. Only a disposable venv received the previously
+verified pinned runner: pytest 9.2.0, iniconfig 2.3.1, packaging 26.4,
+pluggy 1.7.0 and pygments 2.21.0.
+Pip used scrubbed environment, PIP_CONFIG_FILE=/dev/null, explicit PyPI,
+binary wheels only and no cache. No system/application dependencies changed
+and no unexpected package-index inconsistency occurred.
+
+Tests used scrubbed environment, private HOME, -B,
+PYTHONDONTWRITEBYTECODE=1, PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 and disabled pytest
+cache output. The export held exactly 62 candidate inputs plus private pytest
+ini, with no databases, credentials, authorisations, runtime locks or pycache.
+
+Removed only the exact owned, mode-0700 private resources:
+  /tmp/hws-stage8-phase2-export-zrv212ta
+  /tmp/hws-stage8-phase2-env-7bzixl4y
+
+Their ownership/type/mode and final absence were checked. Each runner checked
+removal of all its own fixtures; unrelated temporary directories were not
+deleted.
+
+Durable session evidence:
+  /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files
+  stage8-phase2-baseline.json
+  stage8_phase2_runner.py
+  phase2-candidate-hashes.json
+  phase2-lock-before-final.log
+  phase2-lock-after-final.log
+  phase2-release-before.log
+  phase2-release-after.log
+  phase2-pytest-normal-final.log
+  phase2-pytest-reverse-final.log
+  phase2-unittest.log                 initial failed-closed run
+  phase2-unittest-final.log           successful final run
+  phase2-entrypoints.log
+  phase2-final-git-status.txt
+
+9. GIT STATE / SAFETY / REMAINING WORK
+
+HEAD remains 1bedbb2501fd6b316e38ad148ebb777b176d7657. Index empty.
+Total tracked modifications, including the preserved Phase 1 source:
+  M sqlite_v3_recovery_stage7_lock.py
+  M sqlite_v3_recovery_stage8_installer.py
+  M sqlite_v3_recovery_stage8_verification.py
+  M stage8-deployment-inventory.txt
+  M test_stage8_deployment.py
+  M test_stage8_installer.py
+  M test_stage8_safety.py
+
+All 73 pre-existing untracked files are unchanged. This report is the only
+new repository file, making 74 untracked files. Earlier reports/handover
+remain historical checkpoints and were not rewritten.
+
+No production or original-clone database was opened, queried, copied or
+modified. No real recovery/engine execution, Meteobridge request, Pi service
+operation, sudo, authorisation change or on-disk execution-default change
+occurred. Only explicitly disposable fixture databases were mutated.
+No commit, push or new remote workflow run occurred.
+
+Stage 8 authorisation remains absent by metadata-only inspection.
+Production disablement remains based on the earlier operator-supplied
+HWS_PRODUCTION_RECOVERY_ENABLED=0 confirmation, not a fresh read of the
+restricted configuration. Permissions were not bypassed.
+
+Remaining gates:
+  - Separate approval to commit/push the combined Phase 1/2 candidate and
+    obtain genuine non-1000 CI/general-suite evidence for its exact SHA.
+    The earlier successful 1bedbb2 CI run is baseline evidence only.
+  - Reconciliation-only completion and worker-termination proof need a
+    separately approved implementation scope. No original-attempt repair,
+    retry, authorisation or execution is implied by these passing tests.
+  - Broader interrupted-install/rollback safeguards, offline engine testing,
+    separately approved new-clone rehearsal and operational acceptance remain.
+
+Advisory lock metadata checks do not eliminate every filesystem/SQLite
+TOCTOU window or provide cross-database atomicity. A checkpoint rollback or
+lock exception does not undo an already committed weather batch.
+Phase 2 local scope is complete; no later development/recovery phase started.

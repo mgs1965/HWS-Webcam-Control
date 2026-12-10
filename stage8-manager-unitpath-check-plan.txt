@@ -1,0 +1,198 @@
+STAGE 8 - PROPOSED M1 RUNNING-MANAGER UNITPATH CHECK
+Prepared: 2026-12-10
+Status: PLAN ONLY - NO IMPLEMENTATION OR NATIVE EXECUTION APPROVAL
+
+PURPOSE
+
+Close one specific evidence gap: obtain the running system manager's
+actual UnitPath, without a service launch or a GetAll dump.
+The installed systemd-analyze manual says its unit-paths command reports
+compiled paths, not the running manager's actual list.
+
+The operator-reported reference commands completed, and the reported
+compiled-path inventory listed no matching candidate files/drop-in
+directories. Those outputs do not establish actual lookup paths, loaded
+defaults, property assignment support, collision behaviour or absence of
+collateral service operations.
+
+This proposed check is a NEW profile, M1-MANAGER-UNITPATH.
+It is not a repeat of consumed H1, an H2 diagnostic observation, or an
+administrator attestation of all five readiness items.
+
+1. EXACT PROPOSED NATIVE SCOPE - NOT APPROVED TO RUN
+
+Caller: unprivileged mgs; reject effective UID 0 before any host probe.
+Executable: root-trusted absolute /usr/bin/busctl only.
+Environment: exactly PATH=/usr/bin:/bin and LC_ALL=C.
+No arbitrary address, executable, unit or property options.
+No systemd-run, service activation, LoadUnit or service-control call.
+
+Ordered successful sequence:
+  B1. Read /proc/sys/kernel/random/boot_id once.
+  Q1. org.freedesktop.DBus.GetNameOwner("org.freedesktop.systemd1").
+  Q2. org.freedesktop.DBus.GetId().
+  Q3. org.freedesktop.DBus.GetConnectionUnixUser(owner from Q1).
+  Q4. org.freedesktop.DBus.GetConnectionUnixProcessID(owner from Q1).
+      Require UID 0 and PID 1; retain that authenticated unique owner.
+  Q5. org.freedesktop.DBus.Properties.Get(
+        "org.freedesktop.systemd1.Manager", "UnitPath")
+      on /org/freedesktop/systemd1, addressed to that UNIQUE owner.
+      Input signature: ss. Reply: v containing exactly an as value.
+  Q6. org.freedesktop.DBus.GetNameOwner("org.freedesktop.systemd1").
+  Q7. org.freedesktop.DBus.GetId().
+  Q8. org.freedesktop.DBus.GetConnectionUnixUser(owner from Q6).
+  Q9. org.freedesktop.DBus.GetConnectionUnixProcessID(owner from Q6).
+      Require the same bus identity/owner, UID 0 and PID 1.
+  B2. Read the same boot-ID file once; require continuity with B1.
+
+Maximum: nine D-Bus calls/owned busctl children and two boot-ID reads.
+Failures may execute only a prefix. Stop at the first detectable
+identity, transport, permission, shape, output-budget or timeout failure.
+No retries, alternate API, automatic repair or expanded query set.
+
+Q1-Q4 and Q6-Q9 use only the bus-daemon interface on its fixed object.
+Only Q5 uses Properties.Get. No GetAll, Environment/DefaultEnvironment,
+GetUnit, ListUnits, ListJobs, unit/service property calls, subscriptions,
+cgroup/process inventory, filesystem/configuration scan or engine call.
+Do not read any path returned in UnitPath during this observation.
+No production/original-clone database or original-clone access.
+
+2. RESULT, OUTPUT AND PRIVACY
+
+Always return REVIEW, never operational PASS or administrator readiness.
+Keep all operational, activation and restore permission fields false.
+Default/import/help must be inert; only an explicit approved observation
+path may reach a boot read or subprocess.
+
+Strictly validate the busctl JSON envelope and nested variant/string
+array. Do not accept duplicate JSON keys or guess alternate wire shapes.
+Fixture shapes are declared hypotheses until an approved observation.
+Unsupported native JSON is REVIEW, not permission to retry or weaken
+validation.
+
+Bound UnitPath to at most 64 entries and each UTF-8 entry to 4096 bytes.
+Do not normalise, resolve, stat or follow returned paths.
+Reject structurally invalid/non-absolute/traversal/control-character
+entries with a fixed non-sensitive reason.
+
+Only exact standard paths from the operator's reported compiled list
+may appear verbatim in persisted output:
+  /etc/systemd/system.control
+  /run/systemd/system.control
+  /run/systemd/transient
+  /run/systemd/generator.early
+  /etc/systemd/system
+  /etc/systemd/system.attached
+  /run/systemd/system
+  /run/systemd/system.attached
+  /run/systemd/generator
+  /usr/local/lib/systemd/system
+  /lib/systemd/system
+  /usr/lib/systemd/system
+  /run/systemd/generator.late
+
+Preserve order of recognised entries. Unexpected paths are withheld,
+counted/digested and leave the lookup-path review unresolved; do not
+silently drop them or claim that this standard-path list is exhaustive.
+Legitimate custom UnitPath configuration is possible.
+Do not assume the actual list must equal the compiled list: the installed
+manual notes that empty directories may be omitted from the manager list.
+
+Persist no raw reply, stderr, bus ID, unique owner or boot ID.
+Use sanitised check outcomes, counts and identity/path-list digests.
+Even an observed, stable, entirely recognised UnitPath does not establish
+effective configuration or prove that launching a unit is safe.
+
+3. SMALLEST SOURCE-ONLY IMPLEMENTATION PROPOSAL
+
+Proposed repository edits, subject to source-only approval:
+  - Add hws_stage8_manager_preflight.py as an operator sidecar.
+  - Add focused mocked cases to existing test_stage8_safety.py.
+
+The hws_ name deliberately stays outside the 44-file deployment contract.
+Do not change the manifest, installer policy, runtime transport whitelist,
+H1/H2 modules, launch recipe, H2 binding, frozen H2 source or approvals.
+No commit, push, deployment, package installation or service operation.
+
+Actual prior art inspected:
+  hws_stage8_host_preflight.py: manager identity and inert CLI patterns.
+  hws_stage8_api_preflight.py: bounded _capture and exact query sequencing.
+  sqlite_v3_recovery_stage8_subprocess.py: manager() authenticates UID/PID.
+
+Important integration constraint: runtime _call does NOT permit a manager
+Properties.Get(UnitPath). Do not widen it. Use a private operator-only
+provider/transport with the exact nine-call sequence.
+Prefer reusing the existing inert bounded capture helper and manager
+parser without changing their source; do not invoke the H2 provider.
+If reuse cannot preserve the stated boundaries, stop for a revised
+design rather than copying unsafe/unbounded subprocess logic.
+
+Use the established transport budgets: busctl timeout 5s, parent query
+deadline 6s, at most 256 KiB stdout and 8 KiB stderr per child plus the
+single overflow-detection byte. Only owned children may be killed/reaped
+for failed-query cleanup; the bounded cleanup timeout must be explicit.
+No signalling an existing/unrelated process.
+
+4. OFFLINE VALIDATION BEFORE ANY NATIVE PROPOSAL
+
+Cover the new behaviour with focused mocked cases:
+  - Inert default/import and root rejection before probes.
+  - Exact successful sequence, unique-owner pinning and sanitised output.
+  - Identity change, manager other than UID 0/PID 1, early transport failure.
+  - Variant/type/duplicate-key and invalid/unexpected path handling.
+  - Query/output limits and owned-child cleanup without extra probes.
+
+Retain previous API-contract, H1 and H2 test cases unchanged.
+Run the existing guarded Stage 8 suite in a private disposable export,
+under its independent no-native/no-database backstop. Use no real host
+bus/boot reads, production databases or original clone during tests.
+Record test results, zero backstop violations and fixture cleanup.
+Do not modify unrelated dirty files or broaden into general tests.
+
+5. SEPARATE NATIVE PACKAGE AND APPROVAL GATE
+
+Passing mocked tests is not native execution approval.
+Before proposing one native M1 observation:
+  - Freeze an exact private source inventory and hashes.
+  - Prepare an independent M1-specific query/descriptor/output backstop.
+  - Bind the source, driver, profile, query budgets and approval.
+  - Use separate M1 evidence paths, not H1/H2 evidence or bindings:
+      stage8-m1-native-attempt.json
+      stage8-m1-native-result.json
+  - Exclusive creation must refuse existing evidence; STARTED after an
+    interruption remains consumed. Never delete evidence to retry.
+  - Obtain explicit approval of that exact native scope and one attempt.
+
+No native package/binding/attempt/result is created by this plan.
+M1 preparation must not grant H2 activation or observation permission.
+The current H2 flags remain false and H2 evidence absent.
+The original H1 observation remains consumed.
+
+6. WHAT THIS DOES NOT SOLVE - ESPECIALLY CHECK D
+
+UnitPath is only a prerequisite for locating applicable configuration.
+It does NOT prove:
+  A. Effective/loaded defaults, drop-in contents or environment safety.
+  B. Acceptance/reset semantics of all proposed transient properties.
+  C. Installed collision/fail behaviour.
+  D. No collateral unit operations or current dependency readiness.
+  E. An owned, exact lifecycle/conditional-cleanup command sequence.
+
+Those require further separately scoped administrator evidence.
+Do not test D by launching a unit and observing what happens.
+If D cannot be established on the shared host, revisit an isolated
+host/rehearsal design rather than weakening the safety requirement.
+
+CURRENT WORKTREE CONTEXT
+
+Read-only inspection found HEAD:
+  0fbac28214fdc9b350c2196162c25fe1da171ba8
+Existing tracked modifications include test_stage8_safety.py and unrelated
+meteobridge/tools/weather_collector_v3_3.py and systemd/pi-live/README.md.
+They were not edited by this planning step; preserve them.
+
+NEXT DECISION
+
+Review this plan. The next approval would cover SOURCE-ONLY sidecar
+implementation and guarded mocked validation, not native execution.
+Do not run a bus query or any saved launch command based on this plan.

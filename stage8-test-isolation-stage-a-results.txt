@@ -1,0 +1,261 @@
+STAGE 8 TEST ISOLATION - STAGE A RESULTS
+
+Outcome: Stage A implemented and verified using disposable fixtures.
+Stage B has NOT been started.
+HEAD: bcd5150dd5534d002e026cc2207420589e02ad2c (unchanged).
+
+1. AUTHORISED SCOPE
+
+Implemented only the new test-only isolation helper and its focused
+regressions. Development and execution took place first in this private
+disposable source export:
+
+  /tmp/hws-stage8-stage-a-export-32oder6a
+
+The export contained 53 Git-listed source/test/schema/release inputs, with
+no copied databases, credentials, runtime locks or unrelated untracked files.
+The two new files were moved unchanged into the repository only after their
+final focused validation passed. The export has now been removed.
+
+Neither existing Stage 8 test suite, CI, runtime code, recovery engine,
+deployment inputs nor authorisation/execution settings were modified.
+
+2. FILES CREATED
+
+  hws_stage8_test_safety.py
+    Standard-library-only cooperative fixture guard.
+    Size: 13331 bytes.
+    SHA-256:
+    3d9a904891cd0eda76549cb86f6cb2beddba3e64cb0a3d7258f1cfb9b73a21a9
+
+  test_stage8_test_isolation.py
+    17 unittest.TestCase regression methods; imports no recovery modules.
+    Includes a separate, scoped network/process probe backstop.
+    Size: 15797 bytes.
+    SHA-256:
+    c0d034fc9fa42abdba7793367f5be6e5a339e11ce6fc1125c0874cd692c49194
+
+  stage8-test-isolation-stage-a-results.txt
+    This requested results report.
+
+No existing repository file was modified. No file was staged or committed.
+A validation runner was also created outside the repository in the session
+artifact directory:
+
+  /home/mgs/.copilot/session-state/
+  f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage_a_runner.py
+
+The wrapped path above denotes one continuous absolute path.
+
+3. HELPER BEHAVIOUR
+
+- Each scope exclusively creates a mode-0700 directory under literal /tmp,
+  named hws-stage8-tests-<unique>. The root is pinned by descriptor and checked
+  for directory type, inode/device identity, real runner ownership and mode.
+- Ownership checks use the captured actual runner UID, not numeric UID/GID
+  1000. No account switching, chown, privilege escalation or identity mocking
+  is needed by these new fixtures.
+- A single helper audit dispatcher is dormant outside its explicit active
+  scope. Enforcement is process-wide while active, including worker threads.
+  Nested, overlapping active and reused guard scopes are rejected.
+- Ordinary file opens and covered mutation operations are confined to the
+  fixture. Explicit narrow source roots and the standard-library root allow
+  read-only source inputs. Broad source-root grants are rejected.
+- Protected installation prefixes are rejected before metadata inspection
+  beneath those prefixes. Tests use nonexistent protected paths, not real
+  databases or credentials.
+- Captured real path/stat primitives prevent Path-method test mocks from
+  making outside paths appear contained.
+- Descriptor-relative operations resolve against their actual descriptors.
+  The original syscall arguments and O_NOFOLLOW/O_EXCL semantics remain
+  intact. Covered integer-descriptor reads/writes/mutations are checked.
+- Fixture SQLite connections use a managed connection factory, are tracked
+  after successful initialisation, and receive a restrictive SQL authorizer.
+  ATTACH, VACUUM INTO, extension loading and authorizer replacement are denied.
+  Custom factories and unmanaged native Connection construction are denied.
+- Network, process, service-command audit events and signals are rejected.
+  Recovery-engine execution audit events are rejected without importing or
+  executing the engine.
+- Cleanup closes managed SQLite connections before deleting fixtures, restores
+  wrapped APIs, environment, tempfile state and bytecode settings, and ends
+  the active guard scope. Cleanup errors propagate rather than being hidden.
+
+4. SAFE EXECUTION METHOD
+
+Only the new isolation test module was loaded and executed. The existing
+safety/preparation suites and recovery modules were not imported or run.
+
+Final validation command, executed while the export still existed:
+
+  cd /tmp/hws-stage8-stage-a-export-32oder6a
+  env -i PATH=/usr/bin:/bin LC_ALL=C PYTHONPATH=. \
+    /usr/bin/python3 -S -B \
+    /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage_a_runner.py
+
+The runner used a scrubbed environment, disabled site initialisation and
+bytecode generation, imported the helper, then installed an independent audit
+backstop before importing/running the new test module. The backstop constrained
+filesystem effects to explicitly registered disposable fixture/sentinel trees,
+allowed read-only exported/standard-library code, restricted SQLite opens to
+registered fixture trees, and independently denied network/process effects.
+Its own descriptor-relative open wrapper retained the real dir_fd semantics.
+
+The regression module additionally installs an independent network/process
+probe backstop, active only around those probes. If the helper misses a probe,
+that backstop raises a different exception and the test fails before the real
+external operation. Its state is restored after the probe case.
+
+The only post-cleanup socket audit probe is a synthetic event with no real
+socket object. It tests dormant-hook behaviour and performs no socket creation.
+Service-command and recovery-engine probes are also synthetic audit events,
+not actual service operations or execution of engine code.
+
+5. TEST RESULTS
+
+Final suite:
+  Normal method order:   17 passed.
+  Reversed method order: 17 passed.
+  Both orders ran in the same interpreter.
+  Total final executions: 34 passed, zero failures or errors.
+  Unexpected independent runner-backstop hits: zero.
+  All 70 fixture/sentinel roots registered during that final run were removed.
+  Active helper and probe-backstop flags were inactive after both orders.
+
+The final regression cases cover:
+
+  1. Disposable SQLite paths, file URI connections, backup and connection close.
+  2. External absolute, relative and URI database opens rejected before creation.
+  3. External raw reads/writes and descriptor reads/writes/mutations rejected.
+  4. dir_fd open/unlink/rename/link/mkdir containment and valid inside operations.
+  5. Read-only source access, source-write denial and symlink escape rejection.
+  6. Real inside-fixture symbolic/hard links retained for later identity tests.
+  7. ATTACH, VACUUM INTO, authorizer replacement and extensions rejected.
+  8. Custom SQLite factories, unmanaged connections and failed-connect cleanup.
+  9. Network/socket/DNS/process/signal rejection plus synthetic service/engine
+     execution rejection; every expected denial requires a helper audit record.
+ 10. Guard enforcement in a worker thread.
+ 11. Protected prefixes rejected before lstat beneath them or file opening.
+ 12. Path.resolve mocking unable to bypass containment.
+ 13. Guarded client/setup exception cleanup and environment/API restoration.
+ 14. Consecutive scopes, nested-scope rejection and ordinary post-guard IO.
+ 15. Guard-entry failure cleanup before root-descriptor acquisition succeeds.
+ 16. Explicit cleanup-error propagation, state restoration and closed connection;
+     the deliberately retained disposable tree is then explicitly cleaned.
+ 17. Rejection of overbroad source read roots.
+
+Additional completed checks:
+  - An earlier 16-case version passed normally and reversed: 32 executions.
+  - Both promoted files compiled successfully in memory; no pycache created.
+  - git diff --no-index --check against /dev/null passed for both new files.
+  - All 53 exported tracked inputs remained byte-identical to repository inputs.
+  - Export cleanup verified each file before removing exactly those 53 copies
+    and their owned directories; the export directory no longer exists.
+  - HEAD, tracked working tree and index remained unchanged.
+
+Pytest and the existing safety/preparation/installer/deployment suites were
+NOT executed in Stage A. Pytest was absent from the inspected interpreter;
+no dependency was installed and no package-network operation was attempted.
+The new tests use unittest classes, but pytest execution and integration with
+the two existing suites remain later-stage work.
+
+6. FAILURES ENCOUNTERED AND RESOLUTION
+
+a. First prototype run: one test errored because Python 3.11 emits
+   sqlite3.connect/handle before Connection.__init__ has completed. Installing
+   the SQL authorizer there raised ProgrammingError; attempting to close that
+   prematurely registered connection also raised ProgrammingError.
+
+   Corrected only the new helper: install the authorizer and register the
+   managed connection immediately after successful native initialisation.
+   The handle event now rejects unmanaged factories instead. Added the
+   unmanaged/failing-connect regression. Final tests verify connection and
+   fixture cleanup. This was confined to a disposable database.
+
+b. The next prototype run passed three cases, then the independent runner
+   rejected a legitimate fixture-local descriptor-relative open. CPython's
+   open audit event lacks dir_fd, so the runner had interpreted local.txt
+   relative to the export directory instead of the fixture descriptor.
+
+   Corrected the independent runner with its own captured native-open wrapper
+   and descriptor translation. The helper's restrictions were not weakened.
+   The rejected operation was stopped before effect; no external access
+   occurred. All subsequent complete runs passed.
+
+c. The historical untracked-file fingerprint described 66 files, while current
+   inspection contained 67. Removing only HWS_Stage_8_GitHub_Copilot_Handover.md
+   from the aggregate exactly reproduced the historical fingerprint. An
+   initial check also incorrectly guessed the extra file was the integration
+   plan; that assertion failed without changing files.
+
+   All 66 historical files are unchanged. The additional handover document
+   was already present when repository status was inspected during this
+   continuation, was not created by this implementation, and is preserved.
+   The resulting 67-file pre-promotion baseline is also unchanged.
+
+7. GIT AND RELEASE INTEGRITY
+
+Tracked working-tree diff: empty.
+Staged diff: empty.
+HEAD: unchanged at bcd5150dd5534d002e026cc2207420589e02ad2c.
+New repository paths: only the three files listed in section 2, all untracked.
+Unrelated untracked paths: all 67 preserved byte-for-byte.
+
+Historical 66-file aggregate SHA-256:
+  7ff6284cb4f3aa6ee3046028f0cf00bae98800e62e90e8b4114dbc2ab625181b
+
+Current unrelated 67-file aggregate SHA-256:
+  70f66df536b1990e8932978861a8d54dcff9ded9919c67e84b2511237245b26d
+
+Aggregates use SHA-256 of JSON-encoded, sorted (relative path, file SHA-256)
+records. The three new Stage A paths are excluded from unrelated-file checks.
+
+The existing 44-file deployment contract, inventory and all nine historical
+rollback hashes remain untouched. Neither new Python filename matches the
+deployed sqlite_v3_recovery_stage8_*.py root pattern.
+
+8. LIMITATIONS AND REMAINING WORK
+
+This is a cooperative guard for trusted Python tests, NOT an OS sandbox.
+The independent backstops are also Python safeguards, not separate kernel
+security boundaries. Native code, intentionally saved API references,
+pre-existing file/SQLite objects and unaudited APIs are not comprehensively
+sandboxed. Ordinary metadata queries such as stat are not universally
+intercepted; protected-prefix rejection is demonstrated on guarded path IO.
+Do not use the helper to run untrusted code or to justify live-system probes.
+
+The helper changes process-global APIs/state while active; tests must use
+serial scopes and join their worker threads before scope cleanup. Separate
+simultaneous threaded fixture setup is not a validated execution mode.
+An injected filesystem cleanup failure is surfaced and restores guard state,
+but the caller must explicitly remove the still-owned disposable directory;
+the regression demonstrates this rather than silently pretending deletion
+succeeded.
+
+No non-1000 account was actually selected. The new helper has no numeric
+1000 requirement, but integration of test-only ownership/account adapters for
+the existing suites is not Stage A and remains unimplemented.
+
+The existing two suites' main()-only bootstrap, UID/GID assumptions and other
+defects described in stage8-test-integration-plan.txt remain unchanged.
+No claim is made that their automated execution is repaired yet. Pytest/CI
+changes, real-runner portability validation and combined-suite execution must
+wait for separate approval.
+
+9. SAFETY CONFIRMATION
+
+- No production or original clone database was opened, queried or modified.
+- All SQLite operations used newly created disposable fixture databases.
+- Production/clone database status was not queried for this report.
+- No recovery function or recovery engine was executed or imported.
+- No Meteobridge request, real network effect, service operation or signal
+  was performed by the probes; all such operations were rejected before effect.
+- No service was started or restarted.
+- No authorisation or execution flag was changed.
+- No runtime recovery code, existing safety assertion, existing suite or CI
+  workflow was modified.
+- No sudo, Git staging or commit operation was used.
+- No command containing the prohibited literal shell termination was used.
+- Existing unrelated files were preserved.
+
+Stage A is complete within the cooperative, trusted-test boundary described
+above. Stage B is not authorised and has not been started.

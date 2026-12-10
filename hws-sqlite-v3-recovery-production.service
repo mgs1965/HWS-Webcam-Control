@@ -1,0 +1,31 @@
+[Unit]
+Description=HWS SQLite v3 controlled production recovery
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+
+WorkingDirectory=/opt/hws-recovery
+
+ExecStart=/usr/bin/python3 -B /opt/hws-recovery/sqlite_v3_recovery_production_execute.py --checkpoint 1
+
+TimeoutStartSec=240
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+ReadWritePaths=/run/hws-recovery
+
+RuntimeDirectory=hws-recovery
+RuntimeDirectoryMode=0750
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

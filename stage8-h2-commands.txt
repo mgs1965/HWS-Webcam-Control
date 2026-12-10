@@ -1,0 +1,95 @@
+STAGE 8 H2 - EXACT COMMANDS FOR LATER APPROVED USE
+
+These are instructions, not commands that have been executed.
+Review is acknowledged; activation and native observation have NOT been
+approved. The current binding still disables both. Do not edit approval
+flags to bypass this gate.
+
+These commands are ONLY for the inert diagnostic, not recovery.
+The administrator procedure and its prerequisites still apply:
+  /mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-procedure.txt
+
+Do not launch until explicit setup/conditional-cleanup/observation approval
+has been captured and the unprivileged observer is ready. The diagnostic
+lasts only 90 seconds; expiry is REVIEW, never permission to retry.
+
+1. ADMINISTRATOR: LAUNCH THE EXACT DIAGNOSTIC
+
+Use an existing administrator root shell. No sudo command is provided.
+Python isolated mode avoids importing modules from this checkout.
+The JSON argument vector is hash-checked before anything is executed.
+The current disabled binding causes this command to STOP before launch.
+After explicit approval, pre-launch preparation may record only the
+service activation approval. Native execution and start attestation
+remain disabled until the administrator has verified the actual start.
+
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I -B -S - <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+if os.geteuid() != 0:
+    raise SystemExit("STOP: an existing administrator root shell is required")
+packet = Path("/home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files")
+binding = json.loads((packet / "stage8-h2-native-binding.json").read_bytes())
+target = "hws-stage8-reconcile-fd9b066f-de7e-4c41-aef7-4fada7d73ee5.service"
+if binding.get("service_activation_approved") is not True:
+    raise SystemExit("STOP: explicit service activation approval is absent")
+if binding.get("target_unit") != target:
+    raise SystemExit("STOP: target binding mismatch")
+for name in ("stage8-h2-native-attempt.json", "stage8-h2-native-result.json"):
+    if os.path.lexists(packet / name):
+        raise SystemExit("STOP: existing observation evidence forbids relaunch")
+driver = packet / "stage8_h2_native_driver.py"
+expected_driver = "5946ba687cbda1658f83d3c372175777a7de2ca9c57ef1e2e3adc5946d9b7b74"
+if hashlib.sha256(driver.read_bytes()).hexdigest() != expected_driver:
+    raise SystemExit("STOP: driver changed; review and regenerate this command")
+if binding.get("driver_sha256") != expected_driver:
+    raise SystemExit("STOP: binding does not match the reviewed driver")
+path = Path("/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-launch-argv.json")
+data = path.read_bytes()
+expected = "e212bc212d7ef21cc555bf66c430adf09b7138687c90996f073cf9309a043d47"
+if hashlib.sha256(data).hexdigest() != expected:
+    raise SystemExit("STOP: launch arguments changed; review is required")
+subprocess.run(
+    json.loads(data)["argv"],
+    check=True,
+    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+)
+PY
+
+This requests one transient Type=exec service running /usr/bin/sleep 90
+as mgs, with no recovery command, credentials or environment files.
+The administrator must verify startup ownership/configuration and record
+the invocation digest before authorising the actual observation.
+A failed/uncertain start or name collision is STOP, not a cleanup target
+that may be assumed to belong to this attempt.
+
+2. UNPRIVILEGED MGS TERMINAL: ONE H2 OBSERVATION
+
+Run only after the administrator has verified the exact target and the
+final native binding/attestation has been explicitly approved.
+Do NOT run this as root. The current disabled binding refuses it.
+
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -E -s -B -S /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage8_h2_native_driver.py --inspect-host
+
+Expected exit status: 2 means REVIEW, never production readiness.
+Exit 3 means audit rejection. Any other error is STOP.
+No retry, restart or second UUID is permitted.
+Never delete attempt/result evidence to rerun.
+
+3. CLEANUP
+
+Normal expiry and the 120-second runtime limit do not replace the exact
+administrator lifecycle checks in the procedure.
+There is deliberately NO unconditional stop command here: conditional
+StopUnit must be bound to the successfully created invocation and its
+recorded digest, which do not exist yet. Supply that exact cleanup step
+only after ownership is known and its use is explicitly approved.
+Do not substitute a blind systemctl stop, wildcard stop or PID signal.
+
+The observer does not start/stop services. It does not authorise recovery,
+change Stage 8 authorisation, access production/original-clone databases,
+deploy code or permit a real-clone rehearsal.

@@ -1,0 +1,335 @@
+STAGE 8 RELEASE INTEGRITY IMPLEMENTATION RESULTS
+Date: 2026-12-08
+Repository: /mnt/weathercam/HWS-Webcam-Control
+HEAD: 7385ac7 - Stage 8: harden installer filename validation and tests
+Scope: Approved stage8-release-integrity-plan.txt and additional requirements.
+
+1. OUTCOME
+
+PASS: The approved release-integrity correction is implemented and verified.
+The deployment manifest validates with the same 44 filenames, order and
+destinations. The installer remains source-only and is excluded only from
+initial runtime-root discovery. Imported dependencies are still traversed.
+
+All 26 focused tests passed in the working checkout and again in an isolated
+candidate-source export: 9 new deployment tests and 17 unchanged installer
+tests. The export also passed guarded evidence imports and both expected
+missing-evidence rejection checks.
+
+No unexpected security, dependency or deployment inconsistency was encountered.
+This result concerns source-release integrity, not permission to deploy or run
+recovery. Broader Stage 8 readiness issues remain as described below.
+
+2. FILES MODIFIED
+
+a. sqlite_v3_recovery_stage8_deployment.py
+   Added an explicit SOURCE_ONLY_INSTALLER filename and excluded exactly that
+   file from the initial sqlite_v3_recovery_stage8_*.py root scan.
+   Recursive dependency traversal is unchanged, so an imported installer is
+   still required and is not silently suppressed.
+   Engine fingerprint, source-file, import-closure, destination and service
+   lock policy checks remain in place.
+
+b. hws-stage8-deployment-manifest.txt
+   Added two comment lines documenting the source-only installer/inventory
+   policy and the continued deployment of the validator itself.
+   No manifest filename, order or destination changed.
+
+c. stage8-deployment-inventory.txt
+   Updated only these two STAGED FILES SHA-256 values:
+   hws-stage8-deployment-manifest.txt
+     71b0eff4b17de2a184abb93677800d19f07de1e8a520c0a1220246939c31927e
+   sqlite_v3_recovery_stage8_deployment.py
+     6e1ac84104b7a15732866055dd4696cc477dd6449174b32f60264f76b6fd7979
+   The other 13 staged-source fingerprints and all 9 historical rollback
+   entries are unchanged.
+   This is one existing file newly added to Git, not two inventory files.
+
+3. FILES ADDED TO GIT
+
+Exactly four paths were staged using an explicit path-scoped git add:
+
+  sqlite_v3_recovery_production_evidence.py
+  sqlite_v3_recovery_production_evidence_coordinator.py
+  stage8-deployment-inventory.txt
+  test_stage8_deployment.py
+
+The two evidence modules existed before this task and were added unchanged.
+Their SHA-256 values before and after the task, including their staged bytes:
+
+  sqlite_v3_recovery_production_evidence.py
+    29340bde8b4834d33b0f11dc4b4bf28a065de3be92a177f5fe713c8737350c13
+  sqlite_v3_recovery_production_evidence_coordinator.py
+    0ee1587d26c9e507d0a37effc84d0e2fe02dbe96259c35bc14c587a6e8981d24
+
+The inventory is counted once among the three previously untracked release
+inputs. test_stage8_deployment.py is the fourth added path, a new test suite.
+The results report itself is untracked and was not staged.
+
+The two modified previously tracked files remain unstaged for review, as
+permitted by the approved plan. No unrelated paths were staged.
+No commit was created.
+
+4. TESTS EXECUTED AND RESULTS
+
+Working checkout:
+
+  TMPDIR=/tmp python3 -B -m unittest -v \
+    test_stage8_deployment test_stage8_installer
+
+  PASS: 26 tests in 2.120 seconds; OK.
+  Breakdown: 9 deployment tests, 17 existing installer tests.
+
+New deployment regression cases:
+
+  test_real_manifest_preserves_runtime_targets_and_excludes_installer
+  test_manifest_copy_validates_without_checkout_imports
+  test_installer_added_to_manifest_is_rejected
+  test_unrelated_45th_artifact_is_rejected
+  test_missing_evidence_sources_are_rejected
+  test_evidence_dependencies_omitted_from_manifest_are_rejected
+  test_imported_installer_is_not_excluded_from_dependency_closure
+  test_additional_stage8_runtime_root_requires_manifest_entry
+  test_actual_inventory_matches_source_and_existing_deployment_contract
+
+The imported-installer case exercises both a direct Stage 8 service import
+and an import from the transitively discovered evidence module.
+Missing-source and omitted-manifest cases exercise both evidence modules.
+
+Existing InstallerTests ran unchanged, including dry-run preservation, 44-file
+verification, missing/changed input rejection, link rejection, rollback,
+failure after replacement/fsync, preservation checks and filename validation.
+All installer writes, ownership/mode operations and rollback exercises were
+confined to disposable test directories; no real installation was performed.
+
+Isolated candidate export:
+
+  The same two unittest suites ran under python3 -S -B, through an inline
+  unittest runner with a Python audit hook installed before test imports.
+  The hook rejected SQLite connections, socket operations, subprocess
+  launches, exec/spawn/fork operations and process-signalling audit events.
+
+  PASS: 26 tests in 1.583 seconds; OK.
+
+Additional checks:
+
+  PASS: git diff --check
+  PASS: git diff --cached --check
+  PASS: all staged new-file bytes match their working-tree copies.
+  PASS: exactly the four approved new paths are staged.
+
+No dependencies were installed. Full pytest collection and the live/legacy
+Stage 8 safety or recovery suites were not run.
+
+5. DEPLOYMENT VALIDATION
+
+Working checkout:
+
+  python3 -B sqlite_v3_recovery_stage8_deployment.py
+
+  PASS, return code 0:
+    Verified 44 deployment sources; no files copied.
+    Ownership/permissions are requirements, not verified installed metadata.
+
+Candidate export:
+
+  python3 -S -B sqlite_v3_recovery_stage8_deployment.py
+
+  PASS, return code 0, with the same 44 targets.
+
+Contract and fingerprint verification:
+
+  PASS: The original 44 manifest filenames and their order match HEAD.
+  PASS: All destination mappings remain unchanged.
+  PASS: Counts remain 44 deployed, 15 staged, 9 rollback, 29 preserved, 6 new.
+  PASS: All 15 staged-source hashes match the final source bytes.
+  PASS: Only the validator and manifest staged-source hashes changed.
+  PASS: All 9 historical rollback filenames and hashes are byte-for-byte
+        unchanged from the preimplementation inventory.
+
+SHA-256 of the entire text after the "ROLLBACK FILES" heading, both before
+and after implementation:
+
+  41dbed033aae81e98086620c77e2e87112f67c808996e64a020e3458487af51f
+
+Every manifest entry and the operator-side installer/inventory are now listed
+in the Git index. Required evidence files no longer depend on unrelated
+untracked working-directory contents.
+
+Installed ownership, permissions and deployment-directory state were not
+validated or modified. No external staging or rollback copies were changed.
+
+6. ISOLATED CANDIDATE-SOURCE EXPORT
+
+Created an isolated temporary directory:
+
+  /tmp/hws-stage8-release-export-k_tbgu4s
+
+Exported exactly 48 Git-listed working-tree files: the 44 deployment artifacts,
+the source-only installer and inventory, and the two focused test modules.
+The Git-listed Stage 8 runtime-root set was included in the export selection.
+
+No .git directory or unrelated untracked files were copied.
+Subprocesses used the export as their working directory, a sanitized
+environment without PYTHONPATH or service credentials, and Python -S -B to
+disable site initialization and bytecode generation.
+The test runner explicitly checked that the original repository root was
+absent from its Python search path.
+
+Checks performed:
+
+  PASS: 44-target deployment validation.
+  PASS: All 26 focused tests under the database/network/process audit guard.
+  PASS: Import-only smoke check for both evidence modules and their dependency
+        chain under the same guard. All five imported sqlite_v3_* modules
+        resolved inside the candidate export:
+          sqlite_v3_recovery_production_evidence_coordinator
+          sqlite_v3_recovery_production_evidence
+          sqlite_v3_recovery_production_verify_insertions
+          sqlite_v3_recovery_production_transitions
+          sqlite_v3_recovery_transitions
+  PASS: Removing sqlite_v3_recovery_production_evidence.py caused validator
+        rejection with return code 1 and the expected missing-source message.
+  PASS: Removing sqlite_v3_recovery_production_evidence_coordinator.py caused
+        the corresponding validator rejection.
+  PASS: Restored candidate inputs matched all 48 original source byte hashes
+        after the negative checks.
+  PASS: The temporary export was removed after validation.
+
+These are checks of the proposed working-tree release, not a clean checkout
+of unchanged HEAD. No temporary commit, branch or Git worktree was created.
+
+7. UNRELATED FILE PRESERVATION
+
+All 64 unrelated pre-existing untracked files were checked before and after
+the work and remained byte-for-byte unchanged. Their path/content fingerprint
+was unchanged:
+
+  cd8815942848df423d75d56d76f1145ec6a5b0d81521a6aa1680c3c28c7b83f3
+
+This includes the existing review and plan files. The only newly created
+repository files are the focused test module and this requested results
+report. The two evidence modules and inventory already existed.
+
+No previously tracked file other than the manifest comments and deployment
+validator changed. The recovery engine, pinned engine hash, service unit,
+authorisation modules, lifecycle/subprocess execution flags, installer and
+existing installer tests are unchanged.
+
+8. REMAINING ISSUES AND RELEASE LIMITATIONS
+
+- HEAD remains 7385ac7 because commits were prohibited. A clean checkout of
+  that commit alone still lacks this correction. The four newly staged
+  additions and both unstaged tracked-file edits must be included together
+  in any later owner-approved release commit. Committing only the currently
+  staged additions would omit the validator fix and policy comments.
+- The isolated export verifies source completeness for the 44-file runtime
+  and its operator/test inputs, not the entire repository or installed host.
+- The delta installer still assumes the existing preserved deployment and
+  historical rollback copies. It was not converted into a bootstrap installer
+  and no installed baseline or historical rollback copy was fabricated.
+- Broader review findings remain outside this task: safety-suite CI bootstrap,
+  interrupted-attempt reconciliation-only completion, regressed batch-boundary
+  handling, execution-lock inode validation, no-batch rollback semantics,
+  installer crash/concurrency hardening and lifecycle-preparation API clarity.
+- No live rehearsal, production recovery, database reconciliation or complete
+  Stage 8 readiness claim is made. Existing authorisation and production
+  execution state were neither changed nor independently queried.
+
+9. GIT STATUS
+
+Final intended state: 4 staged additions, 2 unstaged tracked-file modifications,
+64 preserved pre-existing untracked files, and this one new untracked report.
+The inventory appears once in the staged additions.
+
+git status --short (including this report):
+
+ M hws-stage8-deployment-manifest.txt
+A  sqlite_v3_recovery_production_evidence.py
+A  sqlite_v3_recovery_production_evidence_coordinator.py
+ M sqlite_v3_recovery_stage8_deployment.py
+A  stage8-deployment-inventory.txt
+A  test_stage8_deployment.py
+?? "-sqlite-v3-recovery-preview.service \\"
+?? =?
+?? detect_sqlite_v3_gaps.py.stage2a
+?? hws-sqlite-v3-recovery-production.service
+?? ops/hws-sqlite-backup.sh.pre-nas-mount-fix
+?? ops/hws-sqlite-backup.sh.pre-prefix
+?? plan_sqlite_v3_recovery.py.pre-clone-rehearsal
+?? plan_sqlite_v3_recovery.py.pre-health-gate
+?? plan_sqlite_v3_recovery.py.stage2c
+?? recover_live_meteobridge_minutes_v2.py.pre-davis-logical-wind
+?? recover_live_meteobridge_minutes_v2.py.pre-davis-wind
+?? recover_live_meteobridge_minutes_v2.py.pre-explicit-db
+?? recover_live_meteobridge_minutes_v2.py.pre-late-duplicates
+?? recover_live_meteobridge_minutes_v2.py.pre-path-fix
+?? recover_live_meteobridge_minutes_v2.py.pre-production-guard
+?? recover_live_meteobridge_minutes_v2.py.pre-request-budget
+?? recover_live_meteobridge_minutes_v2.py.pre-sentinel
+?? recover_live_meteobridge_minutes_v2.py.pre-wind-exclusion
+?? recover_live_meteobridge_minutes_v2.py.pre-worker-lock
+?? sqlite_v3_collector_health.py.pre-stations
+?? sqlite_v3_recovery_atomic_start.py.pre-identity-guard
+?? sqlite_v3_recovery_batch_correlation.py.pre-exact-batch
+?? sqlite_v3_recovery_execute_guarded.py.pre-atomic-start
+?? sqlite_v3_recovery_execute_guarded.py.pre-batch-audit
+?? sqlite_v3_recovery_execute_guarded.py.pre-commit-protection
+?? sqlite_v3_recovery_execute_guarded.py.pre-credential-isolation
+?? sqlite_v3_recovery_execute_guarded.py.pre-finalise
+?? sqlite_v3_recovery_execute_guarded.py.pre-generalisation
+?? sqlite_v3_recovery_execute_guarded.py.pre-partial-retry
+?? sqlite_v3_recovery_execute_guarded.py.pre-resume
+?? sqlite_v3_recovery_execute_guarded.py.pre-resume-decision-fix
+?? sqlite_v3_recovery_execute_guarded.py.pre-resume-integration
+?? sqlite_v3_recovery_execute_guarded.py.pre-sqlite-scope-fix
+?? sqlite_v3_recovery_execute_guarded.py.pre-transition-integration
+?? sqlite_v3_recovery_orchestrator.py.pre-db-alignment
+?? sqlite_v3_recovery_orchestrator.py.pre-dynamic-window
+?? sqlite_v3_recovery_orchestrator.py.pre-instance-lock
+?? sqlite_v3_recovery_orchestrator.py.pre-registration
+?? sqlite_v3_recovery_orchestrator.py.pre-retry-guard
+?? sqlite_v3_recovery_orchestrator.py.pre-shared-config
+?? sqlite_v3_recovery_production_controller.py.pre-authorisation
+?? sqlite_v3_recovery_production_controller.py.pre-handoff-preview
+?? sqlite_v3_recovery_production_controller.py.pre-station-health
+?? sqlite_v3_recovery_production_execute.py.pre-handoff
+?? sqlite_v3_recovery_production_reconcile.py.pre-batch-verification
+?? sqlite_v3_recovery_production_reconcile.py.pre-readonly-adapter
+?? sqlite_v3_recovery_production_reconcile.py.save
+?? sqlite_v3_recovery_production_rollback_check.py.pre-provenance
+?? sqlite_v3_recovery_production_rollback_check.py.pre-readiness-gate
+?? sqlite_v3_recovery_queue.py.pre-db-alignment
+?? sqlite_v3_recovery_queue.py.pre-hour-grouping
+?? sqlite_v3_recovery_queue.py.pre-json-output
+?? sqlite_v3_recovery_queue.py.pre-reconciliation
+?? sqlite_v3_recovery_queue.py.pre-source-unavailable
+?? sqlite_v3_recovery_queue.py.stage3c
+?? sqlite_v3_recovery_retry.py.pre-source-unavailable
+?? sqlite_v3_recovery_retry.py.pre-tracked-stale
+?? sqlite_v3_recovery_stage5b_controller.py.pre-atomic-identity
+?? sqlite_v3_recovery_stage5b_controller.py.pre-execute
+?? sqlite_v3_recovery_stage5b_controller.py.pre-execution-config
+?? sqlite_v3_recovery_stage5b_controller.py.pre-identity-guard
+?? stage8-copilot-review.txt
+?? stage8-release-integrity-plan.txt
+?? stage8-release-integrity-results.txt
+?? "udo journalctl \\"
+
+10. SAFETY CONFIRMATION
+
+- No production or clone databases were opened, modified or created.
+- The original Stage 8 clone was not modified.
+- No recovery entrypoint, assessment function or recovery subprocess was run.
+  Evidence smoke checks imported definitions only.
+- No services were started, stopped, restarted, enabled or reloaded.
+- No authorisation file, credential, service environment, execution flag or
+  production-disablement setting was changed.
+- No shared engine lock was created, replaced, truncated or modified.
+- No sudo command or Git commit was used.
+- No real deployment or external staging/rollback-directory write occurred.
+- Unrelated untracked files were preserved and not staged.
+- Test/export writes were confined to disposable temporary fixtures, all
+  explicitly owned by these tests and the candidate-export operation.
+- The only task source changes and Git additions are those listed above;
+  this report is the requested additional output.

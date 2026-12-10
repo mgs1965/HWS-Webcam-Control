@@ -1,0 +1,429 @@
+STAGE 8 - CHECK D AND OPERATIONAL READINESS VERIFICATION
+Status: INSTRUCTIONS PREPARED ONLY; COMMANDS NOT EXECUTED
+Scope: proposed inert H2 diagnostic on the shared host, NOT recovery
+
+CURRENT DECISION
+
+Check D: UNKNOWN. H2 launch: BLOCKED. Production recovery: DISABLED.
+M1 completed once and established the running manager's lookup order.
+It did not establish effective configuration or dependency safety.
+The M1 permission is consumed; do not rerun M1 or reuse its binding.
+
+The user approved preparing and offline-validating these instructions,
+not executing their commands. Do not copy/run the command block until
+its exact scope has received separate explicit approval.
+
+Existing checklist:
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-verification.txt
+Unchanged proposed launch:
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-launch-argv.json
+Launch JSON SHA-256:
+e212bc212d7ef21cc555bf66c430adf09b7138687c90996f073cf9309a043d47
+
+1. WHY AN INERT SLEEP DOES NOT CONFIRM CHECK D
+
+The installed systemd.service manual, Default Dependencies section,
+documents normal service Requires=/After= on sysinit.target, After= on
+basic.target and Conflicts=/Before= on shutdown.target.
+
+The installed systemd.exec manual, Implicit Dependencies section,
+documents mount dependencies for /tmp and /var/tmp when PrivateTmp=yes,
+plus After= on systemd-tmpfiles-setup.service.
+
+RequiresMountsFor= introduces Requires=/After= for needed mounts.
+Conflicts= can cause another unit to be stopped. Wants=/Requires= can
+pull units into a transaction. After=/Before= alone order work; they do
+not, by themselves, request activation.
+
+Applicable drop-ins, dependency links, global defaults, slice/resource
+settings, namespace prerequisites and OnFailure=/OnSuccess= hooks can
+introduce more effects. Resetting Exec* and Environment* is not proof
+that these are absent. Do not remove sandboxing or disable default
+dependencies merely to obtain a passing check.
+
+2. ADMINISTRATOR PRIVATE CONFIGURATION REVIEW - REQUIRED FIRST
+
+Use the already observed M1 lookup order and the exact proposed unit
+name, not a generic service or the recovery service:
+hws-stage8-reconcile-fd9b066f-de7e-4c41-aef7-4fada7d73ee5.service
+
+The administrator must privately establish the effective configuration
+using trusted installed-version evidence and their approved private
+configuration-review process. Do not paste configuration dumps here.
+Do not invoke a unit loader or create a probe to learn the configuration.
+
+Review all applicable service-wide, dash-prefix and exact-name drop-ins,
+runtime/control paths, generators, dependency directories, manager
+defaults and precedence/resets. The earlier metadata inventory alone is
+not this review. A file on disk does not prove what the manager loaded;
+absence of a transient unit means its future effective state cannot
+simply be queried. Record unresolved differences as UNKNOWN.
+
+Produce a private dependency/effects worksheet for the exact recipe:
+  Origin: explicit / default / drop-in / mount / namespace / slice.
+  Relationship: activation / ordering-only / conflict / failure-success
+    hook / stop propagation / other.
+  Required unit or mount: exact reviewed identity.
+  Current loaded state, active/substate, pending work and state owner.
+  Could starting, failure or expiry of H2 request start/stop/restart/
+    reload of anything other than the owned diagnostic?
+  Evidence source, observation time, limitations and administrator
+    coordination that will prevent intervening relevant changes.
+
+Resolve the complete activation/conflict/propagation graph, not just
+direct dependencies. Review /tmp and /var/tmp mount ancestry and any
+automount, remote/network, namespace and service/slice prerequisites.
+Do not assume tmp.mount or var-tmp.mount exists or describes the graph.
+Do not trigger an automount by traversing paths to test it.
+Do not read production/original-clone databases or the original clone.
+
+Record only CONFIRMED / NOT CONFIRMED / UNKNOWN and non-secret reasons
+in the shared summary. Keep arbitrary dependency names, raw identifiers,
+credential/environment values and configuration contents private.
+
+If existing private evidence cannot establish the graph, STOP. Prepare
+a separate allowlisted query plan for the exact newly identified units;
+do not use ListUnits, ListJobs, GetAll, subscriptions, process inventory
+or an unrestricted recursive dependency query as a shortcut.
+
+3. PROPOSED BOUNDED STATE SNAPSHOT - NOT YET AUTHORISED
+
+This is supporting evidence for five fixed infrastructure units only.
+It is NOT a complete dependency review and cannot confirm check D.
+It deliberately does not query guessed mount-unit names, recursively
+discover units, inspect configuration values or check the reserved H2
+target. Target collision verification remains a separate gate.
+
+Proposed scope:
+  One unprivileged mgs command, NOT root and no sudo.
+  At most 29 busctl calls and two bounded boot-ID reads.
+  Four bus identity queries before and after the snapshot (8 calls).
+  Manager SystemState (1 call).
+  Unit LoadState, ActiveState, SubState and Job for exactly:
+    sysinit.target
+    basic.target
+    shutdown.target
+    system.slice
+    systemd-tmpfiles-setup.service
+  No GetUnit/LoadUnit, GetAll, enumeration, subscriptions or unit jobs.
+  Calls go to the authenticated unique system-manager owner.
+  Stop on the first failure/unsupported reply; no fallback or retry.
+  No output files are written; sanitised JSON goes only to the terminal.
+  A later approved attempt needs its own review/receipt arrangement;
+  neither the completed M1 receipts nor its permission may be reused.
+
+The fixed object paths below are the D-Bus-escaped unit names. An absent
+object is STOP/REVIEW, never permission to load or start that unit.
+The text-wire reply contract is strict and offline-tested only; native
+compatibility is not yet demonstrated. Unsupported output means STOP.
+
+Each child has a 5s busctl timeout, a 6s parent deadline after Popen
+returns, stdout capped at 16 KiB, stderr at 8 KiB, and at most 6s owned-
+child cleanup. This is not an absolute kernel/exec wall-clock guarantee.
+Only a child created by this command may be killed/reaped on failure.
+This command is not an OS sandbox or a defence against malicious root,
+same-account code or compromised native binaries.
+
+FUTURE COMMAND: DO NOT RUN WITHOUT SEPARATE EXPLICIT APPROVAL
+
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I -B -S - <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import selectors
+import stat
+import subprocess
+import time
+
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+BINARY = "/usr/bin/busctl"
+BOOT = Path("/proc/sys/kernel/random/boot_id")
+UNITS = (
+    ("sysinit.target", "sysinit_2etarget"),
+    ("basic.target", "basic_2etarget"),
+    ("shutdown.target", "shutdown_2etarget"),
+    ("system.slice", "system_2eslice"),
+    ("systemd-tmpfiles-setup.service", "systemd_2dtmpfiles_2dsetup_2eservice"),
+)
+PROPERTIES = ("LoadState", "ActiveState", "SubState", "Job")
+STATES = {
+    "LoadState": {"stub", "loaded", "not-found", "bad-setting", "error", "merged", "masked"},
+    "ActiveState": {
+        "active", "reloading", "inactive", "failed", "activating",
+        "deactivating", "maintenance", "refreshing",
+    },
+    "SubState": {
+        "dead", "active", "condition", "start-pre", "start", "start-post",
+        "running", "exited", "reload", "reload-signal", "reload-notify",
+        "stop", "stop-watchdog", "stop-sigterm", "stop-sigkill", "stop-post",
+        "final-watchdog", "final-sigterm", "final-sigkill", "failed",
+        "auto-restart", "cleaning",
+    },
+}
+IDENTITY = (
+    "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+)
+
+
+class Stop(RuntimeError):
+    pass
+
+
+def trusted_binary():
+    if os.geteuid() == 0 or pwd.getpwuid(os.geteuid()).pw_name != "mgs":
+        raise Stop("unprivileged_mgs_required")
+    if dict(os.environ) != ENV:
+        raise Stop("unexpected_environment")
+    path = Path(BINARY)
+    resolved = path.resolve(strict=True)
+    for candidate in dict.fromkeys((path, *path.parents, resolved, *resolved.parents)):
+        details = candidate.lstat()
+        if details.st_uid != 0 or (
+            not stat.S_ISLNK(details.st_mode) and details.st_mode & 0o022
+        ):
+            raise Stop("untrusted_binary_or_ancestor")
+    if not stat.S_ISREG(resolved.stat().st_mode) or not os.access(resolved, os.X_OK):
+        raise Stop("binary_not_executable_regular_file")
+
+
+def capture(argv):
+    child = subprocess.Popen(
+        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0, env=ENV,
+    )
+    output = {"stdout": bytearray(), "stderr": bytearray()}
+    deadline = time.monotonic() + 6
+    try:
+        with selectors.DefaultSelector() as selector:
+            for name in output:
+                stream = getattr(child, name)
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, selectors.EVENT_READ, name)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Stop("query_deadline")
+                for key, _ in selector.select(remaining):
+                    name = key.data
+                    limit = 16384 if name == "stdout" else 8192
+                    room = limit - len(output[name]) + 1
+                    try:
+                        chunk = os.read(key.fileobj.fileno(), min(4096, room))
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    output[name].extend(chunk)
+                    if len(output[name]) > limit:
+                        raise Stop("query_output_limit")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Stop("query_deadline")
+            child.wait(timeout=remaining)
+        if child.returncode != 0 or output["stderr"]:
+            raise Stop("query_failed_or_stderr")
+        return bytes(output["stdout"]).decode("ascii").strip()
+    finally:
+        try:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=6)
+        finally:
+            child.stdout.close()
+            child.stderr.close()
+
+
+class Snapshot:
+    def __init__(self):
+        self.calls = 0
+        self.boot_reads = 0
+
+    def boot(self):
+        if self.boot_reads >= 2:
+            raise Stop("boot_budget")
+        self.boot_reads += 1
+        with BOOT.open("r", encoding="ascii") as stream:
+            value = stream.read(65)
+        if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\n?", value) is None:
+            raise Stop("invalid_boot_reply")
+        return value.rstrip("\n")
+
+    def call(self, destination, path, interface, method, *args):
+        if self.calls >= 29:
+            raise Stop("query_budget")
+        self.calls += 1
+        return capture([
+            BINARY, "--system", "--no-pager", "--timeout=5s", "call",
+            destination, path, interface, method, *args,
+        ])
+
+    def string(self, reply, prefix):
+        if not reply.startswith(prefix):
+            raise Stop("unsupported_string_reply")
+        value = json.loads(reply[len(prefix):])
+        if type(value) is not str:
+            raise Stop("unsupported_string_reply")
+        return value
+
+    def authenticate(self):
+        owner = self.string(
+            self.call(*IDENTITY, "GetNameOwner", "s", "org.freedesktop.systemd1"), "s ",
+        )
+        if re.fullmatch(r":[0-9]+\.[0-9]+", owner) is None:
+            raise Stop("invalid_owner")
+        bus = self.string(self.call(*IDENTITY, "GetId"), "s ")
+        if re.fullmatch(r"[0-9a-f]{32}", bus) is None:
+            raise Stop("invalid_bus_identity")
+        if self.call(*IDENTITY, "GetConnectionUnixUser", "s", owner) != "u 0":
+            raise Stop("manager_uid_not_root")
+        if self.call(*IDENTITY, "GetConnectionUnixProcessID", "s", owner) != "u 1":
+            raise Stop("manager_pid_not_one")
+        return owner, bus
+
+    def property(self, owner, path, interface, name):
+        return self.call(
+            owner, path, "org.freedesktop.DBus.Properties", "Get",
+            "ss", interface, name,
+        )
+
+    def run(self):
+        trusted_binary()
+        boot = self.boot()
+        identity = self.authenticate()
+        state = self.string(self.property(
+            identity[0], "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager", "SystemState",
+        ), "v s ")
+        manager_states = {
+            "initializing", "starting", "running", "degraded",
+            "maintenance", "stopping", "offline", "unknown",
+        }
+        if state not in manager_states:
+            raise Stop("unsupported_manager_state")
+        rows = []
+        for name, escaped in UNITS:
+            row = {"unit": name}
+            path = "/org/freedesktop/systemd1/unit/" + escaped
+            for prop in PROPERTIES:
+                reply = self.property(identity[0], path, "org.freedesktop.systemd1.Unit", prop)
+                if prop == "Job":
+                    if re.fullmatch(r'v \(uo\) [0-9]+ "[/A-Za-z0-9_]+"', reply) is None:
+                        raise Stop("unsupported_job_reply")
+                    row["pending_job"] = reply != 'v (uo) 0 "/"'
+                else:
+                    value = self.string(reply, "v s ")
+                    if value not in STATES[prop]:
+                        raise Stop("unsupported_state_value")
+                    row[prop] = value
+            rows.append(row)
+        if self.authenticate() != identity:
+            raise Stop("manager_or_bus_changed")
+        if self.boot() != boot:
+            raise Stop("boot_changed")
+        expected = {
+            "sysinit.target": ("active", "active"),
+            "basic.target": ("active", "active"),
+            "shutdown.target": ("inactive", "dead"),
+            "system.slice": ("active", "active"),
+            "systemd-tmpfiles-setup.service": ("active", "exited"),
+        }
+        quiet = state == "running" and all(
+            row["LoadState"] == "loaded" and not row["pending_job"]
+            and (row["ActiveState"], row["SubState"]) == expected[row["unit"]]
+            for row in rows
+        )
+        return {
+            "decision": "REVIEW", "check_d": "UNKNOWN",
+            "operational_ready": False, "snapshot_only": True,
+            "manager_state": state, "units": rows,
+            "fixed_seed_states_match_review_expectations": quiet,
+            "queries": self.calls, "boot_reads": self.boot_reads,
+            "complete_dependency_graph_checked": False,
+            "configuration_review_completed": False,
+            "state_change_race_excluded": False,
+        }
+
+
+def main():
+    snapshot = Snapshot()
+    try:
+        result = snapshot.run()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        result = {
+            "decision": "REVIEW", "status": "STOP",
+            "reason": str(error) if isinstance(error, Stop) else "observation_failed",
+            "category": type(error).__name__, "check_d": "UNKNOWN",
+            "operational_ready": False,
+            "queries": snapshot.calls, "boot_reads": snapshot.boot_reads,
+        }
+    print(json.dumps(result, sort_keys=True, indent=2))
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PY
+
+Do not interpret fixed_seed_states_match_review_expectations=true as a
+PASS. The command does not observe every dependency, all pending jobs,
+all activity between reads, future jobs or effective transient config.
+It also cannot exclude a state-change race despite stable bus identity.
+An error/unsupported wire reply is STOP; do not repair and retry under
+the same future permission.
+
+4. READINESS MATRIX - CURRENTLY NO LAUNCH PERMISSION
+
+A. Effective defaults/drop-ins:
+   UNKNOWN; administrator's private effective-configuration review needed.
+B. Exact property assignments and empty resets:
+   UNKNOWN; match installed 252.39-1~deb12u2 implementation/package source
+   and parser evidence. Names appearing in manuals are insufficient.
+C. Collision/fail semantics and target absence:
+   UNKNOWN; verify installed-version fail semantics without a live
+   collision test, plus a separately scoped exact-target check.
+   Do not add a newer --job-mode option or start a probe.
+D. No collateral unit operations:
+   UNKNOWN; complete effects graph, current dependency readiness,
+   failure/expiry behaviour and administrator coordination needed.
+E. Lifecycle/conditional cleanup:
+   NOT CONFIRMED by available evidence; exact bounded commands and a
+   responsible administrator must be ready before any launch.
+
+Earlier Stage 8 source tests passed (275). That is source evidence only,
+not shared-host readiness. H1 is consumed; M1 is consumed; H2 is not run.
+This document adds no runtime/deployment artifact or authorisation.
+The 44-runtime-file deployment contract is unchanged.
+
+5. RETURN THIS NON-SECRET ADMINISTRATOR SUMMARY
+
+Scope: inert H2 diagnostic only; not production recovery
+Administrator private verification performed: YES / NO
+A. Effective defaults/drop-ins: CONFIRMED / NOT CONFIRMED / UNKNOWN
+B. Exact property assignments: CONFIRMED / NOT CONFIRMED / UNKNOWN
+C. Collision/fail semantics: CONFIRMED / NOT CONFIRMED / UNKNOWN
+D. No collateral operations: CONFIRMED / NOT CONFIRMED / UNKNOWN
+E. Lifecycle/cleanup readiness: CONFIRMED / NOT CONFIRMED / UNKNOWN
+Relevant state/configuration changes prevented or controlled: YES / NO / UNKNOWN
+Non-secret evidence and limitations:
+
+Any UNKNOWN/NOT CONFIRMED, unexpected state, pending job, configuration
+change or unresolved shared-host race keeps launch BLOCKED. Do not
+attest an unprovable guarantee. If coordination cannot establish D,
+use an isolated validation host rather than weaken the requirement.
+
+Even all five CONFIRMED is not permission to launch. Exact H2 activation,
+one observation and bounded owned-invocation cleanup require separate
+explicit approval and final integrity/ownership checks.
+
+PRODUCTION RECOVERY READINESS IS A DIFFERENT GATE
+
+A clean H2 readiness review or a later successful H2 diagnostic does not
+authorise Stage 8 recovery. Production/clone reconciliation, batch and
+transaction/rollback evidence, deployment integrity, execution grants,
+operator approval and recovery-specific safeguards remain separately
+required. This task does not inspect their databases or attest that
+those requirements have been completed.

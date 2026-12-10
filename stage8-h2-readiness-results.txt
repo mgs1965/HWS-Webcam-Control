@@ -1,0 +1,109 @@
+STAGE 8 H2 - PASSIVE HOST READINESS RESULTS
+Date: 2026-12-09
+Overall status: REVIEW - ADMINISTRATOR ATTESTATION STILL REQUIRED
+
+SCOPE
+
+Performed only the unprivileged, read-only portion of the next readiness
+step. This report is not administrator attestation or activation approval.
+No diagnostic service was launched, stopped or otherwise operated.
+No service-manager/D-Bus query, native H1/H2 observation, recovery,
+authorisation change, deployment or database access was performed.
+The original Stage 8 clone was not accessed.
+
+VERIFIED
+
+- Caller is unprivileged.
+- Existing non-root mgs account and non-root mgs group resolve.
+- /usr/bin/systemd-run, /usr/bin/busctl, /usr/bin/sleep and
+  /usr/bin/python3 resolve to executable regular files.
+- Their checked lexical/resolved ancestors are root-owned and not
+  group/world-writable. The caller cannot write the checked non-symlink
+  executable paths or ancestors.
+- systemd-run and busctl report systemd 252 (252.39-1~deb12u2).
+- sleep reports GNU coreutils 9.1; the isolated Python reports 3.11.2.
+- Seven version/help-only helper executions completed successfully with
+  empty stderr. These included busctl --version and --help, NOT bus calls.
+- Installed systemd-run help documents --no-ask-password, --collect,
+  --unit, --service-type, --uid, --gid and --property.
+- --system is omitted from that short help listing but is accepted by
+  the installed parser in the help-only invocation:
+    /usr/bin/systemd-run --system --help
+  It is also mentioned in the installed systemd-run manual.
+- Installed busctl help documents --json.
+- The five installed systemd-run/service/exec/resource-control/unit
+  manuals mention all 33 proposed property names. This is documentation
+  evidence ONLY, not proof that the proposed assignments/reset values
+  are accepted or safe on the running manager.
+- The exact private frozen source inventory remains 68 files, with no
+  symlinks, matching every hash in the disabled binding. The source root
+  remains owned by the caller with mode 0700.
+- Reviewed driver SHA-256:
+  5946ba687cbda1658f83d3c372175777a7de2ca9c57ef1e2e3adc5946d9b7b74
+- Reviewed launch JSON SHA-256:
+  e212bc212d7ef21cc555bf66c430adf09b7138687c90996f073cf9309a043d47
+- Working-tree H2 observer and test source retain their reviewed hashes.
+
+UNCHANGED SAFETY GATES
+
+service_activation_approved: false
+native_execution_approved: false
+administrator_attestation_verified: false
+list_jobs_approved: false
+
+stage8-h2-native-attempt.json: absent
+stage8-h2-native-result.json: absent
+
+No binding flag or packet-manifest entry was changed. The 44-file runtime
+deployment contract was not changed. This is a supplemental readiness
+report, not a replacement for the frozen packet.
+
+REMAINING ADMINISTRATOR CHECKS - NOT VERIFIED BY THIS RUN
+
+The responsible administrator must verify and attest, within an explicitly
+approved review scope, that:
+
+1. Effective inherited/global unit defaults and all applicable drop-ins
+   introduce no extra hooks, credentials, secret-valued properties,
+   writable recovery paths, triggers or unsafe dependencies.
+2. The exact proposed property assignments, including empty resets, are
+   supported by this installed manager. Documentation mentions alone
+   do not establish this.
+3. This installed systemd-run refuses an existing exact unit name and
+   uses fail job semantics rather than replacement. No --job-mode option
+   was added or tested; the installed manual does not document it.
+4. Implicit dependencies and sandbox setup will not start, stop or alter
+   unrelated services on this shared host.
+5. An administrator owns the bounded startup/expiry lifecycle checks,
+   sanitised invocation-digest record and conditional exact-invocation
+   cleanup described in the procedure. The exact administrative command
+   sequence must be ready before launch.
+
+No effective systemd unit configuration, credential values, journal,
+unit/job inventory or process/cgroup inventory was inspected to try to
+infer these assurances. Root-owned file metadata and version output are
+not proof of package provenance, absence of malicious root, or effective
+manager configuration.
+
+NEXT GATES
+
+A. Obtain the administrator's non-secret attestation of the remaining
+   checks. Do not send secret values or raw host identifiers.
+B. Only after a satisfactory review, obtain separate explicit approval
+   for exact diagnostic activation, bounded lifecycle/conditional cleanup,
+   and one unprivileged H2 observation. Do not enable binding flags merely
+   because these passive checks passed.
+C. Coordinate the administrator and observer before the 90-second
+   diagnostic launch. Record and verify exact-unit startup/ownership.
+   Finalise the native binding/attestation only after verified startup.
+D. Run the approved observer once, then require administrator-confirmed
+   exact-target completion. REVIEW remains REVIEW; no retry or recovery
+   permission follows.
+
+VISIBLE HANDOFF FILES
+
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-procedure.txt
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-packet-results.txt
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-launch-argv.json
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-commands.txt
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-readiness-results.txt

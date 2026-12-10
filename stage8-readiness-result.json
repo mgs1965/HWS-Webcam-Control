@@ -1,0 +1,58 @@
+{
+  "activation_authorised": false,
+  "administrator_checks": {
+    "A": "CONFIRMED",
+    "B": "CONFIRMED",
+    "C": "CONFIRMED",
+    "D": "CONFIRMED",
+    "E": "CONFIRMED"
+  },
+  "administrator_reviewed_at_utc": null,
+  "assessed_at_utc": "2026-12-10T14:23:27.532575+00:00",
+  "assessment_basis": "Historical file evidence plus administrator assertions; no live host verification.",
+  "blockers": [
+    {
+      "action": "Administrator: verify effective defaults, drop-ins and inherited configuration privately.",
+      "gate": "A"
+    },
+    {
+      "action": "Administrator: verify every exact property/reset against the installed implementation.",
+      "gate": "B"
+    },
+    {
+      "action": "Administrator: verify fail semantics and current exact-target absence without a test launch.",
+      "gate": "C"
+    },
+    {
+      "action": "Administrator: verify the complete effects graph, dependency readiness and change controls.",
+      "gate": "D"
+    },
+    {
+      "action": "Administrator: own the exact bounded lifecycle and conditional-cleanup commands.",
+      "gate": "E"
+    },
+    {
+      "action": "Administrator: complete the checklist's review time, continuity and change-control confirmations.",
+      "gate": "review_context",
+      "missing": [
+        "administrator_review_completed",
+        "configuration_unchanged_since_review",
+        "manager_continuity_verified_by_administrator",
+        "state_change_controls_confirmed",
+        "current_review_window"
+      ]
+    }
+  ],
+  "decision": "BLOCKED",
+  "h2": "NOT_EXECUTED_APPROVALS_DISABLED",
+  "historical_source_tests": 275,
+  "m1": "COMPLETED_PERMISSION_CONSUMED",
+  "machine_checks": "UNCHANGED_SOURCE_AND_HISTORICAL_EVIDENCE_VERIFIED",
+  "operational_ready": false,
+  "packet_sha256": "451f4d9237925e91285c7d31e739769d3156d6da00469504fda26407a0107944",
+  "recovery_authorised": false,
+  "report": "STAGE8_CONSOLIDATED_H2_READINESS",
+  "runtime_files": 44,
+  "scope": "INERT_H2_ONLY",
+  "valid_until_utc": null
+}

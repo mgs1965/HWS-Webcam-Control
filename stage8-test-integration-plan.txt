@@ -1,0 +1,347 @@
+STAGE 8 AUTOMATED SAFETY-TEST INTEGRATION PLAN
+Date: 2026-12-08
+Inspected HEAD: bcd5150
+Release-integrity checkpoint: COMPLETE
+Status: PLAN ONLY - AWAITING APPROVAL
+
+1. PURPOSE AND SAFETY BOUNDARY
+
+Make test_stage8_safety.py and test_stage8_prepare_clone.py discoverable and
+executable by pytest and unittest, on an ordinary Linux account regardless of
+its actual UID/GID, without weakening production recovery safeguards.
+
+Only this requested plan file is created during planning. No tests, recovery,
+services or database operations have been run. No source or Git index edits,
+dependency installations, authorisation changes or commits have been made.
+
+Implementation will be test-only, apart from a focused CI command. It must not
+edit the recovery engine, runtime authorisation/identity checks, execution
+guards, service unit, deployment manifest or historical rollback hashes.
+No production or original clone database may be opened or changed.
+
+2. INSPECTION RESULTS
+
+Git and configuration:
+
+- HEAD is bcd5150, "Stage 8: complete reproducible deployment validation".
+- There are no tracked source or staged changes at inspection. Existing
+  unrelated untracked files, including earlier reports, must be preserved.
+- No pytest.ini, .pytest.ini, pyproject.toml, tox.ini, setup.cfg or conftest.py
+  exists in the inspected project tree.
+- .github/workflows/test.yml installs pytest, numpy and pillow, then runs
+  python3 -m pytest -q. Default pytest discovery therefore includes both
+  unittest.TestCase classes without calling either script's main().
+- Pytest is not importable from the inspected /usr/bin/python3 environment.
+  No dependency was installed during planning.
+
+Test inventory and dependencies:
+
+- test_stage8_safety.py contains 89 test methods.
+- test_stage8_prepare_clone.py contains 23 test methods.
+- Existing deployment/installer suites contain 9 and 17 methods respectively.
+- The two affected suites themselves use standard-library dependencies.
+  Their transitive local Python source closure was inspected statically.
+- The clone-preparation suite additionally requires the tracked
+  sqlite_v3_recovery_production_snapshot.sql data file.
+- Both production evidence modules are now tracked. No recurrence of the
+  previous missing-evidence source-release problem was found.
+- hws_testlib.py is not a suitable safety bootstrap: it imports additional
+  pytest/application dependencies and does not provide the required guard.
+
+Confirmed bootstrap and portability defects:
+
+- Both suites initialise recovery-module aliases and fixture roots only
+  inside main(). The safety suite also initialises HOUR and MISSING there.
+  Pytest/unittest discovery leaves these names undefined.
+- With ROOT=None, setUp() can create temporary directories before failing;
+  discovery therefore does not merely fail before any filesystem activity.
+- The existing audit hooks are installed only by main(). Discovering tests
+  bypasses the intended database/network/process protection.
+- sys.addaudithook hooks cannot be removed. Moving the existing hooks directly
+  to module import would leave incompatible fixture roots active together,
+  interfere with unrelated pytest tests, and risk collection-order failures.
+- RehearsalConfig checks UID 1000; subprocess/service boundaries check four
+  UID/GID getters against 1000; the engine-lock guard also checks parent/file
+  ownership. Fixture files are owned by the real runner.
+- The Stage 7 lock separately requires file ownership to match effective UID.
+  A blanket getuid/geteuid mock is not sufficient and can break this invariant.
+- Clone preparation checks its parent against os.getuid() and the cached
+  tempfile.gettempdir() result. It later invokes RehearsalConfig, so it too
+  inherits the UID-1000 assumption.
+
+3. ADDITIONAL TEST-ISOLATION DEFECTS
+
+a. Relative opens and descriptor handling:
+   The clone-preparation audit hook skips all relative "open" paths. This
+   permits paths unrelated to the pinned dir_fd used by legitimate fixture
+   reservations. The safety hook instead resolves relative opens against cwd,
+   which cannot describe arbitrary descriptor-relative opens correctly.
+   Both hooks exempt integer descriptors from write containment checks.
+   Rename/link handling also lacks complete dir_fd-aware resolution.
+
+b. Guard coverage:
+   Ordinary read opens outside fixtures are not restricted. A future raw
+   production-database or credential-file read could evade the SQLite-connect
+   check. FD-based permission/ownership mutations are not comprehensively
+   handled. Existing checks also use patchable Path methods.
+   SQLite connection checks alone do not constrain later ATTACH/VACUUM INTO
+   SQL, whose native file accesses need not produce another Python connect
+   audit event.
+
+c. Fixture lifecycle:
+   Temporary case directories are cleaned up only by script-level outer
+   contexts. The safety suite registers its ExitStack after early database
+   and configuration work. Failed setup therefore lacks immediate,
+   deterministic cleanup under automatic discovery.
+   sqlite3.Connection context managers do not close connections; tests must
+   not rely solely on garbage collection before fixture cleanup.
+
+d. Global and environment leakage:
+   Existing mocks patch shared os/Path functions, sometimes for every path
+   or descriptor. main() changes sys.dont_write_bytecode globally.
+   Service credentials/environment and tempfile state are not consistently
+   reset between cases. The preparation root inherits TMPDIR/TMP/TEMP.
+
+e. Unnecessary real-path contact:
+   Identity validators consult production/preserved-path metadata by default,
+   even when their candidate database is a fixture. Tests should pin these
+   comparison targets to local sentinel fixtures instead of depending on
+   the real installation. Literal protected-path rejection tests must remain.
+
+These are harness defects or missing isolation guarantees, not permission to
+change runtime recovery behaviour. No claim is made that Python audit hooks
+constitute an operating-system sandbox.
+
+4. PROPOSED IMPLEMENTATION
+
+Step 1 - Introduce one test-only isolation helper.
+
+Add hws_stage8_test_safety.py, using only the standard library. The filename
+must not match the deployed sqlite_v3_recovery_stage8_*.py source-root scan.
+
+Provide a reusable fixture guard with:
+
+- One audit dispatcher registered once per Python process, with an explicit
+  active test scope. Do not accumulate independent permanent root checks.
+- Process-wide enforcement while a Stage 8 case is active, including any
+  threads it creates. No thread-local escape from enforcement.
+- No restrictions leaked into unrelated pytest cases after cleanup. This
+  means ending the test scope, not pretending to unregister the audit hook.
+- No global autouse fixture, new pytest plugin or repository-wide conftest.py.
+- Immediate cleanup registration before recovery imports or fixture setup.
+
+Step 2 - Move bootstrap into normal test lifecycle.
+
+Both unittest.TestCase classes will obtain the helper from setUp()/addCleanup
+or an equivalent unittest-compatible shared lifecycle. Pytest must execute
+the same guarded setup as direct script/unittest execution.
+
+Recovery imports must occur only after the guard is active. Collection of
+the test modules must not open databases, instantiate rehearsal configs,
+read real credentials, create recovery locks or launch anything.
+
+Initialise module aliases/constants explicitly through that guarded setup.
+Keep main() as a thin runner for the same classes; it must not be the only
+owner of required state or install an additional permanent hook.
+
+Each case gets an exclusively created private directory under literal /tmp,
+not an inherited temporary directory. Preserve the existing
+/tmp/hws-stage8-tests-<unique>/clone layout where require_fixture() demands it.
+Give preparation tests their own private root and source/clone subdirectories.
+Do not use the original clone as a source or destination.
+
+Step 3 - Make the boundary fail closed without blocking the test runner.
+
+During guarded imports, setup, case execution and cleanup:
+
+- Allow SQLite connections only to canonical, owned, disposable fixture files,
+  including correctly parsed file: URIs and resolution of relative paths.
+  Reject protected paths before connecting, even in read-only mode.
+- Block nonfixture database-file and real credential reads through ordinary
+  Python opens as well as sqlite3.connect.
+- Allow read-only repository sources/schema/manifest/engine bytes needed for
+  AST and fingerprint assertions; never import or execute the recovery engine.
+- Deny real sockets, network requests, service commands, subprocess execution,
+  exec/spawn/fork and process signals. Existing process objects remain mocks.
+- Resolve each descriptor-relative operation against its actual dir_fd using
+  captured real primitives and verified descriptor provenance. Preserve
+  dir_fd/O_NOFOLLOW/O_EXCL semantics; do not turn these calls into weaker
+  pathname-only operations or blanket-allow relative paths.
+- Distinguish operations following a final symlink from unlinking a directory
+  entry. Constrain rename/link endpoints and descriptor-based mutations.
+- Do not allow arbitrary pre-existing descriptors to mutate outside fixtures.
+  Account explicitly for runner-owned diagnostic/capture streams.
+- Add SQLite authorizer restrictions for external database attachment,
+  including VACUUM INTO, while preserving all SQL used by existing tests.
+- Record fixture database opens and blocked effects so assertions can verify
+  that the guard, rather than a coincidental OS error, caused rejection.
+
+Capture real path/stat/open primitives before installing test metadata mocks,
+so those mocks cannot make an outside path appear safe to the guard.
+Do not silence guard errors or turn assertion failures into skips.
+
+Step 4 - Remove dependence on the real execution account in tests only.
+
+Keep the production UID/GID-1000 and root-ownership checks unchanged.
+Use fixture-scoped test adapters for observed metadata and module-local OS
+account lookups, covering config, subprocess, service-boundary, preparation
+and Stage 7 execution-lock checks consistently.
+
+The adapters must:
+
+- Validate actual fixture ownership against the real runner before mapping
+  fixture metadata to the production identities expected by the code.
+- Map only explicitly owned fixture paths/descriptors; preserve file type,
+  mode, inode, device, link count and identity-change detection.
+- Present root ownership only for the existing simulated engine/deployment
+  artifacts, not every file in the process.
+- Avoid process-global UID/GID getter replacement.
+- Permit negative ownership/account observations to override the normal
+  fixture mapping, so wrong-owner and wrong-account assertions still fail.
+- Pin preparation's temporary-parent expectation locally without changing
+  the host's environment or weakening require_fixture().
+
+The numeric value 1000 may remain as a simulated production-policy expectation
+inside tests. The test runner must not need to own files as UID/GID 1000, run
+as root, chown files to another account, or use sudo.
+
+Step 5 - Make cleanup and state restoration deterministic.
+
+Register resource cleanup before any failing setup action. Keep the guard
+active until fixture connections, files and directories are cleaned up.
+Track and explicitly close real fixture SQLite connections before removal.
+Restore all mocks, environment changes, tempfile state, module fixture globals
+and any temporary bytecode setting even after setup/test/cleanup failure.
+
+Scrub inherited Meteobridge/service credential variables within test scope.
+Pin production/preserved identity-comparison targets to disposable sentinels.
+Retain literal protected-path and alias-rejection tests without opening the
+actual protected databases. Keep actual credentials mocked in memory.
+
+Existing mocked activation/timeout/finalisation cases must retain their
+assertions and restore their temporary in-memory state. Do not change runtime
+authorisation, execution defaults or source files to make them pass.
+
+Step 6 - Add focused harness integration regressions.
+
+Extend the affected suites and, where needed, add
+test_stage8_test_isolation.py for helper/lifecycle regressions.
+
+Preserve all existing 89 safety and 23 preparation scenarios. Do not replace
+them with two aggregate subprocess wrappers, deselect them, or skip non-1000
+accounts.
+
+New checks will cover:
+
+- Guarded setup through pytest/unittest, not just direct main().
+- Fixture metadata/account responses for a non-1000 runner, plus retained
+  rejection of wrong owners and wrong execution identities.
+- Absolute, relative, URI and descriptor-relative attempts outside fixtures,
+  including a descriptor to a different temporary sentinel directory.
+- Raw protected-file reads and attachment attempts rejected before access.
+- Network/process/service attempts blocked or rejected before any real call.
+- Symlink/link escape handling and identity-replacement assertions.
+- Cleanup after setup/test failure and restoration of patches/environment.
+- Both suites together and in reverse order without conflicting audit roots.
+- An ordinary runner/sentinel case after each suite proving no stale
+  restriction or global UID/GID/Path mock leaks into unrelated tests.
+
+Negative probes must use nonexistent protected paths or separately owned
+temporary sentinels, never real production databases, services or Meteobridge.
+
+5. PYTEST AND CI POLICY
+
+No new global pytest configuration is required to discover unittest classes.
+Do not change discovery patterns or hide unrelated failing tests.
+
+Add an explicit Stage 8 test step to .github/workflows/test.yml using the
+existing pytest dependency. Run with bytecode/cache output disabled and
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 for this targeted safety step, so unrelated
+installed plugins cannot perform side effects before the fixture guards.
+Keep the existing general pytest command and other CI checks intact.
+
+The Stage 8 suites need pytest only as a runner, not new runtime dependencies.
+Do not import hws_testlib.py, numpy or pillow into the safety harness.
+Linux facilities already used by the tests (fcntl, /proc, Unix permissions)
+remain explicit platform requirements.
+
+6. VALIDATION AFTER APPROVAL
+
+Perform no validation that can reach live recovery. Use an isolated temporary
+source export with the required Python sources, SQL schema, manifest and test
+inputs. Do not copy real databases, .env files, credentials or runtime locks.
+
+Pytest is absent from the inspected interpreter. After a confirmed missing-
+runner failure, use an existing suitable test environment or a disposable
+virtual environment containing only the required pytest test dependency.
+Do not install into the system interpreter or change application dependencies.
+
+Planned checks, after the helper boundary is implemented and reviewed:
+
+1. Guarded/import-only and --collect-only checks for both affected suites.
+   Require all 112 existing scenarios, plus added cases, to be discovered
+   without the main() bootstrap and without fixture database side effects.
+
+2. PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -B -m pytest -q -p no:cacheprovider \
+     test_stage8_safety.py test_stage8_prepare_clone.py \
+     test_stage8_test_isolation.py
+
+3. Run the same focused suites in reverse order and selected repeated-case
+   scenarios. Validate ordinary sentinel cases between/after suites, not a
+   generic unguarded full repository run on this shared host.
+
+4. python3 -B -m unittest test_stage8_safety test_stage8_prepare_clone
+   and the two existing direct python3 -B test-file entrypoints.
+   All routes must use the same guard and fixture lifecycle.
+
+5. Run test_stage8_deployment.py and test_stage8_installer.py alongside the
+   repaired suites; confirm the 44-file deployment validator still succeeds.
+   New test helpers must not enter the runtime manifest or inventory.
+
+6. Exercise simulated non-1000 ownership/account observations locally and
+   validate the tests on the normal nonprivileged CI account. No real UID
+   switching, privilege escalation or ownership changes to system files.
+
+7. Review source/index diffs and compare the engine, runtime guards,
+   authorisation modules, 44-file manifest, inventory/rollback hashes and
+   unrelated untracked files against baseline. Confirm fixture/export cleanup.
+
+Any unexpected need for production-code changes, guard weakening, additional
+privileges or live access requires stopping and reporting before proceeding.
+
+7. EXPECTED CHANGE SET
+
+Modify:
+  test_stage8_safety.py
+  test_stage8_prepare_clone.py
+  .github/workflows/test.yml
+
+Add test-only files:
+  hws_stage8_test_safety.py
+  test_stage8_test_isolation.py
+
+Do not modify:
+  recovery engine or deployed Stage 8/Stage 7 runtime modules
+  authorisation code/files or execution defaults
+  hws-stage8-davis-clone.service
+  hws-stage8-deployment-manifest.txt
+  stage8-deployment-inventory.txt or its historical rollback hashes
+  original clone or production databases
+
+No commits are authorised. Preserve unrelated work and report exact changes,
+test counts, guard results and remaining limitations after implementation.
+
+8. ACCEPTANCE CRITERIA
+
+- Both suites collect and pass normally under pytest and unittest.
+- All 112 existing scenarios retain their safety assertions.
+- Tests run without actual UID/GID 1000 or privileged operations.
+- Guarded imports, database access and all mutations use disposable fixtures.
+- Production/original-clone database opens, credential reads, Meteobridge and
+  real recovery/service execution are prevented by tested boundaries.
+- Audit hooks, mocks, environment and fixtures do not contaminate other tests.
+- The recovery engine, authorisation/execution guards and 44-file release
+  contract remain unchanged.
+- No recovery, service operation, sudo command or Git commit is performed.
+
+Approval is required before implementing this plan.

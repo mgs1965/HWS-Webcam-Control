@@ -1,0 +1,130 @@
+STAGE 8 M1 - PROPOSED READ-ONLY UNITPATH OBSERVATION
+Prepared: 2026-12-10
+Status: PREPARED AND VALIDATED OFFLINE; NOT AUTHORISED TO RUN
+
+PURPOSE
+
+Obtain only the running system manager's actual UnitPath, after verifying
+its bus identity and root UID/PID-1 ownership before and after the read.
+Compiled directory listings do not establish this fact.
+
+M1 needs NO diagnostic service launch and NO administrator root shell.
+It is not H1, H2, a check-D acceptance test, a recovery rehearsal or an
+administrator attestation of effective settings/dependency safety.
+
+CURRENT GATES
+
+All M1 approval fields remain false:
+  native_execution_approved
+  manager_metadata_observation_approved
+  service_activation_approved
+  h2_observation_approved
+  recovery_execution_approved
+
+H2 approvals and evidence are separate and unchanged. H1 remains consumed.
+No native M1 attempt or native M1 result exists.
+Do not edit flags yourself or treat successful tests as approval.
+
+EXACT PROPOSED NATIVE SCOPE
+
+- One unprivileged mgs observation, using the frozen 69-input source
+  directory, reviewed M1 driver, pinned utility-only support and binding.
+- Two reads of /proc/sys/kernel/random/boot_id, bracketing the queries.
+- At most nine busctl children/D-Bus calls:
+    GetNameOwner(systemd1), GetId, GetConnectionUnixUser(owner),
+    GetConnectionUnixProcessID(owner);
+    Properties.Get(org.freedesktop.systemd1.Manager, UnitPath),
+      on /org/freedesktop/systemd1 at the authenticated UNIQUE owner;
+    the same four bus-daemon authentication calls again.
+- Require stable boot/bus/owner identity, UID 0 and PID 1.
+- Stop at the first detectable failure. No retry or alternate query.
+- No GetAll, environment property, GetUnit/LoadUnit, service/job query,
+  subscription, process/cgroup inventory, returned-path scan, service
+  operation, database/original-clone access or recovery execution.
+
+The transport uses the reviewed 5s busctl timeout, 6s parent query
+deadline, bounded stdout/stderr and bounded owned-child failure cleanup.
+It may kill/reap only its own recorded busctl children, never another
+process. There is no absolute wall-clock guarantee for kernel/exec I/O.
+
+The independent driver validates the query sequence, captured replies,
+boot continuity, identities and the sanitised result. It rejects extra
+operations. This is a cooperative Python backstop, not an OS sandbox or
+a defence against malicious root, same-account code or native binaries.
+The host is shared, not a task-dedicated sandbox.
+
+FROZEN PACKAGE
+
+Session package directory:
+  /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files
+
+Driver: stage8_m1_native_driver.py
+Driver SHA-256:
+  b4593896f5c6e6e35e980b549e21ad6e15163758863acb71bce66999624cf63a
+Support: stage8_m1_audit_support.py
+Support SHA-256:
+  b49f6ce521f23396657e5b921fd2d4db261bd0ed94d988c51637d7be8f1889a6
+Source: stage8-m1-native-source/ (69 exact reviewed/tested inputs)
+Binding: stage8-m1-native-binding.json (disabled)
+Final inventory/fingerprints: stage8-m1-audit-package-integrity.json
+
+The utility support has no H2 observer, binding/evidence paths or native
+entry point. Its shared methods were mechanically extracted and checked
+against the original reviewed H2 driver, which was not edited.
+Do not relocate individual files or import different checkout modules.
+If files/hashes differ, STOP for review; do not rebuild-and-run silently.
+
+FUTURE COMMAND - DO NOT RUN WITHOUT SEPARATE EXPLICIT APPROVAL
+
+Before any native run: review this package, verify its final manifest,
+confirm no attempt/result exists, and obtain approval of precisely the
+nine-query/two-boot-read/one-attempt scope and named evidence files.
+Only then may the final M1-only binding be prepared. This does not enable
+H2 or any real Stage 8 execution authorisation.
+
+Use the unprivileged mgs terminal, NOT an administrator/root terminal.
+Do not prefix this command with sudo. Root is rejected before probes.
+The current disabled binding deliberately refuses this command:
+
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -E -s -B -S /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files/stage8_m1_native_driver.py --inspect-host
+
+Do not run the H2 launch commands for M1. No service is needed.
+
+EVIDENCE AND STOP RULES
+
+Only the approved native run may create:
+  stage8-m1-native-attempt.json
+  stage8-m1-native-result.json
+in the session package directory, using exclusive mode-0600 creation.
+The STARTED marker and its directory entry are fsynced and its writable
+descriptor closed before any observation. Completion is bound to the
+same owned regular-file identity; result/marker writes are fsynced.
+
+Any pre-existing attempt OR result prohibits another observation.
+Interruption, an uncertain outcome or STARTED without completion consumes
+the attempt. Do not delete, overwrite, reset, change UUID or retry.
+
+Expected exit 2: REVIEW, whether observed or unsupported/partial.
+Exit 3: audit rejection. A prerequisite/implementation exception is STOP
+and may leave STARTED evidence; it is not permission to repair/retry.
+Native wire fixtures remain unconfirmed until a native observation.
+Unsupported JSON or platform behaviour is REVIEW, never a weaker parser.
+
+Reports retain only standard allowlisted paths, counts and digests.
+Unexpected paths are withheld and leave lookup-path review unresolved.
+No raw boot/bus/owner IDs, arbitrary paths, replies or stderr are retained.
+Do not request a broad dump to discover the withheld values.
+
+AFTER ONE FUTURE OBSERVATION
+
+Review the sanitised result and independent audit together. Successful
+partial evidence needs exactly nine children, two boot reads, zero
+violations, all owned children reaped and unchanged source.
+Even then decision remains REVIEW and all operational flags stay false.
+Actual UnitPath can omit empty compiled directories; do not demand an
+exact equality with the earlier compiled-path list.
+
+This only closes a lookup-path evidence gap. Effective loaded settings,
+property/reset support, collision/fail behaviour, check D/no collateral
+unit operations and lifecycle/cleanup ownership remain separate gates.
+Production recovery and the original clone remain protected.

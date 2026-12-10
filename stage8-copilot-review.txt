@@ -1,0 +1,179 @@
+# Stage 8 recovery review
+
+**Recommendation: HOLD. Stage 8 is not ready for an authorised recovery rehearsal or production activation.** The lifecycle has useful fail-closed protections, but deployment reproducibility, test integration and interrupted-attempt handling remain incomplete.
+
+Reviewed commit **`7385ac7`**, all **15 Stage 8 implementation modules**, the three Stage 8 test files, and supporting reconciliation, finalisation, locking and rollback code. **No files or databases were modified; no database connections, recovery execution, tests, service operations or authorisation changes were performed.** Operational state below is user-supplied, not independently queried.
+
+## 1. Current-state assessment
+
+The reported `RUNNING` checkpoint, `STARTED` attempt, unchanged batch boundary **8337**, and absent recovery batch indicate an **unresolved attempt—not a completed recovery and not yet a verified failure**.
+
+Matching starting/latest batch IDs alone do not establish safe `NO_BATCH` reconciliation. That also requires the expected missing snapshot, unchanged observation coverage, correct identities and assurance that no worker can subsequently commit.
+
+**Keep the original clone unchanged.** Its paths are deliberately protected by `sqlite_v3_recovery_stage8_config.py:15–38`. Do not bypass those protections to close attempt 1.
+
+## 2. Findings and risks
+
+### High — Deployment validation currently fails
+
+The read-only deployment validator returned:
+
+```text
+Stage 8 deployment rejected: Incomplete deployment manifest: sqlite_v3_recovery_stage8_installer.py
+```
+
+`validate_manifest()` includes every `sqlite_v3_recovery_stage8_*.py` file in its required set, but the installer is absent from the 44-entry manifest (`sqlite_v3_recovery_stage8_deployment.py:116–133`).
+
+**Required:** Decide explicitly whether installation tooling belongs in the runtime deployment. Align the validator, manifest, inventory and count assertions accordingly. Merely adding an entry would conflict with the installer's fixed 44-file contract.
+
+### High — Essential evidence modules are untracked
+
+These manifest-listed files exist locally but are not tracked by Git:
+
+- `sqlite_v3_recovery_production_evidence.py`
+- `sqlite_v3_recovery_production_evidence_coordinator.py`
+
+Stage 8 verification imports the coordinator directly (`sqlite_v3_recovery_stage8_verification.py:7`); Stage 7 dependencies also import it.
+
+**Risk:** A clean checkout of `7385ac7` cannot reproduce the local import closure. Local testing can conceal this release blocker.
+
+**Required:** Include reviewed dependencies in the reproducible source release and validate from a clean checkout.
+
+### High — The safety suites are incompatible with normal CI discovery
+
+CI runs `python3 -m pytest -q`, but both additional Stage 8 suites initialise essential globals and install their audit hooks only inside `main()`:
+
+- `test_stage8_safety.py:1387–1424`
+- `test_stage8_prepare_clone.py:396–409`
+
+Pytest discovers the test classes without calling those functions. Consequently, names such as `HOUR`, `config_module` and `util` are uninitialised, and the intended safety bootstrap does not run.
+
+The fixtures also encounter production guards pinned to UID/GID 1000, making portability dependent on the execution account.
+
+**Required:** Define and enforce a supported, isolated test invocation. Preserve production identity checks while supplying explicit fixture-only identities.
+
+### Medium — Interrupted attempts lack a supported reconciliation-only completion path
+
+A durable claim correctly prevents replay. However, after interruption:
+
+- execution rejects an existing recovery batch before proceeding;
+- an existing claim prevents another execution;
+- standalone finalisation and failure-transition entrypoints remain disabled;
+- nonfixture mutation requires lifecycle activation flags.
+
+See `sqlite_v3_recovery_stage8_lifecycle.py:107–177,226–307,310–340`.
+
+**Risk:** A safely held attempt can remain stranded without a documented, separately authorised way to reconcile and finalise it **without launching recovery again**.
+
+**Required:** Add a reconciliation-only workflow that verifies worker termination, retains the consumed claim and never invokes the engine. Repeated reconciliation should not double-count insertions or re-enable execution.
+
+### Medium — `NO_BATCH` does not reject a regressed batch boundary
+
+Reconciliation searches only for batches with `id > starting_batch`. When none exist, it checks historical coverage and the snapshot, but does not require the current maximum batch ID to equal the starting boundary (`sqlite_v3_recovery_stage8_verification.py:20–75`).
+
+The registered validator reads the maximum, but disables that equality check when called with `before_execution=False` (`sqlite_v3_recovery_stage8_registered.py:103–108`).
+
+**Risk:** A regressed batch history can be described as unchanged `NO_BATCH` evidence.
+
+**Required:** Treat a regressed or missing boundary as `REVIEW`, not `NO_BATCH`.
+
+### Medium — Execution-lock validation does not pin the locked inode
+
+`LockLease.require_active()` checks that its descriptor remains valid. Lease validation compares pathname strings, but neither compares the descriptor's device/inode with the current lock pathname (`sqlite_v3_recovery_stage7_lock.py:27–33`; `sqlite_v3_recovery_stage7_worker_finalise.py:318–334`).
+
+**Risk:** Replacing the lock pathname allows another process to lock a different inode while the original lease still passes validation. Durable claims and SQLite transactions mitigate duplicate transitions, but the continuous-lock guarantee is incomplete.
+
+**Required:** Pin and revalidate the lock identity, reject hard links and test replacement during verification and commit preparation.
+
+### Medium — Valid no-batch failures conflict with rollback readiness checks
+
+Stage 8 intentionally records `FAILED` with no recovery batch when verified `NO_BATCH` evidence supports failure (`sqlite_v3_recovery_stage8_failure.py:148–179`).
+
+The rollback checker treats every non-`STARTED` attempt without a recovery batch as requiring review (`sqlite_v3_recovery_production_rollback_check.py:142–157`).
+
+**Required:** Distinguish an evidenced, closed no-batch failure from an unexplained missing recovery batch. Preserve conservative treatment of legacy or incomplete evidence.
+
+### Medium — Installer guarantees are narrower than deployment policy
+
+The installer provides per-file atomic replacement and exception-triggered rollback, but:
+
+- destination directories are checked for type, not the deployment validator's ownership/mode policy;
+- ancestor symlinks are not rejected by its directory check;
+- preserved files are verified against their preinstallation hashes, not an approved release baseline;
+- installation does not invoke dependency-closure validation;
+- there is no durable transaction journal for process death or power loss between replacements.
+
+See `sqlite_v3_recovery_stage8_installer.py:64–71,145–178,189–296`.
+
+**Risk:** “44 artifacts verified” does not establish a trusted, coherent release or crash-atomic installation.
+
+**Required:** Align validation policies, establish exclusive deployment coordination, and document or implement interrupted-install recovery.
+
+### Medium — Preparation entrypoints describe different lifecycle states
+
+`prepare_stage8_clone()` ultimately requires a `PENDING` checkpoint (`sqlite_v3_recovery_stage8_clone_adapter.py:30–43`), whereas the preparation utility creates a `RUNNING` checkpoint and `STARTED` attempt.
+
+The executable service uses registered-attempt validation instead. Thus the similarly named clone-preparation API does not validate the current registered state.
+
+Also, several “validation-only” APIs acquire `execution_lock()`, which can **create a lock file**. They are not strictly filesystem-read-only.
+
+**Required:** Separate and document pre-registration checks, registered-attempt validation, reconciliation and execution. Provide genuinely nonmutating diagnostics.
+
+## 3. Failure reconciliation, verification and transaction safety
+
+**Sound protections already present:**
+
+- Nonzero exits and timeouts do **not** automatically imply failure.
+- A committed batch is verified even after subprocess failure.
+- Multiple post-boundary batches are rejected as ambiguous.
+- Verification checks recovery source, source path, window, completion status, insertion accounting and snapshot provenance.
+- Stage 8 additionally requires exactly one batch-owned observation and complete 60-minute coverage.
+- Claims are committed before execution and bind the authorisation, rehearsal path, attempt and starting boundary.
+- Finalisation and failure handling reserve the weather writer, then update checkpoint state, attempt state and claim state within one checkpoint transaction.
+- Precommit exceptions roll back those checkpoint changes together.
+
+**Important boundary:** Weather recovery commits separately from checkpoint finalisation. This is **not cross-database atomicity**. A weather commit followed by a controller crash legitimately leaves reconciliation work. The existing code acknowledges this; the missing reconciliation-only workflow must complete that design.
+
+Postcommit validation failures can also report an error after checkpoint state has committed. Existing tests recognise this distinction; operators must inspect durable state rather than assume an exception means rollback.
+
+## 4. Tests: existing coverage and missing evidence
+
+Static inspection found **17 installer, 89 safety and 23 clone-preparation test methods**. These are counts, **not verified passes**. The reported 17 installer passes do not establish lifecycle readiness.
+
+Existing cases cover many valuable scenarios: dynamic boundaries, replay rejection, invalid provenance, ambiguous batches, mocked timeouts, launch failures, rollback injection, path aliases and weather-writer exclusion.
+
+Priority gaps are:
+
+| Area | Required additional coverage |
+|---|---|
+| Release integrity | Clean-checkout imports, actual manifest/inventory compatibility and approved preserved-file hashes |
+| Test integration | Supported CI bootstrap, fixture confinement and non-1000 test accounts |
+| Reconciliation | Regressed boundaries, live/orphaned workers, reconciliation-only restart and repeated reconciliation |
+| Locking | Lock-path replacement, hard links and cross-process checks throughout transitions |
+| Transactions | Failure between each update, claim-completion failure, commit errors and interruption around commit |
+| Rollback readiness | Legitimate no-batch failure, mismatched database pairs and claim consistency |
+| Deployment | Unsafe directories/ancestors, competing installers and interrupted multi-file installation |
+| Engine integration | Offline real-engine execution against representative schema and recorded responses, without Meteobridge access |
+
+## 5. Safest implementation order
+
+1. **Maintain the operational freeze.** Preserve the original clone, current authorisation state and production-disablement.
+2. **Make the release reproducible.** Resolve untracked dependencies and the installer/manifest conflict; validate the real artifact set from a clean checkout.
+3. **Repair isolated test integration.** Ensure CI invokes the safety bootstrap and cannot reach real databases, services or Meteobridge.
+4. **Strengthen reconciliation and locking.** Reject regressed boundaries, pin lock identity and require stopped-worker evidence before failure classification.
+5. **Implement reconciliation-only completion.** Consume no new execution permission, launch no subprocess and retain replay protection.
+6. **Align rollback and deployment safeguards.** Handle evidenced no-batch failures correctly; distinguish code rollback from database restoration and interrupted-install repair.
+7. **Run offline end-to-end and interruption tests** using disposable fixtures and the real engine.
+8. **Only after separate approval**, perform a supervised rehearsal on a **new clone with a new UUID**. Do not reuse or modify the original Stage 8 clone.
+
+## 6. Completion criteria
+
+Stage 8 should be considered complete only when the reproducible deployment and relevant tests pass, interrupted attempts can be safely reconciled without re-execution, and an independently approved new rehearsal demonstrates:
+
+- one verified recovery insertion and all 60 expected minutes;
+- consistent `COMPLETE` checkpoint, attempt and claim accounting;
+- unchanged pre-existing observations and no off-target insertions;
+- retained execution and verification evidence;
+- unchanged original clone and shared engine-lock identity.
+
+**Production recovery should remain disabled throughout Stage 8 completion.**

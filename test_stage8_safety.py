@@ -45,6 +45,8 @@ class Stage8SafetyTests(GuardedStage8TestCase):
         "lock_module": "sqlite_v3_recovery_stage7_lock",
         "rollback_reader": "sqlite_v3_recovery_production_rollback_check",
         "host_preflight": "hws_stage8_host_preflight",
+        "api_preflight": "hws_stage8_api_preflight",
+        "manager_preflight": "hws_stage8_manager_preflight",
     }
 
     def setUp(self):
@@ -2246,6 +2248,530 @@ class Stage8SafetyTests(GuardedStage8TestCase):
             self.assertEqual(host_preflight.main(["--inspect-host"]), 2)
         self.assertEqual(json.loads(output.getvalue())["decision"], "REVIEW")
 
+    def h2_replies(self):
+        properties = {
+            "Id": api_preflight.TARGET_UNIT, "Transient": True,
+            "Type": "exec", "User": "mgs", "Group": "mgs",
+            "ExecStart": [[
+                "/usr/bin/sleep", ["/usr/bin/sleep", "90"], False, 0, 0, 0, 0, 0, 0, 0,
+            ]],
+            "Description": "SYNTHETIC_PRIVATE_PROPERTY",
+        }
+        for key in (
+            "Environment", "EnvironmentFiles", "PassEnvironment", "LoadCredential",
+            "LoadCredentialEncrypted", "SetCredential", "SetCredentialEncrypted",
+            "ExecCondition", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost",
+        ):
+            properties[key] = []
+        variants = {
+            key: {"type": (
+                "b" if type(value) is bool else "s" if type(value) is str
+                else "a(sasbttttuii)" if key.startswith("Exec")
+                else "a(ss)" if "Credential" in key
+                else "a(sb)" if key == "EnvironmentFiles" else "as"
+            ), "data": value}
+            for key, value in properties.items()
+        }
+        return [
+            {"type": kind, "data": [value]}
+            for kind, value in [
+                ("s", ":1.1"), ("s", "a" * 32), ("u", 0), ("u", 1),
+                ("o", "/org/freedesktop/systemd1/unit/fixture"),
+                ("a{sv}", {"Id": variants.pop("Id")}), ("a{sv}", variants),
+                ("s", ":1.1"), ("s", "a" * 32), ("u", 0), ("u", 1),
+            ]
+        ]
+
+    @contextmanager
+    def h2_observation_fixture(self, replies=None):
+        replies = self.h2_replies() if replies is None else replies
+        responses = [
+            reply if isinstance(reply, BaseException) else json.dumps(reply)
+            for reply in replies
+        ]
+        with (
+            self.api_contract_transport([]) as (_, unused_transport),
+            patch.object(api_preflight, "_capture", side_effect=responses) as capture,
+        ):
+            provider = api_preflight._provider()
+            provider.fixture = True
+            with (
+                patch.object(api_preflight, "_provider", return_value=provider),
+                patch.object(api_preflight, "os", SimpleNamespace(geteuid=lambda: 1000)),
+                patch.object(provider, "boot_id", side_effect=[
+                    "11111111-1111-4111-8111-111111111111",
+                    "11111111-1111-4111-8111-111111111111",
+                ]) as boot,
+            ):
+                yield provider, capture, boot
+            unused_transport.assert_not_called()
+
+    @contextmanager
+    def h2_capture_fixture(self, chunks=None, status=0):
+        chunks = {10: [b"synthetic reply", b""], 11: [b"private stderr", b""]} if chunks is None else chunks
+        stdout, stderr = Mock(), Mock()
+        stdout.fileno.return_value, stderr.fileno.return_value = 10, 11
+        child = Mock(stdout=stdout, stderr=stderr)
+        child.wait.return_value = status
+        child.poll.return_value = None
+        selector = Mock()
+        entries = {}
+
+        def register(stream, event, data):
+            entries[stream] = SimpleNamespace(fd=stream.fileno(), fileobj=stream, data=data)
+
+        def read(fd, size):
+            value = chunks[fd].pop(0)
+            self.assertLessEqual(len(value), size)
+            return value
+
+        selector.register.side_effect = register
+        selector.unregister.side_effect = lambda stream: entries.pop(stream)
+        selector.get_map.side_effect = lambda: entries
+        selector.select.side_effect = lambda timeout: [(key, 1) for key in entries.values()]
+        manager = Mock()
+        manager.__enter__ = Mock(return_value=selector)
+        manager.__exit__ = Mock(return_value=False)
+        with (
+            patch.object(api_preflight.subprocess, "Popen", return_value=child) as popen,
+            patch.object(api_preflight, "selectors", SimpleNamespace(
+                DefaultSelector=lambda: manager, EVENT_READ=1,
+            )),
+            patch.object(api_preflight, "os", SimpleNamespace(read=read)),
+            patch.object(api_preflight, "time", SimpleNamespace(monotonic=lambda: 0)),
+        ):
+            yield child, selector, popen
+
+    def test_h2_observer_default_import_root_and_cli_targets_are_inert(self):
+        import runpy
+
+        with (
+            patch.object(api_preflight, "_provider", side_effect=AssertionError("native adapter")),
+            patch.object(api_preflight, "os", SimpleNamespace(
+                geteuid=Mock(side_effect=AssertionError("caller probe")),
+            )),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(api_preflight.main([]), 2)
+            runpy.run_path(str(Path(__file__).with_name("hws_stage8_api_preflight.py")))
+        default = json.loads(output.getvalue())
+        self.assertEqual((default["profile"], default["baseline"]), ("H2-API", "NOT_REQUESTED"))
+        with (
+            patch.object(api_preflight, "_provider", side_effect=AssertionError("root adapter")),
+            patch.object(api_preflight, "os", SimpleNamespace(geteuid=lambda: 0)),
+        ):
+            result = api_preflight.inspect_host()
+        self.assertEqual(result["failure"]["reason"], "unprivileged_caller_required")
+        for option in ("--unit=other.service", "--include-jobs", "--address=unix:path=/tmp/bus"):
+            with (
+                self.subTest(option=option),
+                patch.object(api_preflight, "inspect_host", side_effect=AssertionError("native probe")),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                api_preflight.main(["--inspect-host", option])
+            self.assertEqual(stopped.exception.code, 2)
+
+    def test_h2_observer_exact_sequence_and_redacted_review(self):
+        with self.h2_observation_fixture() as (provider, capture, boot):
+            result = api_preflight.inspect_host()
+            self.assertEqual(provider.completed_queries, 11)
+            self.assertEqual(boot.call_count, 2)
+            commands = [entry.args[0] for entry in capture.call_args_list]
+        self.assertEqual([command[9] for command in commands], [
+            "GetNameOwner", "GetId", "GetConnectionUnixUser", "GetConnectionUnixProcessID",
+            "GetUnit", "GetAll", "GetAll",
+            "GetNameOwner", "GetId", "GetConnectionUnixUser", "GetConnectionUnixProcessID",
+        ])
+        self.assertEqual(commands[4][10:], ["s", api_preflight.TARGET_UNIT])
+        self.assertEqual(commands[5][7], "/org/freedesktop/systemd1/unit/fixture")
+        self.assertEqual(commands[6][10:], ["s", "org.freedesktop.systemd1.Service"])
+        self.assertTrue(all(command[1:5] == [
+            "--system", "--json=short", "--no-pager", "--timeout=5s",
+        ] for command in commands))
+        self.assertEqual((result["baseline"], result["decision"]), ("OBSERVED", "REVIEW"))
+        self.assertEqual(result["target_kind"], "INERT_DIAGNOSTIC")
+        self.assertEqual(result["job_api"], "NOT_ASSESSED")
+        self.assertTrue(result["fixture"])
+        self.assertIsNone(result["failure"])
+        for key in ("operational_ready", "activation_authorised", "restore_authorised"):
+            self.assertIs(result[key], False)
+        encoded = json.dumps(result)
+        for raw in ("a" * 32, ":1.1", "11111111-1111-4111-8111-111111111111",
+                    "SYNTHETIC_PRIVATE_PROPERTY", "/usr/bin/sleep"):
+            self.assertNotIn(raw, encoded)
+        with self.h2_observation_fixture(), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(api_preflight.main(["--inspect-host"]), 2)
+        self.assertEqual(json.loads(output.getvalue())["decision"], "REVIEW")
+
+    def test_h2_observer_rejects_drift_malformed_replies_and_unsafe_target(self):
+        cases = [
+            (2, {"type": "u", "data": [1000]}, "manager_before"),
+            (3, {"type": "u", "data": [True]}, "manager_before"),
+            (4, {"type": "o", "data": ["/outside"]}, "unit_api"),
+            (5, {"type": "a{sv}", "data": [[]]}, "unit_api"),
+            (5, {"type": "a{sv}", "data": [{}, {}]}, "unit_api"),
+            (6, {"type": "a{sv}", "data": [{"User": None}]}, "unit_api"),
+            (6, {"type": "a{sv}", "data": [{}]}, "diagnostic_recipe"),
+            (7, {"type": "s", "data": [":1.2"]}, "identity_continuity"),
+            (8, {"type": "s", "data": ["b" * 32]}, "identity_continuity"),
+        ]
+        for index, replacement, phase in cases:
+            with self.subTest(index=index):
+                replies = self.h2_replies()
+                replies[index] = replacement
+                with self.h2_observation_fixture(replies):
+                    result = api_preflight.inspect_host()
+                self.assertEqual(result["failure"]["check"], phase)
+                self.assertEqual(result["baseline"], "NOT_OBSERVED")
+        for key, value in (
+            ("User", "root"), ("Type", "oneshot"), ("Transient", 1),
+            ("Environment", ["SECRET=synthetic"]),
+            ("ExecStart", [["/usr/bin/true", ["/usr/bin/true"], False]]),
+        ):
+            with self.subTest(property=key):
+                replies = self.h2_replies()
+                replies[6]["data"][0][key]["data"] = value
+                with self.h2_observation_fixture(replies) as (_, capture, boot):
+                    result = api_preflight.inspect_host()
+                    self.assertEqual((capture.call_count, boot.call_count), (7, 1))
+                self.assertEqual(result["failure"]["check"], "diagnostic_recipe")
+                self.assertNotIn("SECRET=synthetic", json.dumps(result))
+        with self.h2_observation_fixture() as (_, _, boot):
+            boot.side_effect = [
+                "11111111-1111-4111-8111-111111111111",
+                "22222222-2222-4222-8222-222222222222",
+            ]
+            self.assertEqual(api_preflight.inspect_host()["failure"]["check"], "identity_continuity")
+
+    def test_h2_observer_rejects_extra_queries_and_unpinned_objects(self):
+        with self.h2_observation_fixture() as (provider, capture, _):
+            with self.assertRaises(api_preflight.ObservationFailure):
+                provider._manager_call(("a" * 32, ":1.1"), "ListJobs", reply_type="a(usssoo)")
+            capture.assert_not_called()
+            manager = provider.manager()
+            other = "hws-stage8-reconcile-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.service"
+            with self.assertRaises(api_preflight.ObservationFailure):
+                provider._properties(manager, other)
+            self.assertEqual(capture.call_count, 4)
+            provider._manager_call(manager, "GetUnit", "s", api_preflight.TARGET_UNIT)
+            with self.assertRaises(api_preflight.ObservationFailure):
+                provider._call(
+                    manager[1], "/org/freedesktop/systemd1/unit/other",
+                    "org.freedesktop.DBus.Properties", "GetAll", "s",
+                    ("org.freedesktop.systemd1.Unit",), "a{sv}",
+                )
+            self.assertEqual(capture.call_count, 5)
+        with self.h2_observation_fixture() as (provider, capture, _):
+            api_preflight.inspect_host()
+            with self.assertRaises(api_preflight.ObservationFailure):
+                provider.manager()
+            self.assertEqual(capture.call_count, 11)
+
+    def test_h2_observer_capture_limits_streams_and_closes_owned_pipes(self):
+        command = ["/synthetic/never-executed"]
+        with self.h2_capture_fixture() as (child, _, popen):
+            self.assertEqual(api_preflight._capture(command), "synthetic reply")
+            popen.assert_called_once_with(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, bufsize=0, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+            child.kill.assert_not_called()
+            child.wait.assert_called_once_with(timeout=6)
+            child.stdout.close.assert_called_once()
+            child.stderr.close.assert_called_once()
+        for descriptor, limit_name in ((10, "MAX_STDOUT"), (11, "MAX_STDERR")):
+            with self.subTest(stream=descriptor):
+                chunks = {10: [b""], 11: [b""]}
+                chunks[descriptor] = [b"12345"]
+                with (
+                    self.h2_capture_fixture(chunks) as (child, _, _),
+                    patch.object(api_preflight, limit_name, 4),
+                ):
+                    with self.assertRaisesRegex(api_preflight.ObservationFailure, "query_output_limit"):
+                        api_preflight._capture(command)
+                    child.kill.assert_called_once()
+                    child.wait.assert_called_once_with(timeout=6)
+                    child.stdout.close.assert_called_once()
+                    child.stderr.close.assert_called_once()
+
+    def test_h2_observer_capture_timeout_exit_and_cleanup_failures(self):
+        for mode in ("select_timeout", "wait_timeout", "cleanup_timeout", "nonzero"):
+            with self.subTest(mode=mode), self.h2_capture_fixture() as (child, selector, _):
+                reason = "query_failed" if mode == "nonzero" else "query_timeout"
+                if mode in ("select_timeout", "cleanup_timeout"):
+                    selector.select.side_effect = lambda timeout: []
+                if mode == "wait_timeout":
+                    child.wait.side_effect = [subprocess.TimeoutExpired("synthetic", 6), 0]
+                if mode == "cleanup_timeout":
+                    child.wait.side_effect = subprocess.TimeoutExpired("synthetic", 6)
+                    reason = "child_cleanup_timeout"
+                if mode == "nonzero":
+                    child.wait.return_value = 3
+                with self.assertRaisesRegex(api_preflight.ObservationFailure, reason):
+                    api_preflight._capture(["/synthetic/never-executed"])
+                self.assertEqual(child.kill.call_count, 0 if mode == "nonzero" else 1)
+                child.stdout.close.assert_called_once()
+                child.stderr.close.assert_called_once()
+
+    def test_h2_observer_stops_at_transport_failure_and_sanitises_errors(self):
+        secret = "PRIVATE_PAYLOAD_MUST_NOT_ESCAPE"
+        for index in (0, 4, 5, 6, 7, 10):
+            for error in (PermissionError(errno.EACCES, secret), RuntimeError(secret)):
+                with self.subTest(index=index, error=type(error).__name__):
+                    replies = self.h2_replies()
+                    replies[index] = error
+                    with self.h2_observation_fixture(replies) as (_, capture, boot):
+                        result = api_preflight.inspect_host()
+                        self.assertEqual(capture.call_count, index + 1)
+                        self.assertEqual(boot.call_count, 1)
+                    self.assertEqual(result["baseline"], "NOT_OBSERVED")
+                    self.assertNotIn(secret, json.dumps(result))
+        with self.h2_observation_fixture([AssertionError("independent guard")]):
+            with self.assertRaisesRegex(AssertionError, "independent guard"):
+                api_preflight.inspect_host()
+
+    def test_h2_observer_requires_trusted_busctl_before_capture(self):
+        with self.h2_observation_fixture() as (_, capture, _):
+            worker.BUSCTL.chmod(0o720)
+            result = api_preflight.inspect_host()
+            capture.assert_not_called()
+        self.assertEqual(result["failure"]["reason"], "untrusted_busctl")
+        self.assertEqual(result["baseline"], "NOT_OBSERVED")
+
+    @contextmanager
+    def m1_observation_fixture(self, replies=None):
+        if replies is None:
+            replies = self.h2_replies()[:4] + [{
+                "type": "v", "data": [{"type": "as", "data": [
+                    "/etc/systemd/system", "/PRIVATE_FIXTURE_CUSTOM_PATH",
+                    "/run/systemd/system",
+                ]}],
+            }] + self.h2_replies()[7:]
+        responses = [
+            reply if isinstance(reply, (str, BaseException)) else json.dumps(reply)
+            for reply in replies
+        ]
+        with (
+            self.api_contract_transport([]) as (_, unused_transport),
+            patch.object(manager_preflight, "_capture", side_effect=responses) as capture,
+        ):
+            provider = manager_preflight._provider()
+            provider.fixture = True
+            with (
+                patch.object(manager_preflight, "_provider", return_value=provider),
+                patch.object(manager_preflight, "os", SimpleNamespace(geteuid=lambda: 1000)),
+                patch.object(provider, "boot_id", side_effect=[
+                    "11111111-1111-4111-8111-111111111111",
+                    "11111111-1111-4111-8111-111111111111",
+                ]) as boot,
+            ):
+                yield provider, capture, boot, replies
+            unused_transport.assert_not_called()
+
+    def test_m1_observer_default_import_root_and_cli_are_inert(self):
+        import runpy
+
+        with (
+            patch.object(manager_preflight, "_provider", side_effect=AssertionError("adapter")),
+            patch.object(manager_preflight, "os", SimpleNamespace(
+                geteuid=Mock(side_effect=AssertionError("caller probe")),
+            )),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(manager_preflight.main([]), 2)
+            runpy.run_path(str(Path(__file__).with_name("hws_stage8_manager_preflight.py")))
+        default = json.loads(output.getvalue())
+        self.assertEqual(default["baseline"], "NOT_REQUESTED")
+        for uid in (0, -1, True):
+            with (
+                self.subTest(uid=uid),
+                patch.object(manager_preflight, "_provider", side_effect=AssertionError("adapter")),
+                patch.object(manager_preflight, "os", SimpleNamespace(geteuid=lambda: uid)),
+            ):
+                result = manager_preflight.inspect_host()
+            self.assertEqual(result["failure"]["reason"], "unprivileged_caller_required")
+        for option in ("--unit=other.service", "--property=Environment", "--address=/tmp/bus"):
+            with (
+                self.subTest(option=option),
+                patch.object(manager_preflight, "inspect_host", side_effect=AssertionError("probe")),
+                redirect_stderr(io.StringIO()), self.assertRaises(SystemExit),
+            ):
+                manager_preflight.main(["--inspect-host", option])
+
+    def test_m1_observer_exact_pinned_sequence_and_private_path_redaction(self):
+        with self.m1_observation_fixture() as (provider, capture, boot, _):
+            result = manager_preflight.inspect_host()
+            self.assertEqual((provider.completed_queries, capture.call_count, boot.call_count), (9, 9, 2))
+            commands = [entry.args[0] for entry in capture.call_args_list]
+        self.assertEqual([command[9] for command in commands], [
+            "GetNameOwner", "GetId", "GetConnectionUnixUser", "GetConnectionUnixProcessID",
+            "Get", "GetNameOwner", "GetId", "GetConnectionUnixUser", "GetConnectionUnixProcessID",
+        ])
+        self.assertEqual(commands[4][6:], [
+            ":1.1", "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties",
+            "Get", "ss", "org.freedesktop.systemd1.Manager", "UnitPath",
+        ])
+        self.assertTrue(all(command[1:5] == [
+            "--system", "--json=short", "--no-pager", "--timeout=5s",
+        ] for command in commands))
+        self.assertEqual((result["profile"], result["baseline"], result["decision"]),
+                         ("M1-MANAGER-UNITPATH", "OBSERVED", "REVIEW"))
+        self.assertTrue(result["fixture"])
+        self.assertIsNone(result["failure"])
+        self.assertEqual(result["unit_path"]["entries"], ["/etc/systemd/system", "/run/systemd/system"])
+        self.assertEqual(result["unit_path"]["unexpected_count"], 1)
+        self.assertFalse(result["unit_path"]["standard_paths_only"])
+        for raw in ("/PRIVATE_FIXTURE_CUSTOM_PATH", ":1.1", "a" * 32,
+                    "11111111-1111-4111-8111-111111111111"):
+            self.assertNotIn(raw, json.dumps(result))
+        for key in ("operational_ready", "activation_authorised", "restore_authorised"):
+            self.assertIs(result[key], False)
+        with self.m1_observation_fixture(), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(manager_preflight.main(["--inspect-host"]), 2)
+        self.assertEqual(json.loads(output.getvalue())["decision"], "REVIEW")
+
+    def test_m1_observer_rejects_identity_drift_at_first_evidence(self):
+        for index, replacement in (
+            (2, {"type": "u", "data": [True]}),
+            (3, {"type": "u", "data": [1000]}),
+            (5, {"type": "s", "data": [":1.2"]}),
+            (6, {"type": "s", "data": ["b" * 32]}),
+            (7, {"type": "u", "data": [1000]}),
+            (8, {"type": "u", "data": [2]}),
+        ):
+            with self.subTest(index=index):
+                with self.m1_observation_fixture() as (_, _, _, replies):
+                    replies = copy.deepcopy(replies)
+                replies[index] = replacement
+                with self.m1_observation_fixture(replies) as (_, capture, boot, _):
+                    result = manager_preflight.inspect_host()
+                    self.assertEqual((capture.call_count, boot.call_count), (index + 1, 1))
+                self.assertEqual(result["baseline"], "NOT_OBSERVED")
+                self.assertIsNone(result["unit_path"])
+                self.assertIsNone(result["identity_digest"])
+        with self.m1_observation_fixture() as (_, _, boot, _):
+            boot.side_effect = [
+                "11111111-1111-4111-8111-111111111111",
+                "22222222-2222-4222-8222-222222222222",
+            ]
+            result = manager_preflight.inspect_host()
+        self.assertEqual(result["failure"]["reason"], "identity_changed")
+        self.assertIsNone(result["unit_path"])
+
+    def test_m1_observer_rejects_variant_path_and_json_contract_violations(self):
+        invalid = [
+            {"type": "as", "data": [[]]},
+            {"type": "v", "data": []},
+            {"type": "v", "data": [{"type": "s", "data": "/etc/systemd/system"}]},
+            {"type": "v", "data": [{"type": "as", "data": [True]}]},
+            {"type": "v", "data": [{"type": "as", "data": ["relative"]}]},
+            {"type": "v", "data": [{"type": "as", "data": ["/etc/../private"]}]},
+            {"type": "v", "data": [{"type": "as", "data": ["/etc/\nPRIVATE"]}]},
+            {"type": "v", "data": [{"type": "as", "data": ["/" + "x" * 4096]}]},
+            {"type": "v", "data": [{"type": "as", "data": ["/etc/systemd/system"] * 65}]},
+            '{"type":"v","type":"v","data":[{"type":"as","data":[]}]}',
+            '{"type":"v","data":[{"type":"as","data":[],"data":[]}]}',
+        ]
+        with self.m1_observation_fixture() as (_, _, _, replies):
+            original = copy.deepcopy(replies)
+        for replacement in invalid:
+            with self.subTest(replacement=repr(replacement)[:80]):
+                replies = copy.deepcopy(original)
+                replies[4] = replacement
+                with self.m1_observation_fixture(replies) as (_, capture, boot, _):
+                    result = manager_preflight.inspect_host()
+                    self.assertEqual((capture.call_count, boot.call_count), (5, 1))
+                self.assertEqual(result["failure"]["check"], "unit_path")
+                self.assertIsNone(result["unit_path"])
+                self.assertNotIn("PRIVATE", json.dumps(result))
+        for paths in ([], ["/" + "x" * 4095], ["/etc/systemd/system"] * 64):
+            with self.subTest(count=len(paths)):
+                replies = copy.deepcopy(original)
+                replies[4]["data"][0]["data"] = paths
+                with self.m1_observation_fixture(replies):
+                    result = manager_preflight.inspect_host()
+                self.assertEqual(result["baseline"], "OBSERVED")
+                self.assertEqual(result["unit_path"]["count"], len(paths))
+
+    def test_m1_observer_refuses_other_queries_and_exhausted_budget(self):
+        with self.m1_observation_fixture() as (provider, capture, _, _):
+            manager = provider.manager()
+            for destination, method, arguments in (
+                (manager[1], "GetAll", ("org.freedesktop.systemd1.Manager",)),
+                (manager[1], "Get", ("org.freedesktop.systemd1.Manager", "Environment")),
+                (":1.999", "Get", ("org.freedesktop.systemd1.Manager", "UnitPath")),
+                ("org.freedesktop.systemd1", "Get", ("org.freedesktop.systemd1.Manager", "UnitPath")),
+            ):
+                with self.subTest(method=method, destination=destination):
+                    with self.assertRaises(manager_preflight.ObservationFailure):
+                        provider._call(
+                            destination, "/org/freedesktop/systemd1",
+                            "org.freedesktop.DBus.Properties", method, "ss", arguments, "v",
+                        )
+                    self.assertEqual(capture.call_count, 4)
+            provider.unit_paths(manager)
+            provider.manager()
+            with self.assertRaises(manager_preflight.ObservationFailure):
+                provider.manager()
+            self.assertEqual(capture.call_count, 9)
+
+    def test_m1_observer_failures_are_private_and_stop_without_retries(self):
+        with self.m1_observation_fixture() as (_, _, _, replies):
+            original = copy.deepcopy(replies)
+        for index in (0, 4, 5, 8):
+            for error in (
+                PermissionError(errno.EACCES, "PRIVATE_FIXTURE_ERROR"),
+                RuntimeError("PRIVATE_FIXTURE_ERROR"),
+                manager_preflight.ObservationFailure("PRIVATE_FIXTURE_ERROR"),
+            ):
+                with self.subTest(index=index, category=type(error).__name__):
+                    replies = copy.deepcopy(original)
+                    replies[index] = error
+                    with self.m1_observation_fixture(replies) as (_, capture, boot, _):
+                        result = manager_preflight.inspect_host()
+                        self.assertEqual((capture.call_count, boot.call_count), (index + 1, 1))
+                    self.assertNotIn("PRIVATE_FIXTURE_ERROR", json.dumps(result))
+                    self.assertEqual(result["baseline"], "NOT_OBSERVED")
+        with self.m1_observation_fixture([AssertionError("independent guard")]):
+            with self.assertRaisesRegex(AssertionError, "independent guard"):
+                manager_preflight.inspect_host()
+        with self.m1_observation_fixture() as (_, capture, boot, _):
+            worker.BUSCTL.chmod(0o720)
+            result = manager_preflight.inspect_host()
+            self.assertEqual((capture.call_count, boot.call_count), (0, 1))
+        self.assertEqual(result["failure"]["reason"], "untrusted_busctl")
+
+    def test_m1_observer_uses_shared_bounded_capture_and_owned_cleanup(self):
+        for mode in ("stdout_limit", "stderr_limit", "timeout", "nonzero", "cleanup_timeout"):
+            with self.subTest(mode=mode), self.m1_observation_fixture() as (_, capture, boot, _):
+                chunks = {10: [b""], 11: [b""]}
+                limit = "MAX_STDERR" if mode == "stderr_limit" else "MAX_STDOUT"
+                if mode.endswith("_limit"):
+                    chunks[11 if mode == "stderr_limit" else 10] = [b"12345"]
+                with (
+                    self.h2_capture_fixture(chunks) as (child, selector, popen),
+                    patch.object(api_preflight, limit, 4),
+                ):
+                    if mode in ("timeout", "cleanup_timeout"):
+                        selector.select.side_effect = lambda timeout: []
+                    if mode == "cleanup_timeout":
+                        child.wait.side_effect = subprocess.TimeoutExpired("synthetic", 6)
+                    if mode == "nonzero":
+                        child.wait.return_value = 3
+                    capture.side_effect = api_preflight._capture
+                    result = manager_preflight.inspect_host()
+                    self.assertEqual((capture.call_count, boot.call_count), (1, 1))
+                    self.assertEqual(child.kill.call_count, 0 if mode == "nonzero" else 1)
+                    child.stdout.close.assert_called_once()
+                    child.stderr.close.assert_called_once()
+                    self.assertEqual(popen.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+                self.assertEqual(result["failure"]["reason"], {
+                    "stdout_limit": "query_output_limit", "stderr_limit": "query_output_limit",
+                    "timeout": "query_timeout", "nonzero": "query_failed",
+                    "cleanup_timeout": "child_cleanup_timeout",
+                }[mode])
+
     def test_recon_live_descendant_cannot_be_replaced_by_reaped_parent(self):
         with execution_lock(self.config.lock) as lease:
             unit = self.prepare_interrupted_worker(lease)
@@ -2780,6 +3306,176 @@ class Stage8SafetyTests(GuardedStage8TestCase):
             run.return_value = SimpleNamespace(stdout='{"type":"s","data":"ambiguous"}')
             with self.assertRaisesRegex(RuntimeError, "JSON"):
                 provider._bus("GetId")
+
+    @contextmanager
+    def api_contract_transport(self, replies):
+        """Synthetic busctl JSON contracts, not recorded host responses."""
+        root = Path(tempfile.mkdtemp(prefix="api-contract-bin-", dir=self.guard.root))
+        binary = root / "busctl"
+        binary.write_bytes(b"synthetic contract fixture; never executed")
+        self.identities.root_artifacts.update((self.guard.root, root, binary))
+        results = [
+            reply if isinstance(reply, BaseException) else SimpleNamespace(
+                stdout=reply if isinstance(reply, str) else json.dumps(reply),
+            )
+            for reply in replies
+        ]
+        with patch.object(worker, "BUSCTL", binary), patch("subprocess.run", side_effect=results) as run:
+            yield worker.SystemdSupervisor(), run
+
+    def test_api_contract_properties_preserve_complex_values_and_query_order(self):
+        unit = f"hws-stage8-reconcile-{self.config.authorisation_id}.service"
+        path = "/org/freedesktop/systemd1/unit/fixture"
+        command = ["/usr/bin/true", ["/usr/bin/true"], False, 0, 0, 0, 0, 0, 0, 0]
+        unit_properties = {"ActiveState": {"type": "s", "data": "inactive"}}
+        service_properties = {
+            "ExecStart": {"type": "a(sasbttttuii)", "data": [command]},
+            "LoadCredential": {"type": "a(ss)", "data": [["fixture", "/fixture-only/credential"]]},
+            "RestrictAddressFamilies": {"type": "(bas)", "data": [True, ["AF_UNIX"]]},
+            "EnvironmentFiles": {"type": "a(sb)", "data": [["/fixture-only/env", False]]},
+            "Environment": {"type": "as", "data": []},
+            "UMask": {"type": "u", "data": 0o77},
+        }
+        replies = [
+            {"type": "o", "data": [path]},
+            {"type": "a{sv}", "data": [unit_properties]},
+            {"type": "a{sv}", "data": [service_properties]},
+        ]
+        with self.api_contract_transport(replies) as (provider, run):
+            properties = provider._properties(("a" * 32, ":1.1"), unit)
+            self.assertEqual(properties, {
+                name: variant["data"]
+                for name, variant in {**unit_properties, **service_properties}.items()
+            })
+            self.assertEqual(provider._commands(properties["ExecStart"]), [["/usr/bin/true"]])
+            self.assertIs(properties["RestrictAddressFamilies"][0], True)
+            self.assertIs(properties["EnvironmentFiles"][0][1], False)
+            self.assertIs(type(properties["UMask"]), int)
+            prefix = [
+                str(worker.BUSCTL), "--system", "--json=short", "--no-pager",
+                "--timeout=5s", "call", ":1.1",
+            ]
+            options = {
+                "check": True, "capture_output": True, "text": True, "timeout": 6,
+                "env": {"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            }
+            self.assertEqual(run.call_args_list, [
+                call([
+                    *prefix, "/org/freedesktop/systemd1",
+                    "org.freedesktop.systemd1.Manager", "GetUnit", "s", unit,
+                ], **options),
+                *[
+                    call([
+                        *prefix, path, "org.freedesktop.DBus.Properties",
+                        "GetAll", "s", interface,
+                    ], **options)
+                    for interface in (
+                        "org.freedesktop.systemd1.Unit", "org.freedesktop.systemd1.Service",
+                    )
+                ],
+            ])
+        for invalid in (
+            ["/usr/bin/true", ["/different"], False],
+            ["/usr/bin/true", ["/usr/bin/true"], 0],
+        ):
+            with self.subTest(command=invalid):
+                reply = {"type": "a{sv}", "data": [{
+                    "ExecStart": {"type": "a(sasbttttuii)", "data": [invalid]},
+                }]}
+                with self.api_contract_transport([replies[0], replies[1], reply]) as (provider, run):
+                    properties = provider._properties(("a" * 32, ":1.1"), unit)
+                    with self.assertRaisesRegex(RuntimeError, "command policy"):
+                        provider._commands(properties["ExecStart"])
+                    self.assertEqual(run.call_count, 3)
+
+    def test_api_contract_properties_reject_malformed_replies_and_conflicts(self):
+        unit = f"hws-stage8-reconcile-{self.config.authorisation_id}.service"
+        lookup = {"type": "o", "data": ["/org/freedesktop/systemd1/unit/fixture"]}
+        properties = {"type": "a{sv}", "data": [{
+            "ActiveState": {"type": "s", "data": "inactive"},
+        }]}
+        cases = [
+            [{"type": "s", "data": ["/org/freedesktop/systemd1/unit/fixture"]}],
+            [{"type": "o", "data": ["/unapproved/object"]}],
+            [lookup, {"type": "a{sv}", "data": [[]]}],
+            [lookup, {"type": "a{sv}", "data": [{}, {}]}],
+            [lookup, {"type": "a{sv}", "data": [{}], "unexpected": True}],
+            [lookup, {"type": "a{sv}", "data": [{"ActiveState": None}]}],
+            [lookup, {"type": "a{sv}", "data": [{"ActiveState": {"type": "s"}}]}],
+            [lookup, properties, {"type": "a{sv}", "data": [{
+                "ActiveState": {"type": "s", "data": "active"},
+            }]}],
+            [lookup, "not JSON"],
+        ]
+        for replies in cases:
+            with self.subTest(replies=replies):
+                with self.api_contract_transport(replies) as (provider, run):
+                    with self.assertRaises((RuntimeError, ValueError)):
+                        provider._properties(("a" * 32, ":1.1"), unit)
+                    self.assertEqual(run.call_count, len(replies))
+        with self.api_contract_transport([]) as (provider, run):
+            for invalid in ("dbus.service", unit + "/extra", None):
+                with self.subTest(unit=invalid), self.assertRaises(ValueError):
+                    provider._properties(("a" * 32, ":1.1"), invalid)
+            run.assert_not_called()
+
+    def test_api_contract_jobs_preserve_exact_target_and_reject_bad_shapes(self):
+        unit = f"hws-stage8-reconcile-{self.config.authorisation_id}.service"
+        job = [
+            7, "unrelated-fixture.service", "start", "waiting",
+            "/org/freedesktop/systemd1/job/7", "/org/freedesktop/systemd1/unit/fixture",
+        ]
+        cases = [
+            ([], False), ([job], False), ([[job[0], unit, *job[2:]]], True),
+            ({}, True), ([False], True), ([job[:-1]], True),
+            ([[True, *job[1:]]], True), ([[job[0], False, *job[2:]]], True),
+        ]
+        for rows, rejected in cases:
+            with self.subTest(rows=rows):
+                with self.api_contract_transport([
+                    {"type": "a(usssoo)", "data": [rows]},
+                ]) as (provider, run):
+                    if rejected:
+                        with self.assertRaises(RuntimeError):
+                            provider._jobs(("a" * 32, ":1.1"), unit)
+                    else:
+                        self.assertIsNone(provider._jobs(("a" * 32, ":1.1"), unit))
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(run.call_args.args[0], [
+                        str(worker.BUSCTL), "--system", "--json=short", "--no-pager",
+                        "--timeout=5s", "call", ":1.1", "/org/freedesktop/systemd1",
+                        "org.freedesktop.systemd1.Manager", "ListJobs",
+                    ])
+        with self.api_contract_transport([{"type": "as", "data": [[]]}]) as (provider, run):
+            with self.assertRaisesRegex(RuntimeError, "JSON"):
+                provider._jobs(("a" * 32, ":1.1"), unit)
+            self.assertEqual(run.call_count, 1)
+
+    def test_api_contract_transport_failures_stop_without_retry_or_activation(self):
+        unit = f"hws-stage8-reconcile-{self.config.authorisation_id}.service"
+        prefix = [
+            {"type": "o", "data": ["/org/freedesktop/systemd1/unit/fixture"]},
+            {"type": "a{sv}", "data": [{}]},
+        ]
+        secret = "SYNTHETIC_STDERR_MUST_NOT_ESCAPE"
+        for completed in range(3):
+            failures = (
+                subprocess.CalledProcessError(1, ["never-executed"], output=secret, stderr=secret),
+                subprocess.TimeoutExpired(["never-executed"], 6, output=secret, stderr=secret),
+                PermissionError(errno.EACCES, "synthetic access denial"),
+            )
+            for failure in failures:
+                with self.subTest(completed=completed, error=type(failure).__name__):
+                    with self.api_contract_transport([*prefix[:completed], failure]) as (provider, run):
+                        expected = OSError if isinstance(failure, OSError) else RuntimeError
+                        with self.assertRaises(expected) as stopped:
+                            provider._properties(("a" * 32, ":1.1"), unit)
+                        self.assertNotIn(secret, str(stopped.exception))
+                        self.assertEqual(run.call_count, completed + 1)
+                        self.assertEqual(
+                            [entry.args[0][9] for entry in run.call_args_list],
+                            ["GetUnit", "GetAll", "GetAll"][:completed + 1],
+                        )
 
     def test_recon_manager_must_authenticate_as_root_pid_one(self):
         provider = worker.SystemdSupervisor()

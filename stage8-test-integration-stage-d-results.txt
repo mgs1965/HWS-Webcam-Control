@@ -1,0 +1,244 @@
+STAGE 8 TEST INTEGRATION - STAGE D RESULTS
+Date: 2026-12-08
+HEAD: 1bedbb2501fd6b316e38ad148ebb777b176d7657
+Status: COMPLETE - COMMITTED, PUBLISHED AND VERIFIED ON GENUINE UID/GID 1001
+
+1. CHANGE
+
+Modified only this existing repository file during Stage D:
+  .github/workflows/test.yml
+
+Added this report:
+  stage8-test-integration-stage-d-results.txt
+
+After publication and successful CI, updated the existing untracked
+HWS_Stage_8_GitHub_Copilot_Handover.md to reflect the completed checkpoint.
+Neither document was staged or committed.
+
+Added one "Stage 8 guarded safety tests" step immediately before the existing
+general "Unit tests" step. All existing triggers, job settings and steps are
+retained. After review found a collection conflict, the operator explicitly
+approved changing the general step to exclude exactly the seven suites
+already executed by the focused step. No unrelated test is excluded.
+
+The new step:
+
+- Logs real UID/effective UID/GID/effective GID using native os getters.
+- Fails explicitly if any identity is root or 1000. This ensures a passing
+  focused CI step supplies genuine non-root, non-1000 account evidence rather
+  than silently substituting simulated observations or skipping tests.
+- Uses step-local PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 and
+  PYTHONDONTWRITEBYTECODE=1.
+- Runs Python with -B and pytest with -p no:cacheprovider.
+- Explicitly selects all seven Stage 8 suites and their 168 test methods.
+- Uses the existing pytest installation; adds no dependency.
+
+The step performs no identity switching, account creation, ownership change,
+privilege escalation, service operation or recovery execution.
+Its account requirement is CI evidence policy only: tests themselves remain
+usable on UID/GID 1000 as demonstrated in Stage C.
+
+2. FOCUSED CI COMMAND
+
+Following the account preflight:
+
+  python3 -B -m pytest -q -p no:cacheprovider \
+    test_stage8_safety.py test_stage8_prepare_clone.py \
+    test_stage8_test_isolation.py test_stage8_test_fixtures.py \
+    test_stage8_test_integration.py \
+    test_stage8_deployment.py test_stage8_installer.py
+
+The general pytest command retains python3 -m pytest -q and adds --ignore
+for exactly these same seven files. No discovery patterns, global pytest
+configuration or autouse fixture was introduced. Every Stage 8 method still
+runs in the focused step; this removes only duplicate general-step execution.
+The new step uses the existing ubuntu-latest/Python 3.11 job.
+
+The explicit exception to the earlier unchanged-general-command requirement
+was approved through the operator's CI-partition decision. All other general
+test selection and all fail-closed guards/assertions remain unchanged.
+
+The conflict was established statically without importing the engine:
+  test_stage7_clone_executor_integration.py:11
+    -> sqlite_v3_recovery_stage7_clone_execution_integration.py:11
+    -> sqlite_v3_recovery_stage7_clone_preflight.py:18
+    -> sqlite_v3_recovery_stage7_weather_preflight.py:18
+    -> recover_live_meteobridge_minutes_v2
+
+General pytest collection therefore preloads the real engine module.
+hws_stage8_test_fixtures.py:35 deliberately rejects preloading. Running the
+Stage 8 suites only in their dedicated clean process preserves that rejection
+rather than weakening it to accommodate the other suites.
+
+3. LOCAL VALIDATION
+
+PASS: Parsed the corrected exported candidate and pre-integration workflow with
+installed PyYAML 6.0. After removing the new focused step and restoring only
+the general step's original command, the entire parsed candidate equals the
+pre-integration workflow. All other triggers, job settings and steps are unchanged.
+
+PASS: Both focused and general shell blocks pass bash -n.
+
+PASS: The step's environment protection is local to that step.
+
+PASS: Parsed the actual pytest invocation and compared its ordered file list
+against the independently verified Stage C driver. The ordered seven focused
+file names equal the ordered seven general exclusions, with no duplicates,
+additional exclusions or changed general pytest options. Static method counts:
+89 safety + 23 preparation + 17 isolation + 5 fixture + 8 integration +
+9 deployment + 17 installer = 168.
+
+PASS: Exercised the exact account-probe code with three simulated acceptable
+identity vectors, including a non-1000 primary group different from the UID.
+Exercised eight rejection vectors: root and 1000 independently in each of
+the four identity positions. Every accept/reject result matched policy.
+These are probe-logic tests, not real non-1000 account execution.
+
+PASS: Executed the actual account probe on the current host without mocking.
+It observed getuid/geteuid/getgid/getegid all equal to 1000 and explicitly
+rejected that account as intended. No pytest command followed this local
+probe. No tests were run in the live working checkout.
+
+PASS: Fresh inert collection found all 168 methods in 0.26 seconds.
+
+PASS: After the approved partition correction, a fresh disposable-source
+execution passed all 168 methods and 86 subtests in 95.97 seconds. The
+independent Stage C driver was reused unchanged. It reported zero backstop
+violations and removal of all 307 owned roots; collection removed its own
+single root. The actual local account remained UID/GID 1000, not a genuine
+non-1000 account.
+
+The fresh source export contained 62 byte-identical candidate inputs and one
+disposable pytest config. Neither the engine nor general Stage 7 tests were
+executed. The general CI step was checked by source/import analysis, shell
+syntax and exact partition comparison, not executed on this shared host.
+
+After confirming pytest was still absent, a disposable venv was created.
+Only the previously verified PyPI versions were installed: pytest 9.2.0,
+iniconfig 2.3.1, packaging 26.4, pluggy 1.7.0 and pygments 2.21.0.
+The scrubbed installation used private HOME, PIP_CONFIG_FILE=/dev/null,
+--no-cache-dir, --only-binary=:all: and explicit PyPI index. There were no
+unexpected index or metadata warnings. No system dependencies were changed.
+
+Both exact private export/environment roots were removed after log capture:
+  /tmp/hws-stage8-ci-partition-export-f8dprngd
+  /tmp/hws-stage8-ci-partition-env-nr7mzsxq
+
+The earlier Stage C results additionally remain 168 passed in reverse pytest
+order and under unittest, plus 89/23 direct-entrypoint passes. These are local
+checks, not a new GitHub Actions result.
+
+PASS: git diff --check.
+
+4. APPROVED PUBLICATION AND GENUINE NON-1000 CI EVIDENCE
+
+GitHub API confirmed live main was
+687508f3c9e91ffc03bf4af4eb9a8dc9c85fa979, matching cached origin/main.
+The ten unpublished commits included Stage 7/8 development and NAS fix
+a2ae8ac. Their per-commit file scope and sole GitHub workflow were inspected.
+
+The operator explicitly approved the eight-file integration commit and
+pushing main including all ten previous commits, with GitHub Actions
+monitoring. Approval did not include reports, backups or other untracked
+files. No automatic broad staging was used.
+
+Created commit 1bedbb2501fd6b316e38ad148ebb777b176d7657:
+  Stage 8: integrate guarded safety tests with CI
+  Parent: bcd5150dd5534d002e026cc2207420589e02ad2c
+  Required Copilot co-author trailer included.
+
+Verified exactly eight committed paths and their tested byte hashes:
+
+  .github/workflows/test.yml
+  test_stage8_safety.py
+  test_stage8_prepare_clone.py
+
+  hws_stage8_test_safety.py
+  hws_stage8_test_fixtures.py
+  test_stage8_test_isolation.py
+  test_stage8_test_fixtures.py
+  test_stage8_test_integration.py
+
+No executable Git hooks were active; no signing agent was needed.
+Pushed the exact SHA to refs/heads/main using a normal fast-forward, without
+force. GitHub API and local origin/main both confirmed the published SHA.
+The push automatically triggered the Tests workflow; no manual dispatch.
+
+Workflow:
+  https://github.com/mgs1965/HWS-Webcam-Control/actions/runs/48160077822
+Run number: 48; attempt: 1; job: 147809952748.
+Commit: 1bedbb2501fd6b316e38ad148ebb777b176d7657
+Started: 2026-12-08 20:59:44 UTC
+Completed: 2026-12-08 21:00:55 UTC
+Run conclusion: SUCCESS; job conclusion: SUCCESS.
+
+Actual job log:
+  Stage 8 CI account:
+    getuid=1001, geteuid=1001, getgid=1001, getegid=1001
+  Stage 8: 168 passed, 86 subtests passed in 16.17 seconds.
+  General: 127 passed, 1 skipped, 4 subtests passed in 24.20 seconds.
+  Chrome smoke: Ran 2 tests; OK.
+
+Shell parsing, release contents verification, dependency installation,
+release ZIP build and job cleanup also succeeded. No Stage 8 cases skipped.
+The general suite reported one skip; it is not included in the Stage 8 count.
+
+This is actual non-1000 execution on GitHub Actions, not simulated local
+observations. The local host account remained UID/GID 1000.
+No remaining test-integration blocker remains. Broader Stage 8 runtime work
+still needs a separately reviewed/approved plan; passing CI authorises no
+recovery, deployment, services or production activation.
+
+5. GIT / PRESERVATION
+
+HEAD and origin/main both equal
+1bedbb2501fd6b316e38ad148ebb777b176d7657.
+Tracked working tree and index are clean.
+
+Five previously untracked test/helper sources are now tracked in the
+approved commit. All eight committed source files retain their validated
+bytes. There are 71 remaining untracked files. Only this report and the
+handover were intentionally updated after publication; all other 69
+remaining untracked files retain their pre-publication bytes.
+
+Reports, handover and unrelated backup files were not committed.
+
+Both previously modified test suites retain their Stage C hashes:
+  test_stage8_safety.py
+    08ec558646d73a146b13596cb071f2e8a537a8ff4a4ba66325f523d443982aaa
+  test_stage8_prepare_clone.py
+    1875c137e9480184a2ee1c80b18e3d188f21fb2fc7274909511b0067dc745660
+
+No runtime source, recovery engine, authorisation or execution default,
+44-file deployment manifest, inventory or historical rollback hash changed.
+Exactly the eight approved integration paths were staged and committed.
+The push additionally published the ten existing approved ancestor commits;
+it did not execute a deployment.
+
+Session evidence:
+  /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files
+  stage-d-baseline.json
+  stage-d-validation.log
+  stage-d-final-git-status.txt
+  stage-d-partition-resources.json
+  stage-d-partition-validation.log
+  stage-d-partition-collection.log
+  stage-d-partition-pytest.log
+  stage8-publication-baseline.json
+  stage8-ci-run-48160077822-evidence.txt
+  stage8-publication-final-git-status.txt
+
+6. SAFETY
+
+No production or original-clone database was opened, queried, copied or
+modified. No recovery, Meteobridge request, Pi service start/restart, sudo,
+authorisation change or on-disk execution-flag change occurred.
+
+A fresh metadata-only check confirmed Stage 8 clone authorisation remains
+absent. Production recovery disablement remains based on the operator's
+earlier HWS_PRODUCTION_RECOVERY_ENABLED=0 confirmation; the restricted
+production authorisation file was not reread or bypassed.
+
+Python guards remain cooperative trusted-test safeguards, not an OS
+sandbox. No relaxation of those guards or existing assertions was needed.
+All existing safety restrictions remain in effect.

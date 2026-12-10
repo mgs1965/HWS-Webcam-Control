@@ -1,0 +1,195 @@
+STAGE 8 RELEASE INTEGRITY IMPLEMENTATION PLAN
+Date: 2026-12-08
+Inspected HEAD: 7385ac7
+Status: AWAITING APPROVAL. No implementation or Git index changes made.
+
+1. OBJECTIVE AND SAFETY BOUNDARY
+
+Resolve the source-release reproducibility defects without changing recovery
+behaviour or the existing 44-file deployment contract.
+
+This plan file is the only file created during planning. Implementation must
+wait for approval. No production or clone databases will be opened or changed;
+no recovery, authorisation changes, service operations, sudo or commits will
+be performed. Existing unrelated files and Git changes will be preserved.
+
+2. VERIFIED CURRENT STATE
+
+- HEAD remains 7385ac7. No tracked source changes were present at inspection.
+- The manifest contains exactly 44 entries.
+- Read-only validation currently fails with:
+  "Incomplete deployment manifest: sqlite_v3_recovery_stage8_installer.py".
+- The validator seeds dependency discovery from every
+  sqlite_v3_recovery_stage8_*.py source, including the tracked installer.
+- The installer is not listed in the manifest and no manifest-listed Python
+  module imports it. It is an operator-side deployment tool, not a dependency
+  of the deployed runtime.
+- The existing manifest's local Python import closure is complete when the
+  two untracked evidence modules are included from this working directory.
+- These required manifest entries exist locally but are not tracked:
+    sqlite_v3_recovery_production_evidence.py
+    sqlite_v3_recovery_production_evidence_coordinator.py
+- The installer also requires stage8-deployment-inventory.txt. That file is
+  untracked too, making it a third source-release reproducibility gap.
+- The inventory currently agrees with all 15 staged-source hashes. Its
+  contract is 15 staged, 9 rollback, 29 preserved and 6 new deployment files.
+- The two evidence modules were inspected. Their definitions provide evidence
+  validation and read-only assessment; no behavioural rewrite is needed for
+  this task. Their local dependencies are already manifest-listed.
+- Existing deployment tests live in test_stage8_safety.py, whose separate
+  bootstrap/CI problems are outside this narrowly scoped correction.
+
+3. SMALLEST SAFE CORRECTION
+
+A. Define a narrow source-only installer policy.
+
+In sqlite_v3_recovery_stage8_deployment.py, explicitly exclude only
+sqlite_v3_recovery_stage8_installer.py from the initial Stage 8 source glob.
+Keep discovery of every other matching Stage 8 module and keep recursive
+local dependency traversal, missing-file errors, unexpected-entry errors,
+engine fingerprint checks, destination policy and service-lock checks.
+
+This exclusion is for initial roots only: it must not silently filter an
+import discovered from a deployed module. A runtime dependency on an omitted
+installer must still fail validation.
+
+Do not switch to a service-only dependency root: that could remove existing
+approved validation and compatibility artifacts from the 44-file set.
+Do not add the installer as a 45th deployment artifact.
+
+B. Document the distinction without changing manifest entries.
+
+Add a short policy comment to hws-stage8-deployment-manifest.txt:
+the installer and its inventory are versioned operator-side release inputs,
+not files installed by this runtime manifest. The deployment validator itself
+remains in the runtime manifest.
+
+Keep all 44 filenames, destinations and installer count constants unchanged.
+Do not rename, move or change the installer implementation.
+
+C. Include existing missing release inputs in the proposed Git change.
+
+Include the two evidence modules unchanged, plus
+stage8-deployment-inventory.txt. Do not ignore these files, duplicate their
+logic, remove their imports or remove them from the manifest.
+
+After approval, use path-scoped Git additions for these three new release
+inputs and the focused new test file described below; never git add all.
+Do not stage unrelated files or create a commit. Existing tracked-file edits
+can remain unstaged for review.
+
+Git additions are proposed here explicitly because merely leaving required
+files untracked does not resolve source-release completeness.
+
+D. Keep inventory fingerprints consistent.
+
+After the validator and manifest comments are final, recalculate only their
+two affected STAGED FILES SHA-256 entries in the repository inventory.
+Preserve every ROLLBACK FILES entry and all other staged hashes.
+
+Do not regenerate historical rollback hashes from current source, alter any
+external staging/rollback directories, or fabricate an installed baseline.
+The inventory remains the existing delta-install contract, not a new clean
+installation mechanism.
+
+4. FOCUSED REGRESSION TESTS
+
+Add test_stage8_deployment.py as a normal unittest-discoverable suite, importing
+only the read-only deployment validator and installer policy helpers.
+Use source reads and disposable source-tree fixtures, not SQLite fixtures.
+Do not depend on test_stage8_safety.py's main() bootstrap or fixed UID 1000.
+
+Cover these specific release invariants:
+
+- The real source manifest validates with exactly the original 44 targets,
+  even though the source checkout contains the installer.
+- The installer is absent from deployment targets; the deployment validator
+  and both evidence modules remain included.
+- Adding an unrelated installer entry or a 45th artifact is rejected.
+- Removing either evidence source or omitting a required dependency is
+  rejected rather than masked by the source-only exclusion.
+- A deployed module importing the installer cannot silently bypass closure
+  checking just because the installer is excluded from initial roots.
+- An additional matching Stage 8 runtime module is still discovered and
+  requires manifest inclusion; the exception must not become a broad filter.
+- The actual manifest and inventory retain 44/15/9/29/6 counts, staged entries
+  are within the manifest, and staged hashes match the final source bytes.
+
+Reuse the existing 17 installer tests to guard the unchanged installer
+contract. Do not broaden this task into lifecycle, CI-bootstrap, rollback
+semantics or execution-lock repairs.
+
+5. VALIDATION AFTER APPROVAL
+
+Run the smallest release-focused checks:
+
+1. python3 -B sqlite_v3_recovery_stage8_deployment.py
+   Expected: success, 44 sources, no files copied or recovery imports executed.
+
+2. python3 -B -m unittest test_stage8_deployment test_stage8_installer
+   Fixture installation/rollback tests may write only their temporary test
+   directories, never /opt, /etc, the analysis directory or databases.
+
+3. Check Git membership of every manifest entry and the operator-side installer
+   and inventory. Verify that only the specifically approved new files were
+   added and unrelated untracked files remain untouched.
+
+4. Build an isolated candidate-source export from Git-listed working-tree
+   files, including the explicitly added new release files. Do not copy all
+   untracked files, use a worktree of HEAD, or commit a temporary tree.
+   Run the same validator and release-focused tests from that export, with
+   its working directory and Python import path isolated from the original
+   checkout. Run an import-only smoke check for the evidence coordinator and
+   its dependency chain under an audit guard denying database connections,
+   sockets and recovery process launches.
+
+5. In that export, remove each evidence module in turn and confirm rejection.
+   This proves that local untracked files and the original checkout cannot
+   supply hidden dependencies.
+
+6. Review the final path-scoped diff and Git status. Confirm the engine bytes,
+   pinned engine hash, service unit, authorisation code and execution flags
+   are unchanged. Remove only explicitly created temporary export directories.
+
+The export verifies the proposed release contents, not a clean checkout of
+unchanged HEAD. With commits prohibited, HEAD 7385ac7 necessarily remains
+incomplete until the owner later commits the approved changes.
+
+No full pytest collection or live safety/recovery suite is planned: the known
+bootstrap issues and broader live-environment assumptions remain separate
+work. Do not report the entire Stage 8 system or CI pipeline as validated.
+
+6. EXPECTED CHANGE SET
+
+Modify:
+  sqlite_v3_recovery_stage8_deployment.py
+  hws-stage8-deployment-manifest.txt             (policy comments only)
+  stage8-deployment-inventory.txt               (two staged hashes only)
+
+Include existing untracked release inputs:
+  sqlite_v3_recovery_production_evidence.py      (contents unchanged)
+  sqlite_v3_recovery_production_evidence_coordinator.py
+                                                (contents unchanged)
+  stage8-deployment-inventory.txt
+
+Add focused tests:
+  test_stage8_deployment.py
+
+Leave sqlite_v3_recovery_stage8_installer.py, its 44-file contract and existing
+17 tests unchanged unless a directly related regression demonstrates that a
+small test adjustment is essential. Any materially larger correction requires
+a revised plan before implementation.
+
+7. ACCEPTANCE CRITERIA
+
+- Exactly the same 44 deployed filenames and destinations.
+- Installer explicitly source-only; no silent runtime dependency exclusions.
+- Both evidence modules and the inventory included in the proposed Git change.
+- All 15 staged hashes valid; all 9 historical rollback entries unchanged.
+- Focused tests and isolated candidate-export validation pass.
+- No reliance on unrelated untracked source files.
+- No production/clone database access or mutation, recovery execution,
+  authorisation changes, service operations, sudo or commits.
+
+Approval authorises only this release-integrity implementation and its isolated
+validation. It does not authorise deployment, recovery or production enablement.

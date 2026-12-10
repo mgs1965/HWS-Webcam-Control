@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "scope": "INERT_H2_ONLY",
+  "packet_sha256": "451f4d9237925e91285c7d31e739769d3156d6da00469504fda26407a0107944",
+  "reviewed_at_utc": null,
+  "valid_until_utc": null,
+  "administrator_review_completed": false,
+  "configuration_unchanged_since_review": false,
+  "manager_continuity_verified_by_administrator": false,
+  "state_change_controls_confirmed": false,
+  "checks": {
+    "A": {
+      "status": "UNKNOWN",
+      "private_evidence_reference": ""
+    },
+    "B": {
+      "status": "UNKNOWN",
+      "private_evidence_reference": ""
+    },
+    "C": {
+      "status": "UNKNOWN",
+      "private_evidence_reference": ""
+    },
+    "D": {
+      "status": "UNKNOWN",
+      "private_evidence_reference": ""
+    },
+    "E": {
+      "status": "UNKNOWN",
+      "private_evidence_reference": ""
+    }
+  }
+}

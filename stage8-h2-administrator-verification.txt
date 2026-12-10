@@ -1,0 +1,328 @@
+STAGE 8 H2 - ADMINISTRATOR READ-ONLY VERIFICATION INSTRUCTIONS
+Prepared: 2026-12-09
+Status: INSTRUCTIONS ONLY - NO ADMINISTRATOR ATTESTATION YET
+
+PURPOSE AND LIMITS
+
+Establish whether the proposed inert diagnostic can safely be considered
+for a later, separately approved launch on this shared host.
+
+Exact reserved target:
+  hws-stage8-reconcile-fd9b066f-de7e-4c41-aef7-4fada7d73ee5.service
+Proposed workload: /usr/bin/sleep 90, running as the existing mgs identity.
+This identifier must never be used for recovery, a grant or a real clone.
+
+Review the command text before copying it into an existing administrator
+root terminal. No sudo or privilege-escalation command is provided.
+These reference commands do not contact the running system manager.
+They do not start a service, test-create a unit, install anything, edit
+configuration, reload a manager, change approval flags or run H1/H2.
+Normal OS audit activity from administrator commands may still occur.
+
+Do not access production/original-clone databases or the original clone:
+  /mnt/weathercam/meteobridge-analysis/hws-stage8-production-clone-20261207T162932Z
+Do not inspect credentials, /proc/1/environ, journal dumps, all manager/
+unit properties, all processes or all jobs to try to establish readiness.
+Do not use a systemctl show/GetAll dump as a shortcut.
+
+The commands below provide reference evidence, NOT an automated PASS.
+Do not run stage8-h2-commands.txt during this verification stage.
+
+1. CHECK FIXED TOOLS AND ACCOUNT
+
+Copy this entire block into the administrator terminal. It runs only
+fixed version/package-query commands after checking their path metadata.
+The package query is read-only installed-package metadata, not a package
+installation or access to a weather/recovery database.
+
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I -B -S - <<'PY'
+import grp
+import os
+from pathlib import Path
+import pwd
+import stat
+import subprocess
+
+if os.geteuid() != 0:
+    raise SystemExit("STOP: use an existing administrator root terminal")
+tools = (
+    "/usr/bin/systemd-run", "/usr/bin/busctl", "/usr/bin/sleep",
+    "/usr/bin/python3", "/usr/bin/systemd-analyze", "/usr/bin/dpkg-query",
+)
+for name in tools:
+    path = Path(name)
+    resolved = path.resolve(strict=True)
+    for candidate in dict.fromkeys((path, *path.parents, resolved, *resolved.parents)):
+        details = candidate.lstat()
+        if details.st_uid != 0:
+            raise SystemExit("STOP: tool/ancestor is not root-owned")
+        if not stat.S_ISLNK(details.st_mode) and details.st_mode & 0o022:
+            raise SystemExit("STOP: tool/ancestor is group/world-writable")
+    if not stat.S_ISREG(resolved.stat().st_mode) or not os.access(resolved, os.X_OK):
+        raise SystemExit("STOP: expected executable regular file is absent")
+    print("PATH_METADATA_CHECKED", name)
+if pwd.getpwnam("mgs").pw_uid == 0 or grp.getgrnam("mgs").gr_gid == 0:
+    raise SystemExit("STOP: diagnostic identity must not be root")
+print("NON_ROOT_MGS_ACCOUNT_AND_GROUP_EXIST")
+commands = (
+    ("/usr/bin/systemd-run", "--version"),
+    ("/usr/bin/busctl", "--version"),
+    ("/usr/bin/sleep", "--version"),
+    ("/usr/bin/python3", "-I", "-B", "-S", "--version"),
+    ("/usr/bin/dpkg-query", "--show", "--showformat=${binary:Package} ${Version}\n",
+     "systemd", "libsystemd0", "coreutils", "python3-minimal"),
+)
+for argv in commands:
+    result = subprocess.run(
+        argv, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, timeout=5,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+    )
+    if result.stderr:
+        raise SystemExit("STOP: unexpected stderr; review locally")
+    print("REFERENCE", argv[0])
+    print(result.stdout if argv[0].endswith("dpkg-query") else result.stdout.splitlines()[0])
+print("REFERENCE_CHECKS_ONLY_NOT_READINESS_PASS")
+PY
+
+The previous unprivileged check found systemd 252 (252.39-1~deb12u2),
+coreutils 9.1 and Python 3.11.2. A change requires review, not an automatic
+assumption that compatibility is preserved.
+Root-owned paths and a package version do not prove package integrity,
+absence of malicious root, or effective running-manager configuration.
+
+2. INVENTORY CANDIDATE UNIT CONFIGURATION WITHOUT READING VALUES
+
+The following command prints the COMPILED lookup paths and metadata for
+applicable service/dash-prefix/exact-name drop-ins and dependency links.
+It does NOT read their contents or follow a drop-in/dependency symlink.
+It also reports a filesystem name collision, if encountered.
+
+IMPORTANT: the installed systemd-analyze manual explicitly says
+"unit-paths" does not communicate with the running manager. Its output
+is NOT proof of the manager's actual UnitPath, loaded configuration,
+unit absence, effective drop-in precedence or current dependency state.
+The administrator must reconcile those facts using trusted existing
+administrative evidence. If that requires extra live manager queries,
+STOP and request a separately bounded query plan; none is provided here.
+
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I -B -S - <<'PY'
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+
+if os.geteuid() != 0:
+    raise SystemExit("STOP: use an existing administrator root terminal")
+binary = Path("/usr/bin/systemd-analyze")
+resolved = binary.resolve(strict=True)
+for path in dict.fromkeys((binary, *binary.parents, resolved, *resolved.parents)):
+    details = path.lstat()
+    if details.st_uid != 0 or (
+        not stat.S_ISLNK(details.st_mode) and details.st_mode & 0o022
+    ):
+        raise SystemExit("STOP: executable/ancestor trust check failed")
+if not stat.S_ISREG(resolved.stat().st_mode) or not os.access(resolved, os.X_OK):
+    raise SystemExit("STOP: expected executable regular file is absent")
+result = subprocess.run(
+    (str(binary), "--system", "unit-paths"),
+    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    text=True, timeout=5,
+    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+)
+if result.stderr or len(result.stdout) > 65536:
+    raise SystemExit("STOP: unexpected lookup-path response")
+paths = result.stdout.splitlines()
+if not paths or len(paths) > 64:
+    raise SystemExit("STOP: unexpected lookup-path inventory size")
+allowed = tuple(Path(p) for p in (
+    "/etc/systemd", "/run/systemd", "/usr/lib/systemd",
+    "/usr/local/lib/systemd", "/lib/systemd",
+))
+unit = "hws-stage8-reconcile-fd9b066f-de7e-4c41-aef7-4fada7d73ee5.service"
+stem = unit[:-len(".service")]
+prefixes = [stem[:i + 1] + ".service" for i, char in enumerate(stem) if char == "-"]
+dropins = ["service.d", *(name + ".d" for name in prefixes), unit + ".d"]
+dependencies = [unit + suffix for suffix in (".wants", ".requires", ".upholds")]
+for name in paths:
+    base = Path(name)
+    if (
+        not base.is_absolute() or ".." in base.parts
+        or not any(base.is_relative_to(p) for p in allowed)
+    ):
+        raise SystemExit("STOP: lookup path outside approved systemd trees")
+    print("COMPILED_LOOKUP_PATH", json.dumps(str(base)))
+    if base.is_relative_to("/lib"):
+        lib = Path("/lib")
+        if stat.S_ISLNK(lib.lstat().st_mode):
+            if os.readlink(lib) not in ("usr/lib", "/usr/lib"):
+                raise SystemExit("STOP: unexpected /lib symlink; no target traversal")
+            base = Path("/usr/lib") / base.relative_to("/lib")
+    missing = False
+    for ancestor in reversed((base, *base.parents)):
+        try:
+            details = ancestor.lstat()
+        except FileNotFoundError:
+            missing = True
+            break
+        if stat.S_ISLNK(details.st_mode):
+            raise SystemExit("STOP: symlink in lookup path; no target traversal")
+        if (
+            not stat.S_ISDIR(details.st_mode) or details.st_uid != 0
+            or details.st_mode & 0o022
+        ):
+            raise SystemExit("STOP: lookup directory/ancestor trust check failed")
+    if missing:
+        continue
+    for suffix in (unit, *dropins, *dependencies):
+        candidate = base / suffix
+        try:
+            details = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        kind = "SYMLINK_REQUIRES_PRIVATE_REVIEW" if stat.S_ISLNK(details.st_mode) else "PRESENT"
+        print(kind, json.dumps(str(candidate)))
+        if suffix == unit:
+            raise SystemExit("STOP: filesystem name collision; do not launch or remove it")
+        if stat.S_ISLNK(details.st_mode):
+            continue
+        if (
+            not stat.S_ISDIR(details.st_mode) or details.st_uid != 0
+            or details.st_mode & 0o022
+        ):
+            raise SystemExit("STOP: unexpected or untrusted configuration directory")
+        descriptor = os.open(candidate, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            opened = os.fstat(descriptor)
+            if (opened.st_dev, opened.st_ino) != (details.st_dev, details.st_ino):
+                raise SystemExit("STOP: configuration directory changed during review")
+            with os.scandir(descriptor) as entries:
+                for count, entry in enumerate(entries, 1):
+                    if count > 256:
+                        raise SystemExit("STOP: unexpectedly large configuration directory")
+                    if suffix in dependencies or entry.name.endswith(".conf"):
+                        print("ENTRY_METADATA_ONLY", json.dumps(str(candidate / entry.name)))
+        finally:
+            os.close(descriptor)
+print("INVENTORY_ONLY_NOT_READINESS_PASS")
+print("RUNNING_MANAGER_PATHS_AND_EFFECTIVE_CONFIGURATION_NOT_VERIFIED")
+PY
+
+Missing paths are expected for some compiled locations; missing files
+are NOT evidence that no in-memory unit, alias or pending job exists.
+A symlink, permission error, unexpected path or ambiguous configuration
+needs private administrator review. Do not silently skip it or follow it
+to another filesystem, credential location or protected clone.
+
+3. VERIFY FIVE ITEMS PRIVATELY; DO NOT SEND CONFIGURATION VALUES
+
+For each item record CONFIRMED, NOT CONFIRMED or UNKNOWN, with a short
+non-secret description of the evidence. Reading this procedure, seeing
+names in manuals, or obtaining successful reference-command output is
+not sufficient to mark all items CONFIRMED.
+
+A. EFFECTIVE DEFAULTS AND DROP-INS
+Reconcile compiled versus actual lookup paths, loaded/global settings,
+all applicable type/dash-prefix/exact-name drop-ins and runtime overrides.
+Resolve precedence, resets, continuations, specifiers and dependency
+links using the installed implementation; do not improvise a .conf parser.
+Privately establish that no extra hooks, credentials, secret-valued
+environment, writable recovery paths, triggers, namespaces or unsafe
+dependencies will be introduced.
+Empty unit Environment=/credential directives do NOT by themselves prove
+that every manager-level default or other injection source is absent.
+If actual effective settings cannot be established, mark UNKNOWN.
+
+B. EXACT PROPERTY ASSIGNMENTS
+Review the unchanged, hash-bound launch JSON and every assignment,
+including empty values, against the installed transient-unit property
+parser and distribution-specific evidence. All 33 names appeared in
+installed manuals, but that does not prove D-Bus assignment/reset support.
+The recipe deliberately uses Type=exec, not the recovery Type=oneshot.
+Do not use a test launch, a weakened property set or a temporary probe
+unit to resolve uncertainty during this read-only stage.
+If matching source/package evidence is unavailable, mark UNKNOWN.
+
+C. COLLISION AND JOB FAILURE SEMANTICS
+Establish from evidence for the installed implementation that the exact
+systemd-run invocation uses fail semantics for StartTransientUnit and
+refuses an already-existing unit name, without replacing/restarting it.
+Filesystem absence alone is insufficient. No live collision experiment
+is authorised. Do not add --job-mode: that CLI flag is newer than the
+installed systemd 252 and is not documented in its installed manual.
+If behaviour cannot be established, mark UNKNOWN.
+
+D. NO COLLATERAL UNIT OPERATIONS
+Review explicit AND implicit dependencies, mount/namespace prerequisites,
+global settings and sandbox effects for this exact recipe. Establish
+that this diagnostic will not cause unrelated units to start, stop,
+restart or reload on the shared host.
+Static directory metadata does not establish current dependency states.
+No ListUnits/ListJobs/GetAll, subscription, process inventory or probing
+of unrelated units is authorised by these reference commands.
+If more live evidence is needed, mark UNKNOWN and request a scoped plan
+or propose an isolated host. Do not attest an unprovable guarantee.
+
+E. LIFECYCLE AND CLEANUP OWNERSHIP
+Name a responsible administrator outside this report and confirm they
+will be present for startup and completion, with the exact bounded
+lifecycle/conditional-cleanup command sequence reviewed before launch.
+The procedure allows at most three lifecycle rounds, at most 14 bus
+queries per round, and at most one separately approved exact StopUnit
+after matching the recorded invocation digest: 43 total admin bus
+queries maximum. Those are future lifecycle checks, NOT commands
+authorised or supplied for execution by this read-only checklist.
+The administrator must retain a sanitised start/ownership record and
+verify expiry/completion; neither sleep expiry nor observer exit proves
+cleanup. No blind stop, arbitrary signal, relaunch or new UUID.
+If this duty or exact command sequence is not ready, mark NOT CONFIRMED.
+
+4. RETURN ONLY THIS NON-SECRET SUMMARY
+
+Administrator verification performed: YES / NO
+A. Effective defaults/drop-ins: CONFIRMED / NOT CONFIRMED / UNKNOWN
+B. Exact property assignments: CONFIRMED / NOT CONFIRMED / UNKNOWN
+C. Collision/fail semantics: CONFIRMED / NOT CONFIRMED / UNKNOWN
+D. No collateral unit operations: CONFIRMED / NOT CONFIRMED / UNKNOWN
+E. Lifecycle/cleanup ownership and commands: CONFIRMED / NOT CONFIRMED / UNKNOWN
+Non-secret evidence/limitations:
+Configuration/package changed since review: YES / NO / UNKNOWN
+
+Do not include administrator personal details, credential/environment
+values, raw boot/bus/invocation IDs, journal output or unrelated unit state.
+Keep any necessary detailed review evidence in the administrator's
+existing approved private process, not in this checkout.
+
+5. STOP / GO RULE
+
+Any NOT CONFIRMED, UNKNOWN, error, collision or intervening relevant
+configuration/package change keeps launch BLOCKED.
+Do not enable flags to turn an incomplete review into an attestation.
+If these assurances cannot be established on this shared host, revisit
+the isolated-host route rather than weakening the requirements.
+
+Even all five CONFIRMED does not launch anything or authorise recovery.
+Return the sanitised summary for review; obtain separate explicit scope
+for the inert launch, one H2 observation and bounded conditional cleanup.
+Final source/driver integrity and start-configuration/ownership checks
+still apply at their respective later gates.
+
+REFERENCES
+
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-procedure.txt
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-readiness-results.txt
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-launch-argv.json
+Launch JSON SHA-256:
+e212bc212d7ef21cc555bf66c430adf09b7138687c90996f073cf9309a043d47
+
+This document adds no runtime/deployment artifact or approval and does
+not amend the existing packet manifest or 44-file deployment contract.
+
+AUTHORING VALIDATION ONLY
+
+Both command blocks parsed successfully. Ten offline mocked checks
+covered non-root refusal, fixed helper arguments, metadata-only scanning,
+outside-path/symlink/collision refusal, changed-directory detection and
+unexpected stderr. No reference helper or configuration scan was run.
+This validates instruction mechanics, not actual administrator findings.

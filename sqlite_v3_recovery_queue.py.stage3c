@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""HWS Stage 3C read-only recovery queue integration."""
+
+import importlib.util
+import sqlite3
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+BASE = Path("/mnt/weathercam/meteobridge-analysis")
+
+WEATHER = BASE / "outage-recovery-v2-test-20261205.db"
+CHECKPOINTS = BASE / "outage-recovery-checkpoints-test.db"
+
+RECOVERY = Path(
+    "recover_live_meteobridge_minutes_v2.py"
+).resolve()
+
+# Fixed historical test window.
+START = 1796376000  # 2026-12-04 10:00 UTC
+END = 1796397600    # 2026-12-04 16:00 UTC
+
+MAX_REQUESTS = 10
+MIN_COVERAGE = 0.70
+
+CORE = {
+    "th0temp", "th0hum",
+    "th1!0temp", "th1!0hum",
+    "th2!0temp", "th2!0hum",
+    "thb0temp", "thb1!0temp",
+    "wind1wind", "wind1avgwind",
+    "wind2!0wind", "wind2!0avgwind",
+}
+
+def ro(path):
+    return sqlite3.connect(
+        f"{path.resolve().as_uri()}?mode=ro",
+        uri=True
+    )
+
+def utc(ts):
+    return datetime.fromtimestamp(
+        ts, timezone.utc
+    ).strftime("%Y-%m-%d %H:%M UTC")
+
+def supported_sensors():
+    spec = importlib.util.spec_from_file_location(
+        "hws_recovery", RECOVERY
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return {
+        (station, code)
+        for source, station, code, scale
+        in module.SENSORS
+    }
+
+def checkpoint_decision(row, now):
+    if row is None:
+        return "NEW"
+
+    status, attempts, retry_at, terminal = row
+
+    if status == "COMPLETE":
+        return "SKIP_COMPLETE"
+
+    if terminal or attempts >= 5:
+        return "SKIP_TERMINAL"
+
+    if status == "RUNNING":
+        return "SKIP_RUNNING"
+
+    if retry_at:
+        due = datetime.fromisoformat(retry_at)
+
+        if due.tzinfo is None:
+            return "SKIP_INVALID_RETRY"
+
+        if now < due:
+            return "WAIT"
+
+    return "READY"
+
+def main():
+    assert WEATHER.is_file()
+    assert CHECKPOINTS.is_file()
+    assert RECOVERY.is_file()
+
+    supported = supported_sensors()
+    expected = set(range(START, END, 60))
+    now = datetime.now(timezone.utc)
+
+    with ro(WEATHER) as weather, ro(CHECKPOINTS) as cp:
+
+        sensors = weather.execute("""
+            SELECT s.id,s.station_id,s.code
+            FROM sensor s
+            JOIN weather_station w
+              ON w.id=s.station_id
+            WHERE s.is_active=1
+              AND w.active=1
+            ORDER BY s.station_id,s.id
+        """).fetchall()
+
+        observed = defaultdict(set)
+
+        for sid, ts in weather.execute("""
+            SELECT sensor_id,timestamp_utc
+            FROM sensor_observation
+            WHERE timestamp_utc>=?
+              AND timestamp_utc<?
+              AND source_resolution_minutes=1
+        """, (START, END)):
+            if ts % 60 == 0:
+                observed[sid].add(ts)
+
+        candidates = []
+
+        for sid, station, code in sensors:
+            if (station, code) not in supported:
+                continue
+
+            actual = observed[sid]
+
+            if len(actual) / len(expected) < MIN_COVERAGE:
+                continue
+
+            first = min(actual)
+            last = max(actual)
+
+            missing = sorted(
+                ts for ts in expected
+                if first <= ts <= last
+                and ts not in actual
+            )
+
+            hours = defaultdict(set)
+
+            for ts in missing:
+                hours[(ts // 3600) * 3600].add(ts)
+
+            for hour, minutes in hours.items():
+                checkpoint = cp.execute("""
+                    SELECT status,attempt_count,
+                           next_retry_at,terminal_failure
+                    FROM recovery_checkpoint
+                    WHERE station_id=?
+                      AND sensor_code=?
+                      AND hour_utc=?
+                """, (station, code, hour)).fetchone()
+
+                decision = checkpoint_decision(
+                    checkpoint, now
+                )
+
+                candidates.append({
+                    "station": station,
+                    "sensor": code,
+                    "hour": hour,
+                    "missing": len(minutes),
+                    "decision": decision,
+                    "core": code in CORE,
+                })
+
+        candidates.sort(
+            key=lambda r: (
+                0 if r["core"] else 1,
+                -r["missing"],
+                r["hour"],
+                r["station"],
+                r["sensor"],
+            )
+        )
+
+        permitted = [
+            r for r in candidates
+            if r["decision"] in ("NEW", "READY")
+        ]
+
+        selected = permitted[:MAX_REQUESTS]
+
+        print("===== STAGE 3C RECOVERY QUEUE =====")
+        print("Mode: READ ONLY")
+        print("Window:", utc(START), "to", utc(END))
+        print()
+
+        print("===== SELECTED REQUESTS =====")
+
+        for index, item in enumerate(selected, 1):
+            print(
+                f"{index:2}. "
+                f"{item['decision']:5} "
+                f"station={item['station']} "
+                f"sensor={item['sensor']} "
+                f"hour={utc(item['hour'])} "
+                f"missing={item['missing']}"
+            )
+
+        counts = defaultdict(int)
+
+        for item in candidates:
+            counts[item["decision"]] += 1
+
+        print()
+        print("===== SUMMARY =====")
+        print("Candidate requests:", len(candidates))
+
+        for decision in sorted(counts):
+            print(decision + ":", counts[decision])
+
+        print("Permitted requests:", len(permitted))
+        print("Selected requests:", len(selected))
+        print(
+            "Deferred permitted requests:",
+            max(0, len(permitted) - len(selected))
+        )
+
+        print()
+        print("No checkpoint changes")
+        print("No weather database changes")
+        print("No Meteobridge requests")
+        print("STAGE 3C QUEUE INTEGRATION COMPLETE")
+
+if __name__ == "__main__":
+    main()

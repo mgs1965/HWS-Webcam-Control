@@ -1,0 +1,236 @@
+STAGE 8 RUNTIME SAFEGUARDS - PHASE 1 RESULTS
+Date: 2026-12-08
+Baseline HEAD: 1bedbb2501fd6b316e38ad148ebb777b176d7657
+Status: PHASE 1 IMPLEMENTED AND LOCALLY VERIFIED; UNCOMMITTED
+
+1. SCOPE / OUTCOME
+
+Implemented Phase 1 only from stage8-runtime-safeguards-plan.txt:
+missing/regressed batch history can no longer be accepted as NO_BATCH.
+The history maximum, post-boundary candidates and observation reads share
+one explicit read transaction on the existing read-only weather connection.
+
+Phase 2 shared-lock changes and release-category changes were not made.
+The release contract remains 44 total / 15 staged / 9 rollback /
+29 preserved / 6 new. All nine historical rollback entries are unchanged.
+
+All implementation and execution started in a source-only disposable export.
+Only after verification were the three candidate changes copied into the
+working checkout and checked byte-for-byte against the tested export.
+No tests ran against the live working checkout.
+
+2. FILES MODIFIED / ADDED
+
+Modified:
+
+  sqlite_v3_recovery_stage8_verification.py
+    Five added lines: BEGIN, MAX(id) read, and fail-closed NO_BATCH check.
+
+  test_stage8_safety.py
+    Seven new tests and their small shared fixture helpers.
+    All original 89 safety and 23 preparation methods/decorators/assertions
+    remain AST-identical to the baseline.
+
+  stage8-deployment-inventory.txt
+    Exactly one STAGED digest changed, for the verification source.
+    No other inventory entry changed.
+
+Added:
+  stage8-runtime-safeguards-phase1-results.txt
+
+No files were staged or added to Git. No commit or push was made.
+The handover, earlier results and approved plan are unchanged historical
+checkpoints; this report records the newer uncommitted Phase 1 state.
+
+3. RUNTIME BEHAVIOUR
+
+reconcile_stage8() now starts a read transaction before querying MAX(id)
+and post-boundary candidates. A single newer candidate still follows the
+existing BATCH path, and multiple candidates still raise ambiguity.
+
+Before entering the NO_BATCH observation/snapshot checks, the observed
+maximum must be an integer exactly equal to the pinned starting boundary.
+Empty history (NULL), a lower maximum or another invalid observation raises:
+
+  NO_BATCH batch history invalid or changed; review required
+
+There is no new REVIEW return type. The existing exception/result API,
+durable boundary pin, configuration checks, authorisation guards, provenance
+verification and lease checks remain unchanged. No equality requirement was
+added to the valid newer-batch path.
+
+The read transaction ends through the connection context on normal and
+exceptional exits. No extra production connection, writable reconciliation
+connection, schema change or weather-writer reservation was introduced.
+The existing failure/finalisation mutation paths retain their separate
+writer reservations and precommit evidence/lease checks.
+
+This is point-in-time read consistency, not a promise that later commits
+cannot occur. Read-only reconciliation is not cross-database atomic and
+does not independently prove worker termination.
+
+4. SEVEN DEFECT-FOCUSED REGRESSIONS
+
+- Empty batch history at supported boundary 100 requires review while
+  original observation/snapshot evidence remains.
+- Regressed nonempty history at boundary 12400 requires review.
+- Removing history after a mocked nonzero worker result preserves
+  RUNNING/STARTED/CLAIMED rather than marking FAILED.
+- Regressing history after that worker result has the same safe outcome.
+- Removing history after initial reconciliation but just before the failure
+  transaction is rejected by the transaction's evidence recheck.
+- Regressing history at that same boundary is likewise rejected.
+- A disposable WAL fixture removes a newer batch between the maximum and
+  candidate queries. The reader retains the original consistent BATCH
+  snapshot instead of mixing observations and producing false NO_BATCH.
+  The read transaction is no longer active after return.
+
+The last test uses two real managed SQLite connections to private fixtures
+and a narrow execute wrapper to inject the interleaving. It does not import
+or execute the engine, launch a process/thread or hide callback exceptions.
+Candidate BATCH classification remains distinct from provenance verification.
+
+5. TESTS AND RESULTS
+
+Inventory:
+  Safety 96, preparation 23, isolation 17, fixture bootstrap 5,
+  integration 8, deployment 9, installer 17: TOTAL 175 methods.
+
+Inert collection:
+  175 methods collected in 0.22 seconds; no runtime bootstrap at collection.
+
+Before the fix, using original verification source:
+  All seven added methods FAILED as expected in 5.49 seconds.
+  Six cases showed missing review exceptions; the snapshot case returned
+  NO_BATCH where its consistent snapshot required BATCH.
+  The focused selector intentionally deselected the other 168 methods.
+  Independent backstop remained clean; all 15 owned roots removed.
+
+After the fix, same focused selection:
+  7 passed in 4.11 seconds; 168 intentionally deselected.
+  Independent backstop clean; all 15 owned roots removed.
+
+Full pytest, normal order:
+  175 passed, 86 subtests passed in 107.87 seconds.
+  No methods skipped/deselected; all 321 owned roots removed.
+
+Full pytest, global reverse order:
+  175 passed, 86 subtests passed in 77.01 seconds.
+  No methods skipped/deselected; all 321 owned roots removed.
+
+Standard unittest module loading/execution:
+  175 tests, OK, in 73.056 seconds; all 321 owned roots removed.
+
+Original direct script entrypoints through runpy under the backstop:
+  Safety: 96 tests, OK.
+  Preparation: 23 tests, OK, in 5.190 seconds.
+  All 239 owned roots removed.
+
+git diff --check passed.
+
+The deployment/installer suites ran in all three full executions. They verify
+the actual 44-file manifest/import closure, exact 15/9/29/6 source inventory,
+staged hashes, private installation/rollback and negative release cases.
+No real deployment or installer CLI invocation occurred.
+
+6. ENVIRONMENT / ISOLATION
+
+Confirmed /usr/bin/python3 still lacked pytest before creating a private venv.
+Installed only previously verified test-runner versions from explicit PyPI:
+  pytest 9.2.0, iniconfig 2.3.1, packaging 26.4,
+  pluggy 1.7.0, pygments 2.21.0.
+
+Installation used scrubbed environment, private HOME,
+PIP_CONFIG_FILE=/dev/null, --no-cache-dir and --only-binary=:all:.
+No unexpected package-index/metadata issue occurred. No system/application
+dependency or dependency manifest changed.
+
+Test processes used scrubbed environment, private HOME, -B,
+PYTHONDONTWRITEBYTECODE=1 and PYTEST_DISABLE_PLUGIN_AUTOLOAD=1.
+The independent driver retained source/fixture containment, database,
+network/process/signal, protected-path and actual engine-execution denial,
+with per-case global/environment/flag restoration checks.
+Only its explicit method inventory and targeted selector were adapted:
+96 safety / 175 total, with seven named history cases for red/green proof.
+No safety guard or assertion was removed.
+
+The source export contained 62 candidate repository inputs plus one private
+pytest configuration, not databases, credentials, authorisations or locks.
+All 62 inputs matched the promoted checkout bytes before cleanup.
+
+Removed only these exact private resources after preserving logs:
+  /tmp/hws-stage8-phase1-export-rzno08py
+  /tmp/hws-stage8-phase1-env-55kwzw9_
+
+Their ownership/mode/directory identity and final absence were checked.
+No Phase 1 runner roots or source-cache artifacts remained.
+Python hooks are cooperative trusted-test safeguards, not an OS sandbox.
+
+7. INTEGRITY / GIT STATE
+
+HEAD and local origin/main remain:
+  1bedbb2501fd6b316e38ad148ebb777b176d7657
+
+Tracked changes are exactly:
+  M sqlite_v3_recovery_stage8_verification.py
+  M stage8-deployment-inventory.txt
+  M test_stage8_safety.py
+
+Index empty. No commit, push or new remote CI execution.
+All 72 pre-existing untracked files are byte-identical.
+This report is the only new repository file: 73 untracked files in total.
+
+Candidate SHA-256:
+  sqlite_v3_recovery_stage8_verification.py
+    b57078f1aeeafcfa3fd12649571b89d52e11cdb120f87837d6ff332be014628b
+  stage8-deployment-inventory.txt
+    5b98801603bff77ded183a36e4bf430ef498dc6111029aa26ce0d5d82e3cc7c9
+  test_stage8_safety.py
+    660ae6f29b2dd1be57e41ea4b353c88b1fb84e7960100565c6cf3298049cb282
+
+Old verification staged digest:
+  c774125e83f933b9416a56a715ed3561f1a69c64db48e94ced093f1a6fcb14dc
+
+All nine ROLLBACK lines, manifest bytes/44 destinations, source-only installer
+policy, Stage 7 lock source, engine/fingerprint, runtime authorisation modules,
+execution defaults, CI partition and test-isolation helpers are unchanged.
+
+8. EVIDENCE / REMAINING WORK
+
+Session artifacts:
+  /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files
+  stage8-phase1-baseline.json
+  stage8_phase1_runner.py
+  phase1-collection.log
+  phase1-regressions-before.log
+  phase1-regressions-after.log
+  phase1-pytest-normal.log
+  phase1-pytest-reverse.log
+  phase1-unittest.log
+  phase1-entrypoints.log
+  phase1-final-git-status.txt
+
+Phase 1 local implementation/validation is complete. These uncommitted
+changes have not been tested on GitHub Actions or a genuine non-1000 account.
+The successful earlier 1bedbb2 CI run is baseline evidence, not proof for
+this new candidate. Commit/push requires separate approval.
+
+The shared-lock inode finding remains open. Phase 2 needs separate approval,
+including any proposed 16-staged/10-rollback/28-preserved release-policy change.
+No lock fix or category change was silently included here.
+Reconciliation-only completion/worker-termination proof remains separate.
+
+9. SAFETY CONFIRMATION
+
+No production or original-clone database was opened, queried, copied or
+modified. No real recovery or recovery engine execution, Meteobridge request,
+Pi service operation, sudo, authorisation change or on-disk execution-flag
+change occurred. Only explicitly disposable fixture databases were mutated.
+
+Stage 8 authorisation remains absent by metadata-only inspection.
+Production recovery disablement remains based on the operator's earlier
+HWS_PRODUCTION_RECOVERY_ENABLED=0 confirmation; the restricted configuration
+file was not reread or bypassed.
+
+The original registered attempt remains unresolved historical evidence.
+Passing these tests does not authorise changing it or activating recovery.

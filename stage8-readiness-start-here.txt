@@ -1,0 +1,114 @@
+STAGE 8 - ONE READINESS REVIEW WORKFLOW
+
+CURRENT SCOPE
+
+Inert H2 diagnostic readiness only. Not Stage 8 recovery readiness.
+One command, one administrator checklist, one result file.
+No more partial probes or approval requests just to prepare documents.
+
+The command below is read-only except for the explicit shell redirection
+to its designated result file. It reads reviewed source/evidence files
+and the checklist. It does NOT run busctl/systemctl, read boot IDs, inspect
+live configuration, import recovery modules, access databases/original
+clones, launch services or change any authorisation.
+Run as the normal unprivileged mgs user, never root or sudo.
+
+1. RUN THE CONSOLIDATED REVIEW
+
+Use this same command now and after the administrator finishes the
+checklist. It replaces only stage8-readiness-result.json:
+
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I -B -S /mnt/weathercam/HWS-Webcam-Control/hws_stage8_readiness_review.py --evidence-dir /home/mgs/.copilot/session-state/f25a1889-b5d4-4f91-a2fe-6bf597751529/files --checklist /mnt/weathercam/HWS-Webcam-Control/stage8-readiness-admin-checklist.json > /mnt/weathercam/HWS-Webcam-Control/stage8-readiness-result.json
+
+Read the result:
+
+cat /mnt/weathercam/HWS-Webcam-Control/stage8-readiness-result.json
+
+Exit 2: BLOCKED; normal while administrator items are incomplete.
+Exit 3: invalid/missing/changed evidence; STOP and review the stated error.
+Exit 0: READY_FOR_SEPARATE_H2_APPROVAL; not permission to launch.
+
+Historical 275-test evidence is reused only while its 69 source inputs
+and frozen copies still match. The 44-runtime-file contract, completed
+M1 receipt, original H2 frozen source/driver and disabled H2 flags are
+checked. A prior H2 attempt/result blocks this prelaunch-only workflow.
+This tool has separate focused offline tests; it does not rerun recovery
+tests or consumed native observations.
+
+The packet and checklist are local cooperative review records, not
+signed administrator credentials, an OS sandbox or execution grants.
+Missing private evidence on another checkout is an explicit BLOCKED
+error, not a dependency-installation problem or permission to recreate
+historical observations.
+
+2. COMPLETE ONE ADMINISTRATOR REVIEW
+
+Edit only this non-secret review record after the work is actually done:
+/mnt/weathercam/HWS-Webcam-Control/stage8-readiness-admin-checklist.json
+
+For A-E use CONFIRMED, NOT CONFIRMED or UNKNOWN. For every CONFIRMED
+entry add a short private_evidence_reference identifying the approved
+private review record, without personal details, configuration contents,
+environment/credential values, arbitrary unit names or raw identifiers.
+The result file deliberately does not echo those references.
+
+A. Effective configuration:
+   Reconcile actual manager lookup paths with loaded/global defaults,
+   applicable service/type/dash-prefix/exact-name drop-ins, runtime
+   overrides, generators, dependency links and resets.
+B. Exact properties:
+   Establish installed-version support for every exact proposed
+   assignment, including empty resets. Manual name matches are not proof.
+C. Collision/fail behaviour:
+   Establish installed implementation fail semantics and current
+   exact-target absence without a launch/collision experiment.
+D. Complete effects graph:
+   Check explicit/implicit activation, conflicts, stop propagation,
+   mount/automount ancestry, namespace/slice prerequisites, failure/
+   success hooks and current dependency/job readiness. Ordering-only
+   After=/Before= must not be mistaken for activation requirements.
+   Coordinate control of intervening relevant shared-host changes.
+E. Lifecycle/cleanup:
+   Have a responsible administrator present and the exact bounded
+   startup/completion and owned-invocation conditional-cleanup commands
+   reviewed and ready. Do not record personal details in this file.
+
+Then record UTC reviewed_at_utc and valid_until_utc using ISO 8601
+timestamps (ending Z or +00:00); validity must be positive and at most
+one hour. This limit is a conservative review window, not a guarantee
+that host state cannot change. Set the four review-context booleans true
+only when their corresponding facts have actually been established.
+Do not alter packet_sha256 to bypass evidence or scope mismatches.
+This checklist is not the real Stage 8 authorisation or H2 binding.
+
+Keep detailed configuration/effects evidence in the administrator's
+existing approved private process. Existing technical reference:
+/mnt/weathercam/HWS-Webcam-Control/stage8-h2-administrator-verification.txt
+/mnt/weathercam/HWS-Webcam-Control/stage8-check-d-readiness-verification.txt
+
+The earlier proposed 29-query seed snapshot is NOT run by this workflow,
+is still unapproved, and would not by itself complete D.
+If private review needs more live evidence, identify all exact missing
+checks once and seek one bounded read-only scope approval covering them.
+Do not accumulate partial probes. If D cannot be established on this
+shared host, use an isolated validation host; do not weaken D.
+
+3. ONE DECISION
+
+BLOCKED: act only on the remaining blockers in the single result file.
+READY_FOR_SEPARATE_H2_APPROVAL: review the completed packet once, then
+obtain separate explicit approval for exact H2 activation, one H2
+observation and bounded owned-invocation cleanup.
+
+Even READY is based on historical evidence plus administrator assertions,
+not independent current-host verification by this command. Required
+final integrity, current-host and ownership checks still apply at the
+separately approved activation boundary.
+The result includes assessment/review times and the expiry. An old READY
+file is not current evidence after expiry or a relevant state change;
+rerun the command and refresh the administrator review when required.
+
+M1 and H1 permissions remain consumed. H2 approval flags stay disabled.
+Service activation and production recovery retain separate approval
+boundaries. operational_ready, activation_authorised and
+recovery_authorised always remain false in this review's output.

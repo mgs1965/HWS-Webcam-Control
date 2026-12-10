@@ -31,10 +31,14 @@ HEAD = (
 # Pages whose data comes entirely from feeds fetched in the browser.
 PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile", "compare.html": "Compare", "records.html": "Records", "wind.html": "Wind", "graphs.html": "Graphs",
          "almanac.html": "Almanac", "forecast.html": "Forecast", "radar.html": "Radar", "webcam.html": "Webcam",
-         "news.html": "News", "reports.html": "Reports", "about.html": "About"}
+         "news.html": "News", "reports.html": "Reports", "health.html": "HWS Health", "about.html": "About"}
 # Pages that load <page>.data.json (their embedded data in the live build), and templates shared between pages.
 DATA_PAGES = ("almanac.html", "forecast.html", "radar.html", "webcam.html", "news.html", "about.html")
-TEMPLATE_FOR = {"about.html": "info.html"}
+HEALTH_VIEWS = (("overview", "Overview"), ("webcam", "Webcam"), ("meteobridge", "Meteobridge"), ("pi", "Raspberry Pi"),
+                ("live", "Current details"), ("events", "Events"), ("reports", "Reports"), ("weather", "Weather"), ("insights", "Insights"))
+HEALTH_NAV = ('<nav id="viewNav" class="health-nav" aria-label="Health sections">'
+              + "".join(f'<label class="health-tab" for="view-{k}">{v}</label>' for k, v in HEALTH_VIEWS) + "</nav>")
+TEMPLATE_FOR = {"about.html": "info.html", "health.html": "dashboard.html"}
 FEEDS = (
     "weather-live.json",
     "weather_rainfall_daily.json",
@@ -118,11 +122,26 @@ def derive_page_data(feeds: Path, out: Path) -> None:
             print(f"warning: no data for {name}", file=sys.stderr)
 
 
+def derive_health_data(feeds: Path, out: Path) -> None:
+    """dashboard-data.json is published by the live build; otherwise lift it from the published health page."""
+    target = out / "dashboard-data.json"
+    if (feeds / target.name).exists():
+        shutil.copyfile(feeds / target.name, target)
+        return
+    page = feeds / "health.html"
+    match = page.exists() and re.search(r'<script type="application/json" id="dashboard-data">(.*?)</script>', page.read_text(), re.S)
+    if match:
+        target.write_text(match.group(1).replace("<\\/", "</"))
+    else:
+        print("warning: no health data found", file=sys.stderr)
+
+
 def render(name: str, title: str, nav: str) -> str:
     text = (TEMPLATES / TEMPLATE_FOR.get(name, name)).read_text()
     text = text.replace("__VERSION__", "static").replace("__NAV__", nav)
+    text = text.replace("__HEALTH_NAV__", HEALTH_NAV if name == "health.html" else "")
     # Empty embedded data: the page falls back to its feed fetches.
-    text = text.replace("__DATA__", "" if name in DATA_PAGES or name == "reports.html" else '{"graphs":{"daily":[]}}', 1)
+    text = text.replace("__DATA__", "" if name in DATA_PAGES or name in ("reports.html", "health.html") else '{"graphs":{"daily":[]}}', 1)
     text = text.replace("</head>", HEAD, 1)
     return re.sub(r"<title>.*?</title>", f"<title>Harpenden Weather Station - {title}</title>", text, count=1, flags=re.S)
 
@@ -144,6 +163,7 @@ def build(out: Path, feeds: Path | None) -> None:
                 print(f"warning: feed {feed} not found in {feeds}", file=sys.stderr)
         derive_feeds(feeds, out)
         derive_page_data(feeds, out)
+        derive_health_data(feeds, out)
 
 
 def main() -> None:

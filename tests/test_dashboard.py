@@ -37,7 +37,7 @@ def test_dashboard_payload():
     assert 'id="trendCharts"' in template
     assert "D.series?.[period]?.[key]" in template
     assert template.count('__DATA__') == 1
-    assert "dataText.startsWith('{')?JSON.parse(dataText):{}" in template
+    assert "dataText.startsWith('{')?JSON.parse(dataText):(()=>{" in template
     assert "template.replace('__DATA__'" in dashboard
     assert "template.count('__DATA__') != 1:raise RuntimeError" in dashboard
     for view in ('live', 'events', 'reports'):

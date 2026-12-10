@@ -220,7 +220,7 @@ __HEALTH_NAV__
 <script>
 const $=id=>document.getElementById(id);
 const dataText=$('dashboard-data').textContent.trim();
-const D=dataText.startsWith('{')?JSON.parse(dataText):{},M=D.metrics||{},C=D.config||{};
+const D=dataText.startsWith('{')?JSON.parse(dataText):(()=>{try{const x=new XMLHttpRequest();x.open('GET','dashboard-data.json?ts='+Date.now(),false);x.send();return x.status===200?JSON.parse(x.responseText):{}}catch(e){return {}}})(),M=D.metrics||{},C=D.config||{};
 const safe=(v,f='Not available')=>v===null||v===undefined||v===''?f:String(v);
 const compass=d=>d===null||d===undefined||d===''||!isFinite(Number(d))?'Not available':['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round((((Number(d)%360)+360)%360)/22.5)%16];
 const fmt=(v,suffix='',digits=1)=>v===null||v===undefined||v===''?'Not available':`${Number(v).toFixed(digits)}${suffix}`;

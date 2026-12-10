@@ -20,3 +20,14 @@ def test_page_data_comes_from_published_feed_or_embedded_page(tmp_path):
     assert json.loads((out / "news.data.json").read_text()) == {"news": [1]}
     assert json.loads((out / "forecast.data.json").read_text()) == {"forecast": {"a": "</b>"}}
     assert not (out / "almanac.data.json").exists()
+
+
+def test_health_data_lifted_from_published_health_page(tmp_path):
+    feeds, out = tmp_path / "feeds", tmp_path / "out"
+    feeds.mkdir()
+    out.mkdir()
+    (feeds / "health.html").write_text(
+        '<script type="application/json" id="dashboard-data">{"metrics":{"a":"<\\/b>"}}</script>'
+    )
+    static_preview.derive_health_data(feeds, out)
+    assert json.loads((out / "dashboard-data.json").read_text()) == {"metrics": {"a": "</b>"}}

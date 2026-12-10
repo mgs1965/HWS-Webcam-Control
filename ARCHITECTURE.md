@@ -28,7 +28,7 @@ Weather, rainfall-rate and Meteobridge health trend charts use detailed samples 
 
 ## Operations tooling
 
-`alerts.py` runs from a systemd timer, compares `find_problems()` with its saved state and sends new, repeated and recovered problems. `system_status()` exposes the same storage and power facts to the dashboard, which adds them to the Pi health page together with `backup_last_ok.json` and `update_last_ok.json` written by `backup.sh` and `update.sh` into the logs folder. `backup.sh` and `restore.sh` handle off-Pi copies (FTP via curl, rsync over ssh, or a folder) and recovery; remote pruning only touches names matching `hws-backup-YYYYMMDD-HHMMSS.tar.gz`. `digest.py` builds the weekly summary from the weather history and daily log. Tests are grouped by area: `test_dashboard.py`, `test_camera.py`, `test_ops.py`, `test_weather_station.py`, with shared helpers in `hws_testlib.py`.
+`alerts.py` runs from a systemd timer, compares `find_problems()` with its saved state and sends new, repeated and recovered problems. `system_status()` exposes the same storage and power facts to the dashboard, which adds them to the Pi health page together with `backup_last_ok.json` and `update_last_ok.json` written by `backup.sh` and `update.sh` into the logs folder. `backup.sh` and `restore.sh` handle off-Pi copies (FTP via curl, rsync over ssh, or a folder) and recovery; remote pruning only touches names matching `hws-backup-YYYYMMDD-HHMMSS.tar.gz`. `digest.py` builds the weekly summary from the weather history and daily log. Tests are grouped by area: `tests/test_dashboard.py`, `tests/test_camera.py`, `tests/test_ops.py`, `tests/test_weather_station.py`, with shared helpers in `tests/hws_testlib.py`.
 
 ---
 
@@ -115,7 +115,7 @@ JSON is an output of SQLite rather than an input to the SQLite weather database.
 
 The read-only publisher is:
 
-    sqlite_weather_json_publisher_v1_1.py
+    meteobridge/tools/sqlite_weather_json_publisher_v1_2.py
 
 Its role is to read the authoritative SQLite data and produce the JSON required by externally hosted web content.
 

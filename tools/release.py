@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One-command release.
 
-  python3 release.py 55.12 "What changed"                   bump, test and build a dotted release
-  python3 release.py V2026-11-24-01 "What changed" --publish also publish a date-based release
+  python3 tools/release.py 55.12 "What changed"                   bump, test and build a dotted release
+  python3 tools/release.py V2026-11-24-01 "What changed" --publish also publish a date-based release
 
 The new version is written to every file that carries it, the changelog and manifest get a new entry,
 verify.py and the tests run, and the zip is built. Nothing is committed unless --publish is given.
@@ -15,7 +15,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 VERSION_PATTERN = r'(?:\d{4}\.\d{2}\.\d{2}\.\d{2}|\d+\.\d+|\d{4}-\d{2}-\d{2}-\d{2})'
 VERSIONED = ['ARCHITECTURE.md', 'README.md', 'DEPLOYMENT.md', 'MAPPING.md', 'version.py', 'core.py', 'manifest.json',
              'weathercam_dashboard/dashboard.py', 'weathercam_dashboard/templates/dashboard.html']
@@ -62,12 +62,12 @@ def main():
     if new != old:
         bump(old, new, date.today().isoformat())
     run(sys.executable, 'verify.py')
-    run(sys.executable, '-m', 'unittest', 'test_site_smoke')
+    run(sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_site_smoke.py')
     if subprocess.run([sys.executable, '-m', 'pytest', '--version'], cwd=ROOT, capture_output=True).returncode == 0:
-        run(sys.executable, '-m', 'pytest', '-q', 'test_ops.py', 'test_camera.py', 'test_dashboard.py', 'test_weather_station.py')
+        run(sys.executable, '-m', 'pytest', '-q', 'tests')
     else:
         print('pytest not installed: skipped the unit tests (pip install pytest)')
-    run(sys.executable, 'build_release.py')
+    run(sys.executable, 'tools/build_release.py')
     zipfile = 'dist/HWS-Webcam-Control-%s.zip' % new
     if not args.publish:
         print('Built %s. Re-run with --publish to commit, push and release.' % zipfile)

@@ -10,7 +10,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent
 manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
 package = manifest['package']
 directory = manifest['package_directory']

@@ -4,7 +4,7 @@ Skips when Chrome is not installed. Run with: python3 -m unittest test_site_smok
 import os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent
 CHROME = next((c for c in (os.environ.get('CHROME_BIN'), '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
                shutil.which('google-chrome'), shutil.which('chromium'), shutil.which('chromium-browser')) if c and Path(c).exists()), None)
 HOOK = '<script>window.__errs=[];addEventListener("error",e=>__errs.push(e.message));addEventListener("unhandledrejection",e=>__errs.push(String(e.reason)));' \

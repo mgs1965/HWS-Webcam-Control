@@ -76,10 +76,10 @@
     "camera.py", "controller_analytics.py", "core.py", "dashboard.env.example",
     "exposure.py", "image_quality.py", "install.sh", "keogram.py", "loader.py", "manifest.json",
     "modes.py", "monitoring.py", "publishing.py", "rollback.sh", "runtime.py",
-    "scene_analysis.py", "state.py", "systemd", "meteobridge/tools", "meteobridge/meteobridge-schema-v3.sql", "test_ops.py", "test_camera.py", "test_dashboard.py", "hws_testlib.py", "build_release.py", "timelapse.py", "v47_control.py",
-    "verify.py", "release.py", "update.sh", "alerts.py",
+    "scene_analysis.py", "state.py", "systemd", "meteobridge/tools", "meteobridge/meteobridge-schema-v3.sql", "tests", "tools", "timelapse.py", "v47_control.py",
+    "verify.py", "update.sh", "alerts.py",
     "backup.sh", "restore.sh", "digest.py",
-    "backfill_sqlite_v3_missing.py", "recover_live_meteobridge_minutes_v2.py", "test_backfill_sqlite_v3_missing.py",
-    "selftest.sh", "test_site_smoke.py", "version.py", "weather_camera.py", "weather_station.py", "test_weather_station.py", "weathercam_dashboard"
+    "backfill_sqlite_v3_missing.py", "recover_live_meteobridge_minutes_v2.py",
+    "selftest.sh", "version.py", "weather_camera.py", "weather_station.py", "weathercam_dashboard"
   ]
 }

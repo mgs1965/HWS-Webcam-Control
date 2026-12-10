@@ -162,11 +162,11 @@ Current release: V2026.12.10.05. The dashboard template is rendered by `weatherc
 - `version.py` contains the V2026.12.10.05 release identity and telemetry schema version.
 - `manifest.json` records the release baseline, package filename and release file inventory.
 - `verify.py` validates release identity, telemetry contract, dashboard structure and release guards.
-- `test_dashboard.py`, `test_camera.py` and `test_ops.py` hold the regression checks by area (site and data, camera and scene, release/alerts/backup/news); `hws_testlib.py` has their shared helpers; `test_weather_station.py` covers the Meteobridge fetcher.
+- `tests/test_dashboard.py`, `tests/test_camera.py` and `tests/test_ops.py` hold the regression checks by area (site and data, camera and scene, release/alerts/backup/news); `tests/hws_testlib.py` has their shared helpers; `tests/test_weather_station.py` covers the Meteobridge fetcher.
 - `install.sh` installs the release; `rollback.sh` restores its recorded previous target (`/etc/weathercam/rollback-target`). Both, and `verify.py`, are version-neutral.
-- `release.py` bumps, tests, builds and optionally publishes a release; `update.sh` installs the latest release on the Pi; `alerts.py` with `systemd/weathercam-alerts.*` sends health alerts; `digest.py` with `systemd/weathercam-digest.*` sends the weekly summary; `backup.sh` backs up (and prunes remote copies) and `restore.sh` restores.
-- `test_site_smoke.py` loads every generated page in headless Chrome and fails on JavaScript errors.
-- `build_release.py` builds `HWS-Webcam-Control-<version>.zip` (top-level directory `HWS-Webcam-Control-<version>/`) from `manifest.json`.
+- `tools/release.py` bumps, tests, builds and optionally publishes a release; `update.sh` installs the latest release on the Pi; `alerts.py` with `systemd/weathercam-alerts.*` sends health alerts; `digest.py` with `systemd/weathercam-digest.*` sends the weekly summary; `backup.sh` backs up (and prunes remote copies) and `restore.sh` restores.
+- `tests/test_site_smoke.py` loads every generated page in headless Chrome and fails on JavaScript errors.
+- `tools/build_release.py` builds `HWS-Webcam-Control-<version>.zip` (top-level directory `HWS-Webcam-Control-<version>/`) from `manifest.json`.
 - `systemd/weathercam.service` provides the camera runtime unit on clean installs; the installer leaves an existing unit untouched.
 
 ---

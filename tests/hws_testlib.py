@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 
 VERSION = re.search(r'VERSION="(V(?:\d{4}\.\d{2}\.\d{2}\.\d{2}|\d+\.\d+|\d{4}-\d{2}-\d{2}-\d{2}))"', (ROOT / 'version.py').read_text(encoding='utf-8')).group(1)
 

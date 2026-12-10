@@ -48,7 +48,7 @@ The dashboard displays recommended checks and historical readings but does not m
 `alerts.py` (run every 5 minutes by `weathercam-alerts.timer`) reports a stale camera image, stale weather data, a full disk or a stopped service, repeats after `HWS_ALERT_REPEAT_HOURS`, and sends a recovery message. Set `HWS_ALERT_NTFY_URL`, `HWS_ALERT_WEBHOOK_URL` or the `HWS_ALERT_SMTP_*` settings in `/etc/weathercam/dashboard.env`; the installer enables the timer only when one is set. `python3 alerts.py --test` sends a test message.
 
 ## Releasing (maintainers)
-`python3 release.py 2026.12.10.05 "What changed"` bumps the version everywhere, updates the changelog and manifest, runs `verify.py` and the tests, and builds the zip. Add `--publish` to commit, push `main` and create the GitHub release.
+`python3 tools/release.py 2026.12.10.05 "What changed"` bumps the version everywhere, updates the changelog and manifest, runs `verify.py` and the tests, and builds the zip. Add `--publish` to commit, push `main` and create the GitHub release.
 
 ## Rollback
 

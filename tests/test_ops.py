@@ -37,7 +37,7 @@ def test_camera_service_unit_and_install_preserve_existing_unit():
     assert 'refusing to overwrite it' in installer
 
 def test_release_zip_extracts_to_matching_directory(tmp_path):
-    subprocess.run(['python3', str(ROOT / 'build_release.py'), str(tmp_path)], check=True, capture_output=True)
+    subprocess.run(['python3', str(ROOT / 'tools' / 'build_release.py'), str(tmp_path)], check=True, capture_output=True)
     import zipfile
     manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
     with zipfile.ZipFile(tmp_path / manifest['package']) as archive:
@@ -45,7 +45,7 @@ def test_release_zip_extracts_to_matching_directory(tmp_path):
     assert manifest['package'] == f'HWS-Webcam-Control-{NUM}.zip'
     assert all(name.startswith(f'HWS-Webcam-Control-{NUM}/') for name in names)
     assert f'HWS-Webcam-Control-{NUM}/manifest.json' in names
-    for name in ('install.sh', 'rollback.sh', 'verify.py', 'release.py', 'update.sh', 'alerts.py'):
+    for name in ('install.sh', 'rollback.sh', 'verify.py', 'tools/release.py', 'update.sh', 'alerts.py'):
         assert f'HWS-Webcam-Control-{NUM}/' + name in names
 
 def test_dashboard_modules_are_included(tmp_path):

@@ -18,10 +18,10 @@ jobs:
       - name: Verify release contents
         run: python3 verify.py
       - name: Unit tests
-        run: python3 -m pytest -q --ignore=archive
+        run: python3 -m pytest -q tests
       - name: Headless Chrome page smoke test
-        run: python3 -m unittest test_site_smoke -v
+        run: python3 -m unittest discover -s tests -p test_site_smoke.py -v
         env:
           CHROME_BIN: /usr/bin/google-chrome
       - name: Build release zip
-        run: python3 build_release.py
+        run: python3 tools/build_release.py

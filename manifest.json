@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.10.03",
+  "release": "V2026.12.10.04",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.10.03.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.10.03",
+  "package": "HWS-Webcam-Control-2026.12.10.04.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.10.04",
   "built": "2026-12-10",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Repository clean-up: retired recovery framework moved to archive/, junk and backup files removed, CI simplified",
     "Automatic Meteobridge gap back-fill: every six hours, finds missing minutes in the last 30 days for all 46 Davis, Wittboy and Tempest sensors the collector writes, inserts only absent minutes and re-finalises the affected daily and monthly summaries (enable with HWS_BACKFILL=1)",
     "Annual, monthly and weekly timelapses no longer log a false 'stream copy failed' warning: the join check now tolerates the small frame-rate drift of concatenated sample clips",
     "Add station wind direction and dew point comparisons; verify Wittboy wind and collect archived rainfall",

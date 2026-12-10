@@ -1,3 +1,6 @@
+#### V2026.12.10.04
+- Repository clean-up: retired recovery framework moved to archive/, junk and backup files removed, CI simplified
+
 #### V2026.12.10.03
 - Automatic Meteobridge gap back-fill: every six hours, finds missing minutes in the last 30 days for all 46 Davis, Wittboy and Tempest sensors the collector writes, inserts only absent minutes and re-finalises the affected daily and monthly summaries (enable with HWS_BACKFILL=1)
 

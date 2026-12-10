@@ -7,6 +7,10 @@ def weather_backfill_status():
  data=jsonfile(LD/'weather_backfill_status.json')
  return data if isinstance(data,dict) and data.get('updated') and 'rows_inserted' in data else None
 
+def weather_data_quality():
+ data=jsonfile(LD/'weather_data_quality.json')
+ months=data.get('months') if isinstance(data,dict) and data.get('source')=='sqlite-v3' else None
+ return {'updated':data.get('updated'),'months':[m for m in months if isinstance(m,dict) and m.get('month')]} if isinstance(months,list) else None
 def weather_history():
  p=LD/'weather_station_history.json'
  try:data=json.loads(p.read_text(errors='ignore'))

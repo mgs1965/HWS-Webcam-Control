@@ -807,7 +807,7 @@ def test_shared_site_layout_keogram_and_live_snapshot(tmp_path, monkeypatch):
         nav = re.search(r'<nav id="viewNav".*?</nav>', page).group()
         assert re.findall(r'>([^<>]+)</label>', nav) == [
             'Overview', 'Webcam', 'Meteobridge', 'Raspberry Pi', 'Current details',
-            'Events', 'Reports', 'Weather', 'Insights',
+            'Events', 'Reports', 'Weather', 'Insights', 'Data quality',
         ]
         assert 'HWS Health' not in nav
         for key, label in dash.HEALTH_VIEWS:

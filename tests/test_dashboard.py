@@ -784,3 +784,21 @@ def test_long_daily_history_feeds_today_in_harpenden(tmp_path):
     today = dash.today_in_harpenden(datetime(2026, 12, 4, 12, tzinfo=timezone.utc), graphs['daily'])
     assert today['years'] == 2 and today['hottest'] == {'value': 12.5, 'year': '2024'}
     assert today['coldest']['year'] == '2024' and today['wettest'] == {'value': 6.5, 'year': '2023'}
+
+
+def test_data_quality_feed_summarises_every_month(tmp_path):
+    import sqlite3
+    pub = load_source_module('pub_quality', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    c = sqlite3.connect(':memory:')
+    c.execute('create table daily_summary(day text, completeness_pct real, observation_count int, expected_observation_count int, rain_mm real)')
+    c.executemany('insert into daily_summary values(?,?,?,?,?)', [
+        ('2023-01-01', 100.0, 1440, 1440, 1.0), ('2023-01-02', 40.0, 576, 1440, None),
+        ('2026-12-03', 90.0, 1296, 1440, 0.0), ('2026-12-04', 100.0, 1440, 1440, 0.0)])
+    now = int(datetime(2026, 12, 4, 12, tzinfo=timezone.utc).timestamp())
+    feed = pub.data_quality_data(c, now)
+    jan, dec = feed['months']
+    assert jan['month'] == '2023-01' and jan['completeness_pct'] == 70.0
+    assert jan['below_50'] == 1 and jan['rain_missing_days'] == 1
+    assert dec['days'] == 1  # today is not complete
+    (tmp_path / 'weather_data_quality.json').write_text(json.dumps(feed))
+    assert [m['month'] for m in _dash(tmp_path).weather_data_quality()['months']] == ['2023-01', '2026-12']

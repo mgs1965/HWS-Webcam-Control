@@ -35,7 +35,7 @@ PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile", "compare.html": "
 # Pages that load <page>.data.json (their embedded data in the live build), and templates shared between pages.
 DATA_PAGES = ("almanac.html", "forecast.html", "radar.html", "webcam.html", "news.html", "about.html")
 HEALTH_VIEWS = (("overview", "Overview"), ("webcam", "Webcam"), ("meteobridge", "Meteobridge"), ("pi", "Raspberry Pi"),
-                ("live", "Current details"), ("events", "Events"), ("reports", "Reports"), ("weather", "Weather"), ("insights", "Insights"))
+                ("live", "Current details"), ("events", "Events"), ("reports", "Reports"), ("weather", "Weather"), ("insights", "Insights"), ("quality", "Data quality"))
 HEALTH_NAV = ('<nav id="viewNav" class="health-nav" aria-label="Health sections">'
               + "".join(f'<label class="health-tab" for="view-{k}">{v}</label>' for k, v in HEALTH_VIEWS) + "</nav>")
 TEMPLATE_FOR = {"about.html": "info.html", "health.html": "dashboard.html"}

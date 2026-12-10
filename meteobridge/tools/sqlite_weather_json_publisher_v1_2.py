@@ -6,6 +6,7 @@ Never contacts Meteobridge and never modifies SQLite. Initial release generates:
   weather-live.json          latest Davis canonical readings
   weather-stations.json      availability/latest observation for all 3 stations
   weather_daily_history.json    every completed day from daily_summary (all years)
+  weather_data_quality.json     per-month completeness and rain gaps from daily_summary
   weather_stations_compare.json 24h and 7d per-station series for overlay graphs
   weather_station.json       backwards-compatible current-weather subset
   weather_station_minute.json 90-minute Davis rolling series used by dashboard
@@ -1311,6 +1312,27 @@ def daily_history_data(c,now):
   if record:days[str(row[0])[:10]]=record
  return {'source':'sqlite-v3','updated':iso(now),'days':days}
 
+def data_quality_data(c,now):
+ """Per-month completeness of every completed day in daily_summary (all years), for the health Data quality page."""
+ today=dt.datetime.fromtimestamp(now,UTC).date().isoformat()
+ months={}
+ for day,comp,obs,exp,rain in c.execute('SELECT day,completeness_pct,observation_count,expected_observation_count,rain_mm FROM daily_summary WHERE day<? ORDER BY day',(today,)):
+  m=months.setdefault(str(day)[:7],{'month':str(day)[:7],'days':0,'_comp':0.0,'comp_days':0,'below_90':0,'below_50':0,'rain_missing_days':0,'observations':0,'expected':0,'rain_mm':0.0})
+  m['days']+=1
+  if finite(comp):
+   m['_comp']+=comp;m['comp_days']+=1;m['below_90']+=comp<90;m['below_50']+=comp<50
+  if finite(obs):m['observations']+=int(obs)
+  if finite(exp):m['expected']+=int(exp)
+  if finite(rain):m['rain_mm']+=rain
+  else:m['rain_missing_days']+=1
+ out=[]
+ for m in months.values():
+  n=m.pop('comp_days');total=m.pop('_comp')
+  m['completeness_pct']=round(total/n,1) if n else None
+  m['rain_mm']=round(m['rain_mm'],1)
+  out.append(m)
+ return {'source':'sqlite-v3','updated':iso(now),'months':out}
+
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('--db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather.db'))
@@ -1463,6 +1485,7 @@ def main():
   atomic_json(a.out_dir/'weather-stations.json',stations)
   atomic_json(a.out_dir/'weather_stations_compare.json',compare_data(c,catalogue,now))
   atomic_json(a.out_dir/'weather_daily_history.json',daily_history_data(c,now))
+  atomic_json(a.out_dir/'weather_data_quality.json',data_quality_data(c,now))
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)

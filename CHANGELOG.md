@@ -1,3 +1,6 @@
+#### V2026.12.10.14
+- New Data quality page in the Health section showing completeness for every year and month in the database
+
 #### V2026.12.10.13
 - Back-fill --lookback-days option, longer retry for hours Meteobridge cannot supply, weather coverage in status and health checks
 

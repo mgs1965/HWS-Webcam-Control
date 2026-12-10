@@ -1,3 +1,6 @@
+#### V2026.12.10.06
+- Reorganised: tests moved to tests/, release tooling to tools/; superseded publisher and one-off tools archived
+
 #### V2026.12.10.05
 - Archived the one-off Weather Display import tools
 

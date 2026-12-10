@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.10.05",
+  "release": "V2026.12.10.06",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.10.05.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.10.05",
+  "package": "HWS-Webcam-Control-2026.12.10.06.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.10.06",
   "built": "2026-12-10",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Reorganised: tests moved to tests/, release tooling to tools/; superseded publisher and one-off tools archived",
     "Archived the one-off Weather Display import tools",
     "Repository clean-up: retired recovery framework moved to archive/, junk and backup files removed, CI simplified",
     "Automatic Meteobridge gap back-fill: every six hours, finds missing minutes in the last 30 days for all 46 Davis, Wittboy and Tempest sensors the collector writes, inserts only absent minutes and re-finalises the affected daily and monthly summaries (enable with HWS_BACKFILL=1)",

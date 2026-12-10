@@ -25,7 +25,9 @@ Goal: replace the 5-minute full-site build in `weathercam_dashboard/dashboard.py
 ## Page order
 
 1. **rainfall** – done in prototype; deploy first.
-2. **console / weather34 / mobile** – need only `weather-live.json` and the minute/series feeds; add a small `weather_forecast.json` or call the forecast source from the browser.
+2. **mobile** – needs only `weather-live.json` and the minute/series feeds; add a small `weather_forecast.json` or call the forecast source from the browser.
+
+**Out of scope:** `console.html` and `weather34.html` are a third-party deployment fed directly by Meteobridge. They must not be modified or migrated.
 3. **graphs, wind, records, compare** – need the history feeds; compare already fetches one.
 4. **almanac, forecast, radar, webcam, news, reports, info pages** – need new small feeds (sun/moon is deterministic and can be computed client-side; news/reports from a single `site.json`).
 5. **health pages** – last, they read Pi and webcam state that has no feed yet.

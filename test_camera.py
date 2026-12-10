@@ -304,14 +304,14 @@ def test_period_video_retries_upload_without_losing_samples(tmp_path):
         assert len(frames) == 1
         Path(output).write_bytes(b'segment')
         return output
-    def join(segments, output, expected, label, minimum_file_size):
+    def join(segments, output, expected, label, minimum_file_size, fps_tolerance=None):
         assert expected == 1
         Path(output).write_bytes(b'video')
         return output
     ns = load_timelapse_functions(
         'frame_list_fingerprint', 'unique_temporary_filename', 'period_segment_matches',
         'period_sample_key', 'period_sample_output', 'build_period_so_far',
-        PERIOD_SAMPLES_PATH=str(sample_root), TIMELAPSE_PATH=str(tmp_path), glob=glob,
+        PERIOD_FPS_TOLERANCE=1.0, PERIOD_SAMPLES_PATH=str(sample_root), TIMELAPSE_PATH=str(tmp_path), glob=glob,
         shutil=shutil, datetime=datetime, json=json, local_now=lambda: datetime(2026, 11, 23),
         create_timelapse_from_frames=encode, concatenate_video_segments=join,
         UPLOAD_TIMELAPSE=True, UPLOAD_WEEKLY_TIMELAPSE=True, UPLOAD_MONTHLY_TIMELAPSE=True,
@@ -351,7 +351,7 @@ def test_period_video_encodes_single_sample_and_joins_days(tmp_path, counts, pre
         WEB_WIDTH=64, WEB_HEIGHT=64, TIMELAPSE_FPS=30, TIMELAPSE_FPS_TOLERANCE=.05,
         TIMELAPSE_FFPROBE_TIMEOUT_SECONDS=30, TIMELAPSE_FFMPEG_TIMEOUT_SECONDS=60,
         TIMELAPSE_CONCAT_TIMEOUT_SECONDS=60, FFMPEG_PROGRESS_LOG_INTERVAL_SECONDS=60,
-        PERIODIC_REENCODE_TIMEOUT_SECONDS=60,
+        PERIODIC_REENCODE_TIMEOUT_SECONDS=60, PERIOD_FPS_TOLERANCE=1.0,
         TIMELAPSE_PRESET=preset, TIMELAPSE_CRF=23, TIMELAPSE_VIDEO_PROFILE='high',
         TIMELAPSE_VIDEO_LEVEL='5.1', TIMELAPSE_GOP_FRAMES=60, TIMELAPSE_TRACK_TIMESCALE=90000,
         UPLOAD_TIMELAPSE=False, UPLOAD_WEEKLY_TIMELAPSE=True, UPLOAD_MONTHLY_TIMELAPSE=True,
@@ -361,6 +361,17 @@ def test_period_video_encodes_single_sample_and_joins_days(tmp_path, counts, pre
     assert probe['frames'] == sum(counts)
     assert probe['fps'] == pytest.approx(30, abs=.05)
     assert probe['duration'] == pytest.approx(sum(counts) / 30, abs=.001)
+
+def test_validate_timelapse_fps_tolerance_override(tmp_path):
+    probe = {'codec_name': 'h264', 'profile': 'High', 'width': 64, 'height': 64, 'pix_fmt': 'yuv420p', 'fps': 30.261, 'duration': 7.6, 'frames': 231}
+    video = tmp_path / 'v.mp4'
+    video.write_bytes(b'x')
+    ns = load_timelapse_functions('validate_timelapse', probe_video=lambda name: probe,
+        TIMELAPSE_MIN_FILE_SIZE_BYTES=1, TIMELAPSE_MIN_FRAME_COMPLETENESS=.95, WEB_WIDTH=64, WEB_HEIGHT=64,
+        TIMELAPSE_FPS=30, TIMELAPSE_FPS_TOLERANCE=.05, TIMELAPSE_FFPROBE_TIMEOUT_SECONDS=30,
+        subprocess=subprocess, json=json)
+    assert not ns['validate_timelapse'](str(video), 231, 1)
+    assert ns['validate_timelapse'](str(video), 231, 1, 1.0)
 
 def test_period_video_failed_fallback_preserves_video_and_samples(tmp_path):
     import glob, shutil
@@ -379,7 +390,7 @@ def test_period_video_failed_fallback_preserves_video_and_samples(tmp_path):
     ns = load_timelapse_functions(
         'frame_list_fingerprint', 'unique_temporary_filename', 'period_segment_matches',
         'period_sample_key', 'period_sample_output', 'build_period_so_far',
-        PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
+        PERIOD_FPS_TOLERANCE=1.0, PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
         glob=glob, shutil=shutil, datetime=datetime, json=json,
         create_timelapse_from_frames=encode, concatenate_video_segments=lambda *a, **k: None,
         reencode_daily_videos=reencode, UPLOAD_TIMELAPSE=True,
@@ -401,13 +412,13 @@ def test_period_finalisation_rebuilds_day_after_late_samples(tmp_path):
         encoded.append(len(frames))
         Path(output).write_bytes(b'segment')
         return output
-    def join(segments, output, expected, label, minimum_file_size):
+    def join(segments, output, expected, label, minimum_file_size, fps_tolerance=None):
         Path(output).write_bytes(b'video')
         return output
     ns = load_timelapse_functions(
         'frame_list_fingerprint', 'unique_temporary_filename', 'period_segment_matches',
         'period_sample_key', 'period_sample_output', 'build_period_so_far',
-        PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
+        PERIOD_FPS_TOLERANCE=1.0, PERIOD_SAMPLES_PATH=str(tmp_path / 'samples'), TIMELAPSE_PATH=str(tmp_path),
         glob=glob, shutil=shutil, datetime=datetime, json=json,
         local_now=lambda: datetime(2026, 12, 1),
         create_timelapse_from_frames=encode, concatenate_video_segments=join,

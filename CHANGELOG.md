@@ -1,3 +1,6 @@
+#### V2026.12.10.02
+- Annual, monthly and weekly timelapses no longer log a false 'stream copy failed' warning: the join check now tolerates the small frame-rate drift of concatenated sample clips
+
 #### V2026.12.10.01
 - Add station wind direction and dew point comparisons; verify Wittboy wind and collect archived rainfall
 

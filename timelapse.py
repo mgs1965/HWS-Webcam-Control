@@ -50,7 +50,7 @@ def probe_video(filename):
         'time_base': stream.get('time_base'),
     }
 
-def validate_timelapse(filename, expected_frames=None, minimum_file_size=TIMELAPSE_MIN_FILE_SIZE_BYTES):
+def validate_timelapse(filename, expected_frames=None, minimum_file_size=TIMELAPSE_MIN_FILE_SIZE_BYTES, fps_tolerance=None):
     """Validate video metadata and duration without an expensive frame scan."""
     try:
         file_size = os.path.getsize(filename)
@@ -62,7 +62,7 @@ def validate_timelapse(filename, expected_frames=None, minimum_file_size=TIMELAP
         codec_ok = probe['codec_name'] == 'h264'
         dimensions_ok = probe['width'] == WEB_WIDTH and probe['height'] == WEB_HEIGHT
         format_ok = probe['pix_fmt'] == 'yuv420p'
-        fps_ok = abs(probe['fps'] - TIMELAPSE_FPS) <= TIMELAPSE_FPS_TOLERANCE
+        fps_ok = abs(probe['fps'] - TIMELAPSE_FPS) <= (TIMELAPSE_FPS_TOLERANCE if fps_tolerance is None else fps_tolerance)
         duration_ok = probe['duration'] > 0.0
         completeness_ok = probe['frames'] >= minimum_frames
         valid = codec_ok and dimensions_ok and format_ok and fps_ok and duration_ok and completeness_ok
@@ -308,7 +308,7 @@ def build_partial_hour_segment(slot_time, segment_directory):
     video = create_timelapse_from_frames(frames, filename, f"partial-{slot_time:%Y%m%d-%H}", PARTIAL_TIMELAPSE_MIN_FILE_SIZE_BYTES)
     return video, len(frames) if video else 0
 
-def _concatenate_video_segments_unlocked(segments, output_filename, expected_frames, label, minimum_file_size=TIMELAPSE_MIN_FILE_SIZE_BYTES):
+def _concatenate_video_segments_unlocked(segments, output_filename, expected_frames, label, minimum_file_size=TIMELAPSE_MIN_FILE_SIZE_BYTES, fps_tolerance=None):
     """Atomically join compatible H.264 segments using stream copy."""
     if not segments:
         return None
@@ -325,7 +325,7 @@ def _concatenate_video_segments_unlocked(segments, output_filename, expected_fra
         if result.returncode != 0:
             logger.error('[TIMELAPSE CONCAT] FAILED | Label=%s | Error=%s', label, result.stderr[-2000:] or 'unknown')
             return None
-        if not validate_timelapse(temporary_output, expected_frames, minimum_file_size):
+        if not validate_timelapse(temporary_output, expected_frames, minimum_file_size, fps_tolerance):
             logger.error('[TIMELAPSE CONCAT] VALIDATION FAILED | Label=%s | ExpectedFrames=%d', label, expected_frames)
             return None
         os.replace(temporary_output, output_filename)
@@ -340,11 +340,11 @@ def _concatenate_video_segments_unlocked(segments, output_filename, expected_fra
                 if os.path.exists(temporary): os.remove(temporary)
             except OSError: pass
 
-def concatenate_video_segments(segments, output_filename, expected_frames, label, minimum_file_size=TIMELAPSE_MIN_FILE_SIZE_BYTES):
+def concatenate_video_segments(segments, output_filename, expected_frames, label, minimum_file_size=TIMELAPSE_MIN_FILE_SIZE_BYTES, fps_tolerance=None):
     logger.info('[FFMPEG LOCK] WAIT | Label=%s', label)
     with ffmpeg_lock:
         logger.info('[FFMPEG LOCK] ACQUIRED | Label=%s', label)
-        return _concatenate_video_segments_unlocked(segments, output_filename, expected_frames, label, minimum_file_size)
+        return _concatenate_video_segments_unlocked(segments, output_filename, expected_frames, label, minimum_file_size, fps_tolerance)
 
 def collect_today_completed_segments(slot_time, segment_directory, manifest):
     """Collect today's completed segments without rebuilding the whole day.
@@ -885,6 +885,8 @@ PERIOD_LATEST_REMOTE = {
     'monthly': 'latest_monthly_timelapse.mp4',
     'annual': 'annual_so_far.mp4',
 }
+# Stream-copy joins of many short sampled clips report a drifting average frame rate (about 30.26 fps).
+PERIOD_FPS_TOLERANCE = 1.0
 period_so_far_thread = None
 period_so_far_last_slot = None
 period_so_far_retry = None
@@ -956,7 +958,7 @@ def build_period_so_far(kind, key, today):
     if not segments:
         return True
     output = period_sample_output(kind, key)
-    if not concatenate_video_segments(segments, output, total, f'{kind}-{key}', minimum_file_size=1):
+    if not concatenate_video_segments(segments, output, total, f'{kind}-{key}', minimum_file_size=1, fps_tolerance=PERIOD_FPS_TOLERANCE):
         logger.warning('[PERIOD TIMELAPSE] STREAM COPY FAILED | Kind=%s | Period=%s | Falling back to re-encode', kind, key)
         if not reencode_daily_videos(segments, output, total, f'{kind}-{key}'):
             return False

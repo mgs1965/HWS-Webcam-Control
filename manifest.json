@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.10.01",
+  "release": "V2026.12.10.02",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.10.01.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.10.01",
+  "package": "HWS-Webcam-Control-2026.12.10.02.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.10.02",
   "built": "2026-12-10",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Annual, monthly and weekly timelapses no longer log a false 'stream copy failed' warning: the join check now tolerates the small frame-rate drift of concatenated sample clips",
     "Add station wind direction and dew point comparisons; verify Wittboy wind and collect archived rainfall",
     "Fix annual timelapse timestamp failures with a validated re-encode fallback",
     "Dashboard keeps up to 6500 days of daily history so all 15 years (2011 onward) appear in graphs and on-this-date stats",

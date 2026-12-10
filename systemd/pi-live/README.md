@@ -18,4 +18,4 @@ hours, caps each run at 400 requests, and does not retry an attempted hour for
 three days. Dry run (no requests, no writes):
 `python3 backfill_sqlite_v3_missing.py --db <db>`. Needs
 `source_system` METEOBRIDGE_LIVE_RECOVERY; creates `hws_backfill_hour_attempt`.
-Daily/monthly summaries for back-filled days are not rebuilt by this job.
+After inserting, it re-runs `finalise_daily_summary.py --date D` for each completed UTC day that gained rows (skip with `--no-finalise`), which upserts that day's daily and monthly summaries; the script must sit beside `finalise_daily_summary.py` in the weather directory.

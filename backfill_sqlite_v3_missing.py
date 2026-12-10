@@ -21,6 +21,7 @@ import argparse
 import fcntl
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -136,6 +137,7 @@ def find_incomplete_hours(db, sensor_id, start, end, now, retry_after):
 def backfill_hour(db, sensor_id, rows, hour, batch_id, lo=-1e300, hi=1e300, flags=0):
     """Insert absent minutes of one hour; return (inserted, conflicts)."""
     inserted = conflicts = 0
+    days = set()
     for row in rows:
         ts = row["ts"]
         if not hour <= ts < hour + 3600 or row["sentinel"]:
@@ -163,8 +165,10 @@ def backfill_hour(db, sensor_id, rows, hour, batch_id, lo=-1e300, hi=1e300, flag
             (ts, sensor_id, row["value"], row["min_value"], row["max_value"],
              None, None, 1, batch_id, row["quality_flags"] | flags),
         )
-        inserted += cur.rowcount
-    return inserted, conflicts
+        if cur.rowcount:
+            inserted += 1
+            days.add(datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d"))
+    return inserted, conflicts, days
 
 
 def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
@@ -194,6 +198,7 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
             work.append((hour, station, code, source_sensor, scale, sid, lo, hi, flags))
     work.sort()
 
+    affected_days = set()
     totals = {"hours_needed": len(work), "requests": 0, "inserted": 0,
               "conflicts": 0, "errors": 0, "skipped_sensors": len(skipped)}
     for station, code in skipped:
@@ -235,7 +240,8 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
                      datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                      "Automatic Meteobridge gap backfill"),
                 ).lastrowid
-            inserted, conflicts = backfill_hour(db, sid, rows, hour, batch_id, lo, hi, flags)
+            inserted, conflicts, days = backfill_hour(db, sid, rows, hour, batch_id, lo, hi, flags)
+            affected_days |= days
             db.execute(
                 "INSERT OR REPLACE INTO hws_backfill_hour_attempt VALUES(?,?,?,?)",
                 (sid, hour, now, inserted),
@@ -257,7 +263,23 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
             )
             db.commit()
     log("TOTAL " + " ".join(f"{k}={v}" for k, v in totals.items()))
+    totals["days"] = sorted(affected_days)
     return totals
+
+
+def finalise_days(days, today, finalise, log=print):
+    """Re-run the daily/monthly finaliser for completed days that gained rows.
+    Returns the number of failures."""
+    failures = 0
+    for day in days:
+        if day >= today:
+            continue  # the nightly finaliser handles the current day's successor
+        if finalise(day) != 0:
+            failures += 1
+            log(f"ERROR: finaliser failed for {day}")
+        else:
+            log(f"Re-finalised {day}")
+    return failures
 
 
 def main():
@@ -268,6 +290,8 @@ def main():
                    help="maximum Meteobridge requests per run")
     p.add_argument("--delay", type=float, default=1.0)
     p.add_argument("--only", action="append", help="limit to sensor code(s)")
+    p.add_argument("--no-finalise", action="store_true",
+                   help="do not re-finalise daily/monthly summaries for back-filled days")
     p.add_argument("--lock", default=str(DEFAULT_LOCK))
     a = p.parse_args()
     if not 1 <= a.budget <= 2000 or not 1 <= a.delay <= 60:
@@ -297,7 +321,17 @@ def main():
     totals = run(db, fetch, time.sleep, int(time.time()), a.budget, a.delay,
                  a.commit, set(a.only) if a.only else None)
     db.close()
-    return 1 if totals["errors"] or totals["skipped_sensors"] else 0
+
+    failures = 0
+    if a.commit and not a.no_finalise and totals["days"]:
+        finaliser = Path(__file__).with_name("finalise_daily_summary.py")
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        failures = finalise_days(
+            totals["days"], today,
+            lambda day: subprocess.run(
+                [sys.executable, str(finaliser), "--db", a.db, "--date", day],
+                timeout=600).returncode)
+    return 1 if totals["errors"] or totals["skipped_sensors"] or failures else 0
 
 
 if __name__ == "__main__":

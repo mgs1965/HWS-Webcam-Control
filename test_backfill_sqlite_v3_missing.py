@@ -88,6 +88,17 @@ class BackfillTests(unittest.TestCase):
         self.run_bf(lambda h: "")
         self.assertNotIn(("th0temp", HOUR), self.calls)
 
+    def test_reports_affected_days_and_finalises_only_completed_days(self):
+        t = self.run_bf(lambda h: page("th0temp", h, range(5)) if h == HOUR else "")
+        self.assertEqual(len(t["days"]), 1)
+        done = []
+        failures = bf.finalise_days(
+            ["2026-01-01", "2026-01-02", "2026-01-03"], "2026-01-03",
+            lambda d: done.append(d) or (1 if d == "2026-01-02" else 0),
+            log=lambda *_: None)
+        self.assertEqual(done, ["2026-01-01", "2026-01-02"])
+        self.assertEqual(failures, 1)
+
     def test_out_of_range_values_rejected(self):
         t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")
         self.assertEqual(t["inserted"], 0)

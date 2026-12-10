@@ -19,6 +19,7 @@ Safety rules (deliberately simple):
 
 import argparse
 import fcntl
+import json
 import os
 import sqlite3
 import subprocess
@@ -40,6 +41,7 @@ EVENT_SPARSE_SENSORS = {"lgt2!0dist", "lgt2!0energy", "lgt2!0total"}
 RETRY_AFTER_SECONDS = 3 * 86400
 DEFAULT_BUDGET = 400
 MAX_CONSECUTIVE_ERRORS = 5
+DEFAULT_STATUS = Path("/mnt/weathercam/logs/weather_backfill_status.json")
 DEFAULT_LOCK = Path("/mnt/weathercam/meteobridge-analysis/sqlite-v3-backfill.lock")
 SOURCE_CODE = "METEOBRIDGE_LIVE_RECOVERY"
 
@@ -250,7 +252,11 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
                 continue
             totals["requests"] += 1
             try:
-                text = fetch(source_sensor, hour)
+                try:
+                    text = fetch(source_sensor, hour)
+                except Exception:
+                    sleep(delay * 3)  # one retry for a transient reset or timeout
+                    text = fetch(source_sensor, hour)
                 rows = mb.parse_minutes(text, source_sensor, scale)
             except Exception as exc:
                 totals["errors"] += 1
@@ -328,6 +334,28 @@ def probe(db, fetch, code, hour):
     }
 
 
+def write_status(path, totals, failures, budget, now):
+    """Write the last run's outcome for the QC and health pages (atomic, best effort)."""
+    doc = {
+        "updated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "budget": budget,
+        "incomplete_sensor_hours_at_start": totals["hours_needed"],
+        "requests": totals["requests"],
+        "rows_inserted": totals["inserted"],
+        "conflicts": totals["conflicts"],
+        "errors": totals["errors"],
+        "finaliser_failures": failures,
+        "days_refinalised": len(totals.get("days", [])),
+    }
+    try:
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(json.dumps(doc, separators=(",", ":")))
+        os.replace(tmp, path)
+    except OSError:
+        return False
+    return True
+
+
 def finalise_days(days, today, finalise, log=print):
     """Re-run the daily/monthly finaliser for completed days that gained rows.
     Returns the number of failures."""
@@ -355,6 +383,8 @@ def main():
                    help="do not re-finalise daily/monthly summaries for back-filled days")
     p.add_argument("--probe", nargs=2, metavar=("CODE", "HOUR"),
                    help="read-only: fetch one sensor-hour (HOUR like 2026-11-12T08:00 UTC) and report")
+    p.add_argument("--status-file", default=str(DEFAULT_STATUS),
+                   help="write a JSON summary of a committed run here (skipped if its folder is missing)")
     p.add_argument("--lock", default=str(DEFAULT_LOCK))
     a = p.parse_args()
     if not 1 <= a.budget <= 2000 or not 1 <= a.delay <= 60:
@@ -404,6 +434,8 @@ def main():
             lambda day: subprocess.run(
                 [sys.executable, str(finaliser), "--db", a.db, "--date", day],
                 timeout=600).returncode)
+    if a.commit and Path(a.status_file).parent.is_dir():
+        write_status(a.status_file, totals, failures, a.budget, time.time())
     return 1 if totals["errors"] or totals["skipped_sensors"] or failures else 0
 
 

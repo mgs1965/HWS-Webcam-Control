@@ -86,6 +86,27 @@ class BackfillTests(unittest.TestCase):
         t = self.run_bf(boom)
         self.assertEqual(t["errors"], bf.MAX_CONSECUTIVE_ERRORS)
 
+    def test_transient_error_is_retried_once(self):
+        attempts = []
+        def flaky(h):
+            attempts.append(h)
+            if len(attempts) == 1:
+                raise OSError("reset")
+            return page("th0temp", h, range(60))
+        t = self.run_bf(flaky)
+        self.assertEqual(t["errors"], 0)
+        self.assertGreater(t["inserted"], 0)
+
+    def test_status_file_written(self):
+        import json, os, tempfile
+        path = os.path.join(tempfile.mkdtemp(), "status.json")
+        totals = {"hours_needed": 5, "requests": 3, "inserted": 7, "conflicts": 0,
+                  "errors": 0, "days": ["2026-11-01"]}
+        self.assertTrue(bf.write_status(path, totals, 0, 400, NOW))
+        doc = json.load(open(path))
+        self.assertEqual((doc["rows_inserted"], doc["days_refinalised"], doc["budget"]), (7, 1, 400))
+        self.assertFalse(bf.write_status("/nonexistent-dir/x.json", totals, 0, 400, NOW))
+
     def test_complete_hours_not_requested(self):
         for m in range(60):
             self.db.execute("INSERT INTO sensor_observation VALUES(?,10,1,1,1,NULL,NULL,1,NULL,0)", (HOUR + m * 60,))

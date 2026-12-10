@@ -348,6 +348,14 @@ function renderHealthSummary(){
    );
   }
  }
+ const BF=D.weather_backfill||{};
+ if(BF.updated){
+  appendDetail(
+   $('bridgeSensors'),
+   'Gap back-fill',
+   `${when(BF.updated)} · ${safe(BF.rows_inserted,0)} rows inserted · ${safe(BF.requests,0)} requests · ${safe(BF.errors,0)} errors · ${safe(BF.conflicts,0)} conflicts`
+  );
+ }
  const stationNames={
   0:'Davis VP2 Plus',
   1:'Ecowitt Wittboy',

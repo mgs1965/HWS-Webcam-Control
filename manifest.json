@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.10.10",
+  "release": "V2026.12.10.11",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.10.10.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.10.10",
+  "package": "HWS-Webcam-Control-2026.12.10.11.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.10.11",
   "built": "2026-12-10",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Docs and tooling: soil/greenhouse sensor mapping, completeness_pct definition, static-site plan, rainfall static preview tool, Pi legacy cleanup script (not run automatically)",
     "Back-fill budget counts Meteobridge requests only, so skipped offline station-hours no longer use it up",
     "Back-fill finds the daily-summary finaliser in the release tree",
     "Back-fill fetches biggest gaps first and adds a read-only --probe diagnostic",

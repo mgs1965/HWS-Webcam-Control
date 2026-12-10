@@ -1,3 +1,6 @@
+#### V2026.12.10.11
+- Docs and tooling: soil/greenhouse sensor mapping, completeness_pct definition, static-site plan, rainfall static preview tool, Pi legacy cleanup script (not run automatically)
+
 #### V2026.12.10.10
 - Back-fill budget counts Meteobridge requests only, so skipped offline station-hours no longer use it up
 

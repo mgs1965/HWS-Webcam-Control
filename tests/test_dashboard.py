@@ -592,6 +592,8 @@ def test_site_pages_assets_records_and_almanac(tmp_path, monkeypatch):
     rec = dash.records_data(daily, now)
     assert rec['month']['hottest_c'] == {'value': 11.5, 'date': '2026-11-21'} and rec['month']['rain_total_mm'] == 7.4 and rec['month']['rain_days'] == 1
     assert rec['all']['hottest_c']['value'] == 33.0 and rec['year']['days'] == 2 and rec['all']['coldest_c']['value'] == -1.0
+    faulty = daily + [{'date': '2022-07-02', 'temp_max_c': 54.5, 'temp_min_c': 0.0}]
+    assert dash.records_data(faulty, now)['all']['hottest_c']['value'] == 33.0
     alm = dash.almanac_data(now, 3)
     assert len(alm) == 3 and alm[0]['sunrise'] < alm[0]['sunset'] and alm[0]['dark_start'] and alm[0]['moon']
 

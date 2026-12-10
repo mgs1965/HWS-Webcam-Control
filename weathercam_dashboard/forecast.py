@@ -71,6 +71,8 @@ def site_content():
  out['latitude']=LATITUDE;out['longitude']=LONGITUDE
  return out
 
+# Readings outside these ranges are sensor faults (e.g. the stuck 54.5 C of July 2022), never records.
+PLAUSIBLE={'temp_max_c':(-30,45),'temp_min_c':(-30,45)}
 def records_data(daily,now):
  """Weather records for this month, this year and all stored days, from the daily rows."""
  scopes={'month':now.strftime('%Y-%m'),'year':now.strftime('%Y'),'all':''}
@@ -79,7 +81,8 @@ def records_data(daily,now):
  for scope,prefix in scopes.items():
   rows=[r for r in daily if str(r.get('date','')).startswith(prefix)];rec={'days':len(rows),'first':rows[0]['date'] if rows else None}
   for name,key,fn in picks:
-   vals=[(r[key],r['date']) for r in rows if num(r.get(key)) is not None]
+   lo,hi=PLAUSIBLE.get(key,(None,None))
+   vals=[(r[key],r['date']) for r in rows if num(r.get(key)) is not None and (lo is None or lo<=num(r[key])<=hi)]
    if vals:
     best=fn(vals,key=lambda x:x[0]);rec[name]={'value':best[0],'date':best[1]}
   rain=[num(r.get('rain_mm')) for r in rows if num(r.get('rain_mm')) is not None]

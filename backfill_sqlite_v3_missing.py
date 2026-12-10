@@ -2,7 +2,7 @@
 """Regularly back-fill missing minute observations from Meteobridge.
 
 For every sensor on every station known to the recovery catalogue, find the
-UTC hours in the last LOOKBACK_DAYS that have fewer than 60 canonical minute
+UTC hours in the last LOOKBACK_DAYS (--lookback-days) that have fewer than 60 canonical minute
 observations, fetch only those hours from the Meteobridge minute history and
 insert the minutes that are absent.
 
@@ -31,6 +31,7 @@ from pathlib import Path
 import recover_live_meteobridge_minutes_v2 as mb
 
 LOOKBACK_DAYS = 30
+MAX_LOOKBACK_DAYS = 120
 SAFE_LAG_SECONDS = 3 * 3600
 # Per-station temperature sensors, fetched first: if Meteobridge has no data for
 # one of them in an hour, the station was offline and its other sensors are skipped.
@@ -39,6 +40,9 @@ CORE_SENSORS = {"th0temp", "th1!0temp", "th2!0temp"}
 # Skipped unless named explicitly with --only.
 EVENT_SPARSE_SENSORS = {"lgt2!0dist", "lgt2!0energy", "lgt2!0total"}
 RETRY_AFTER_SECONDS = 3 * 86400
+# Hours where Meteobridge supplied nothing new are almost certainly gaps in its own
+# record, so they are retried far less often than hours that partly filled.
+NO_DATA_RETRY_SECONDS = 14 * 86400
 DEFAULT_BUDGET = 400
 MAX_CONSECUTIVE_ERRORS = 5
 PROGRESS_EVERY = 25
@@ -111,7 +115,8 @@ CREATE TABLE IF NOT EXISTS hws_backfill_hour_attempt (
 """
 
 
-def find_incomplete_hours(db, sensor_id, start, end, now, retry_after):
+def find_incomplete_hours(db, sensor_id, start, end, now, retry_after,
+                          no_data_retry=NO_DATA_RETRY_SECONDS):
     """Return (hour start, rows present) for hours in [start, end) with <60
     observations, oldest first, excluding hours attempted recently."""
     first_hour = (start // 3600) * 3600
@@ -127,12 +132,13 @@ def find_incomplete_hours(db, sensor_id, start, end, now, retry_after):
         )
     )
     recent = {
-        row[0]
-        for row in db.execute(
-            "SELECT hour_utc FROM hws_backfill_hour_attempt "
-            "WHERE sensor_id=? AND attempted_at>?",
-            (sensor_id, now - retry_after),
+        hour_utc
+        for hour_utc, attempted_at, inserted in db.execute(
+            "SELECT hour_utc, attempted_at, rows_inserted FROM hws_backfill_hour_attempt "
+            "WHERE sensor_id=?",
+            (sensor_id,),
         )
+        if attempted_at > now - (retry_after if inserted else no_data_retry)
     }
     hours = []
     hour = first_hour
@@ -180,10 +186,11 @@ def backfill_hour(db, sensor_id, rows, hour, batch_id, lo=-1e300, hi=1e300, flag
     return inserted, conflicts, days
 
 
-def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, clock=None):
+def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, clock=None,
+        lookback_days=LOOKBACK_DAYS):
     # Attempts are stamped with the real time of each request (clock), so long runs can be monitored live.
     clock = clock or (lambda: now)
-    start = now - LOOKBACK_DAYS * 86400
+    start = now - lookback_days * 86400
     end = ((now - SAFE_LAG_SECONDS) // 3600) * 3600
 
     source = db.execute(
@@ -340,7 +347,23 @@ def probe(db, fetch, code, hour):
     }
 
 
-def write_status(path, totals, failures, budget, now):
+def coverage_summary(db, today):
+    """Average daily completeness over the last 7 and 30 finished UTC days."""
+    def window(days):
+        row = db.execute(
+            "SELECT AVG(completeness_pct), SUM(completeness_pct<90), COUNT(*) FROM ("
+            "SELECT completeness_pct FROM daily_summary WHERE day<? ORDER BY day DESC LIMIT ?)",
+            (today, days)).fetchone()
+        return None if not row[2] else (round(row[0], 1), int(row[1]))
+    week, month = window(7), window(30)
+    return {
+        "coverage_7d_pct": week and week[0],
+        "coverage_30d_pct": month and month[0],
+        "low_days_30d": month and month[1],
+    }
+
+
+def write_status(path, totals, failures, budget, now, coverage=None):
     """Write the last run's outcome for the QC and health pages (atomic, best effort)."""
     doc = {
         "updated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -353,6 +376,7 @@ def write_status(path, totals, failures, budget, now):
         "finaliser_failures": failures,
         "days_refinalised": len(totals.get("days", [])),
     }
+    doc.update(coverage or {})
     try:
         tmp = Path(str(path) + ".tmp")
         tmp.write_text(json.dumps(doc, separators=(",", ":")))
@@ -385,6 +409,8 @@ def main():
                    help="maximum Meteobridge requests per run")
     p.add_argument("--delay", type=float, default=1.0)
     p.add_argument("--only", action="append", help="limit to sensor code(s)")
+    p.add_argument("--lookback-days", type=int, default=LOOKBACK_DAYS,
+                   help=f"how many days back to look for gaps (1-{MAX_LOOKBACK_DAYS})")
     p.add_argument("--no-finalise", action="store_true",
                    help="do not re-finalise daily/monthly summaries for back-filled days")
     p.add_argument("--probe", nargs=2, metavar=("CODE", "HOUR"),
@@ -395,6 +421,9 @@ def main():
     a = p.parse_args()
     if not 1 <= a.budget <= 2000 or not 1 <= a.delay <= 60:
         raise SystemExit("budget must be 1-2000 and delay 1-60 seconds")
+
+    if not 1 <= a.lookback_days <= MAX_LOOKBACK_DAYS:
+        raise SystemExit(f"lookback-days must be 1-{MAX_LOOKBACK_DAYS}")
 
     lock_fd = os.open(a.lock, os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -424,7 +453,10 @@ def main():
         return 0
 
     totals = run(db, fetch, time.sleep, int(time.time()), a.budget, a.delay,
-                 a.commit, set(a.only) if a.only else None, clock=time.time)
+                 a.commit, set(a.only) if a.only else None, clock=time.time,
+                 lookback_days=a.lookback_days)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    coverage = coverage_summary(db, today) if a.commit else None
     db.close()
 
     failures = 0
@@ -434,14 +466,13 @@ def main():
                                       here / "meteobridge" / "tools" / "finalise_daily_summary.py",
                                       Path("/mnt/weathercam/weather/finalise_daily_summary.py"))
                           if c.exists()), here / "finalise_daily_summary.py")
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         failures = finalise_days(
             totals["days"], today,
             lambda day: subprocess.run(
                 [sys.executable, str(finaliser), "--db", a.db, "--date", day],
                 timeout=600).returncode)
     if a.commit and Path(a.status_file).parent.is_dir():
-        write_status(a.status_file, totals, failures, a.budget, time.time())
+        write_status(a.status_file, totals, failures, a.budget, time.time(), coverage)
     return 1 if totals["errors"] or totals["skipped_sensors"] or failures else 0
 
 

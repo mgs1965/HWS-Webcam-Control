@@ -148,6 +148,31 @@ class BackfillTests(unittest.TestCase):
             bf.PROGRESS_EVERY = 25
         self.assertEqual([l for l in lines if l.startswith("PROGRESS")][0][:21], "PROGRESS requests=1/2")
 
+    def test_no_data_hours_wait_longer_than_partly_filled_hours(self):
+        self.db.execute(bf.ATTEMPT_DDL)
+        self.db.execute("INSERT INTO hws_backfill_hour_attempt VALUES(10,?,?,0)", (HOUR, NOW - 5 * 86400))
+        self.db.execute("INSERT INTO hws_backfill_hour_attempt VALUES(10,?,?,7)", (HOUR - 3600, NOW - 5 * 86400))
+        hours = {h for h, _ in bf.find_incomplete_hours(
+            self.db, 10, HOUR - 3600, HOUR + 3600, NOW, bf.RETRY_AFTER_SECONDS)}
+        self.assertNotIn(HOUR, hours)  # nothing inserted 5 days ago: wait 14 days
+        self.assertIn(HOUR - 3600, hours)  # partly filled: retry after 3 days
+
+    def test_lookback_days_extends_the_window(self):
+        old = bf.run(self.db, lambda s, h: "", lambda s: None, NOW, 1000, 1, False,
+                     only={"th0temp"}, log=lambda *_: None)
+        longer = bf.run(self.db, lambda s, h: "", lambda s: None, NOW, 1000, 1, False,
+                        only={"th0temp"}, log=lambda *_: None, lookback_days=60)
+        self.assertGreater(longer["hours_needed"], old["hours_needed"])
+
+    def test_coverage_summary_averages_finished_days(self):
+        self.db.execute(
+            "CREATE TABLE daily_summary(day TEXT, completeness_pct REAL)")
+        self.db.executemany("INSERT INTO daily_summary VALUES(?,?)",
+                            [("2026-01-01", 100.0), ("2026-01-02", 80.0), ("2026-01-03", 10.0)])
+        cov = bf.coverage_summary(self.db, "2026-01-03")
+        self.assertEqual(cov["coverage_7d_pct"], 90.0)
+        self.assertEqual(cov["low_days_30d"], 1)
+
     def test_budget_counts_requests_not_skipped_offline_hours(self):
         def fetch(sensor, hour):
             self.calls.append((sensor, hour))

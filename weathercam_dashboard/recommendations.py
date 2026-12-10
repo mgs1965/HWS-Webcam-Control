@@ -3,6 +3,10 @@ def recommended_checks(metrics,timelapse,scene=None,station=None):
  checks=[]
  if station and station.get('stale'):
   checks.append({'issue':'Weather station data','action':station.get('message') or 'Check the weather-station service and the Meteobridge.'})
+ backfill=weather_backfill_status() or {}
+ cov=backfill.get('coverage_7d_pct')
+ if isinstance(cov,(int,float)) and cov<95:
+  checks.append({'issue':'Weather data coverage','action':f'Only {cov:.1f}% of weather minutes were recorded over the last 7 days; check the sensor radio link and the Meteobridge.'})
  if metrics['capture_state'] in ('WARNING','CRITICAL','UNKNOWN'):
   checks.append({'issue':'Capture stream','action':'Check the camera service and the timestamp of the latest capture.'})
  if metrics['ftp_health'] in ('OUTAGE','DEGRADED','RECOVERING'):

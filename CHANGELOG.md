@@ -1,3 +1,6 @@
+#### V2026.12.10.13
+- Back-fill --lookback-days option, longer retry for hours Meteobridge cannot supply, weather coverage in status and health checks
+
 #### V2026.12.10.12
 - Fix finaliser wiping daily rain on re-finalise; back-fill progress logging and real attempt stamps; static pages and data feeds
 

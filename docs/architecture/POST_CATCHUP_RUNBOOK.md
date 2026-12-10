@@ -16,3 +16,9 @@ The catch-up (`backfill_sqlite_v3_missing.py --commit --budget 2000`) runs in a 
 8. **After a few days of normal running.** Free about 59 GB with `ops/pi_cleanup_data.sh --purge` (deletes `_retired-20261210`).
 
 Parked: back up `WDExtract/` (about 32 GB) to the NAS; decide whether sun-heated peaks (2025-04-30, September 2023) count as bad data.
+
+## Longer look-back (V.13 or later)
+
+The back-fill looks at the last 30 days by default. To fill an older gap (up to 120 days) once, add `--lookback-days N` to the manual command, for example `--lookback-days 45 --budget 2000`. Meteobridge returns "no data" for minutes it never recorded (mostly daytime sensor dropouts), so those gaps cannot be recovered. Hours where a run inserted nothing are not retried for 14 days.
+
+The status file also records `coverage_7d_pct`, `coverage_30d_pct` and `low_days_30d`; the health page raises a "Weather data coverage" check when the 7-day figure is below 95%.

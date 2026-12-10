@@ -8,3 +8,14 @@ hour's timestamped `rain1!1total` archive records, leaving missing minutes and
 nonzero increments immediately after missing records unwritten. The ordinary
 collector still treats rolling `sum1` as diagnostic only. This does not backfill
 earlier hours missed while the timer was off.
+
+`sqlite-weather-backfill.timer` runs `backfill_sqlite_v3_missing.py` every six
+hours. It finds UTC hours in the last 30 days with fewer than 60 canonical
+minutes for all 46 sensors the live collector writes (Davis 15, Wittboy 16, Tempest 15; the four rain-total counters are excluded as the collector disables them), fetches only those
+hours from Meteobridge and inserts absent minutes (never updating existing
+rows; differing values are counted as conflicts). It skips the newest three
+hours, caps each run at 400 requests, and does not retry an attempted hour for
+three days. Dry run (no requests, no writes):
+`python3 backfill_sqlite_v3_missing.py --db <db>`. Needs
+`source_system` METEOBRIDGE_LIVE_RECOVERY; creates `hws_backfill_hour_attempt`.
+Daily/monthly summaries for back-filled days are not rebuilt by this job.

@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Regularly back-fill missing minute observations from Meteobridge.
+
+For every sensor on every station known to the recovery catalogue, find the
+UTC hours in the last LOOKBACK_DAYS that have fewer than 60 canonical minute
+observations, fetch only those hours from the Meteobridge minute history and
+insert the minutes that are absent.
+
+Safety rules (deliberately simple):
+  * Existing observations are never updated or deleted. Values that differ
+    from Meteobridge are counted as conflicts and left alone.
+  * Invalid-source sentinels are never inserted.
+  * The most recent SAFE_LAG_SECONDS are skipped so the live collector can
+    finalise them first.
+  * Request budget per run and paced requests; hours that were tried but
+    stayed incomplete are not retried for RETRY_AFTER_SECONDS.
+  * Default is a dry run; --commit is required to write.
+"""
+
+import argparse
+import fcntl
+import os
+import sqlite3
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import recover_live_meteobridge_minutes_v2 as mb
+
+LOOKBACK_DAYS = 30
+SAFE_LAG_SECONDS = 3 * 3600
+RETRY_AFTER_SECONDS = 3 * 86400
+DEFAULT_BUDGET = 400
+MAX_CONSECUTIVE_ERRORS = 5
+DEFAULT_LOCK = Path("/mnt/weathercam/meteobridge-analysis/sqlite-v3-backfill.lock")
+SOURCE_CODE = "METEOBRIDGE_LIVE_RECOVERY"
+
+FLAG_ENERGY = 2097152
+FLAG_DISTANCE = 4194304
+S = 0.001
+WIND = S * mb.MPH_PER_MS
+
+# Sensors the live collector writes that the v2 recovery catalogue lacks.
+# Scales follow Meteobridge's thousandths convention and are unverified for
+# the lightning sensors; the plausibility ranges below reject wrong scales.
+EXTRA_SENSORS = [
+    ("wind0wind", 0, "wind0wind", WIND),
+    ("wind0avgwind", 0, "wind0avgwind", WIND),
+    ("wind0dir", 0, "wind0dir", S),
+    ("rain1!1rate", 1, "rain1!1rate", S),
+    ("lgt1!0dist", 1, "lgt1!0dist", S),
+    ("lgt1!0energy", 1, "lgt1!0energy", S),
+    ("lgt1!0total", 1, "lgt1!0total", S),
+    ("lgt2!0dist", 2, "lgt2!0dist", S),
+    ("lgt2!0energy", 2, "lgt2!0energy", S),
+    ("lgt2!0total", 2, "lgt2!0total", S),
+]
+
+EXPLICIT_RANGES = {
+    "th10hum": (0, 200),
+    "lgt1!0dist": (0, 40), "lgt2!0dist": (0, 100),
+    "lgt1!0energy": (0, 1e12), "lgt2!0energy": (0, 1e12),
+    "lgt1!0total": (0, 100000), "lgt2!0total": (0, 100000),
+}
+SUFFIX_RANGES = [
+    ("seapress", (800, 1150)), ("press", (800, 1150)),
+    ("avgwind", (0, 250)), ("wind", (0, 250)), ("dir", (0, 360)),
+    ("rate", (0, 500)), ("rad", (0, 1800)), ("index", (0, 20)),
+    ("hum", (0, 100)), ("temp", (-60, 60)),
+]
+EXTRA_FLAGS = {
+    "lgt2!0dist": FLAG_DISTANCE,
+    "lgt1!0energy": FLAG_ENERGY, "lgt2!0energy": FLAG_ENERGY,
+}
+
+
+def plausible_range(code):
+    if code in EXPLICIT_RANGES:
+        return EXPLICIT_RANGES[code]
+    for suffix, bounds in SUFFIX_RANGES:
+        if code.endswith(suffix):
+            return bounds
+    raise KeyError(code)
+
+
+# (history sensor, station, code, scale, lo, hi, quality flags)
+CATALOGUE = [
+    (src, st, code, scale, *plausible_range(code), EXTRA_FLAGS.get(code, 0))
+    for src, st, code, scale in mb.SENSORS + EXTRA_SENSORS
+]
+
+ATTEMPT_DDL = """
+CREATE TABLE IF NOT EXISTS hws_backfill_hour_attempt (
+    sensor_id INTEGER NOT NULL,
+    hour_utc INTEGER NOT NULL,
+    attempted_at INTEGER NOT NULL,
+    rows_inserted INTEGER NOT NULL,
+    PRIMARY KEY (sensor_id, hour_utc)
+)
+"""
+
+
+def find_incomplete_hours(db, sensor_id, start, end, now, retry_after):
+    """Return hour starts in [start, end) with <60 observations, oldest first,
+    excluding hours attempted recently."""
+    first_hour = (start // 3600) * 3600
+    counts = dict(
+        db.execute(
+            """
+            SELECT (timestamp_utc / 3600) * 3600, COUNT(*)
+            FROM sensor_observation
+            WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<?
+            GROUP BY 1
+            """,
+            (sensor_id, first_hour, end),
+        )
+    )
+    recent = {
+        row[0]
+        for row in db.execute(
+            "SELECT hour_utc FROM hws_backfill_hour_attempt "
+            "WHERE sensor_id=? AND attempted_at>?",
+            (sensor_id, now - retry_after),
+        )
+    }
+    hours = []
+    hour = first_hour
+    while hour + 3600 <= end:
+        if counts.get(hour, 0) < 60 and hour not in recent:
+            hours.append(hour)
+        hour += 3600
+    return hours
+
+
+def backfill_hour(db, sensor_id, rows, hour, batch_id, lo=-1e300, hi=1e300, flags=0):
+    """Insert absent minutes of one hour; return (inserted, conflicts)."""
+    inserted = conflicts = 0
+    for row in rows:
+        ts = row["ts"]
+        if not hour <= ts < hour + 3600 or row["sentinel"]:
+            continue
+        if any(v is not None and not lo <= v <= hi
+               for v in (row["value"], row["min_value"], row["max_value"])):
+            continue
+        existing = db.execute(
+            "SELECT value FROM sensor_observation "
+            "WHERE timestamp_utc=? AND sensor_id=?",
+            (ts, sensor_id),
+        ).fetchone()
+        if existing is not None:
+            if mb.compare(existing, row) == "conflict":
+                conflicts += 1
+            continue
+        cur = db.execute(
+            """
+            INSERT OR IGNORE INTO sensor_observation(
+                timestamp_utc, sensor_id, value, min_value, max_value,
+                min_timestamp_utc, max_timestamp_utc,
+                source_resolution_minutes, import_batch_id, quality_flags)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
+            """,
+            (ts, sensor_id, row["value"], row["min_value"], row["max_value"],
+             None, None, 1, batch_id, row["quality_flags"] | flags),
+        )
+        inserted += cur.rowcount
+    return inserted, conflicts
+
+
+def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
+    start = now - LOOKBACK_DAYS * 86400
+    end = ((now - SAFE_LAG_SECONDS) // 3600) * 3600
+
+    source = db.execute(
+        "SELECT id FROM source_system WHERE code=?", (SOURCE_CODE,)
+    ).fetchone()
+    if not source:
+        raise RuntimeError(f"source_system {SOURCE_CODE} missing")
+    sensor_ids = {
+        (st, code): sid
+        for sid, st, code in db.execute("SELECT id,station_id,code FROM sensor")
+    }
+
+    work = []
+    skipped = []
+    for source_sensor, station, code, scale, lo, hi, flags in CATALOGUE:
+        if only and code not in only:
+            continue
+        sid = sensor_ids.get((station, code))
+        if sid is None:
+            skipped.append((station, code))
+            continue
+        for hour in find_incomplete_hours(db, sid, start, end, now, RETRY_AFTER_SECONDS):
+            work.append((hour, station, code, source_sensor, scale, sid, lo, hi, flags))
+    work.sort()
+
+    totals = {"hours_needed": len(work), "requests": 0, "inserted": 0,
+              "conflicts": 0, "errors": 0, "skipped_sensors": len(skipped)}
+    for station, code in skipped:
+        log(f"WARNING: destination sensor missing station={station} code={code}")
+    log(f"Incomplete sensor-hours: {len(work)}; budget {budget}")
+
+    if not commit:
+        log("DRY RUN: no requests made, no changes written.")
+        return totals
+
+    batch_id = None
+    consecutive = 0
+    try:
+        for hour, station, code, source_sensor, scale, sid, lo, hi, flags in work[:budget]:
+            if consecutive >= MAX_CONSECUTIVE_ERRORS:
+                log("Stopping: too many consecutive Meteobridge errors.")
+                break
+            totals["requests"] += 1
+            try:
+                text = fetch(source_sensor, hour)
+                rows = mb.parse_minutes(text, source_sensor, scale)
+            except Exception as exc:
+                totals["errors"] += 1
+                consecutive += 1
+                log(f"ERROR station={station} {code} {mb.iso(hour)}: {exc}")
+                sleep(delay)
+                continue
+            consecutive = 0
+            if batch_id is None:
+                batch_id = db.execute(
+                    """
+                    INSERT INTO import_batch(source_system_id, source_path,
+                        selection_start, selection_end, started_at, rows_read,
+                        rows_inserted, rows_updated, rows_rejected, status, message)
+                    VALUES(?,?,?,?,?,0,0,0,0,'running',?)
+                    """,
+                    (source[0], "meteobridge:database-ui:minute",
+                     mb.iso(start), mb.iso(end),
+                     datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                     "Automatic Meteobridge gap backfill"),
+                ).lastrowid
+            inserted, conflicts = backfill_hour(db, sid, rows, hour, batch_id, lo, hi, flags)
+            db.execute(
+                "INSERT OR REPLACE INTO hws_backfill_hour_attempt VALUES(?,?,?,?)",
+                (sid, hour, now, inserted),
+            )
+            db.commit()
+            totals["inserted"] += inserted
+            totals["conflicts"] += conflicts
+            sleep(delay)
+    finally:
+        if batch_id is not None:
+            db.execute(
+                "UPDATE import_batch SET completed_at=?, rows_inserted=?, rows_rejected=?, "
+                "status='completed', message=? WHERE id=?",
+                (datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                 totals["inserted"], totals["conflicts"],
+                 f"Automatic Meteobridge gap backfill; requests={totals['requests']}; "
+                 f"errors={totals['errors']}; conflicts={totals['conflicts']}",
+                 batch_id),
+            )
+            db.commit()
+    log("TOTAL " + " ".join(f"{k}={v}" for k, v in totals.items()))
+    return totals
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--db", required=True)
+    p.add_argument("--commit", action="store_true", help="write; default is dry run")
+    p.add_argument("--budget", type=int, default=DEFAULT_BUDGET,
+                   help="maximum Meteobridge requests per run")
+    p.add_argument("--delay", type=float, default=1.0)
+    p.add_argument("--only", action="append", help="limit to sensor code(s)")
+    p.add_argument("--lock", default=str(DEFAULT_LOCK))
+    a = p.parse_args()
+    if not 1 <= a.budget <= 2000 or not 1 <= a.delay <= 60:
+        raise SystemExit("budget must be 1-2000 and delay 1-60 seconds")
+
+    lock_fd = os.open(a.lock, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("Backfill already running")
+
+    db = sqlite3.connect(a.db, timeout=60)
+    db.execute("PRAGMA busy_timeout=60000")
+    exists = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='hws_backfill_hour_attempt'"
+    ).fetchone()
+    if a.commit:
+        db.execute(ATTEMPT_DDL)
+    elif not exists:
+        # Dry run must not alter the database schema.
+        db.execute(ATTEMPT_DDL.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
+    url, authorization = mb.credentials() if a.commit else (None, None)
+
+    def fetch(sensor, hour):
+        return mb.fetch_hour(url, authorization, sensor, hour)
+
+    totals = run(db, fetch, time.sleep, int(time.time()), a.budget, a.delay,
+                 a.commit, set(a.only) if a.only else None)
+    db.close()
+    return 1 if totals["errors"] or totals["skipped_sensors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

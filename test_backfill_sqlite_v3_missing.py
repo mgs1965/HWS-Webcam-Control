@@ -1,0 +1,110 @@
+import sqlite3
+import unittest
+
+import backfill_sqlite_v3_missing as bf
+
+NOW = 1_800_000_000 - (1_800_000_000 % 3600) + 600
+HOUR = ((NOW - bf.SAFE_LAG_SECONDS) // 3600) * 3600 - 3600  # last eligible hour
+SENSOR = ("th0temp", 0, "th0temp", 0.001)
+
+
+def page(sensor, hour, minutes, raw=15000, invalid=()):
+    out = []
+    for m in minutes:
+        r = -999999 if m in invalid else raw
+        out.append(f"edit('{sensor}','00:{m:02d}',{hour + m * 60},'x',1,'val',{r},{r},{r},7)")
+    return "\n".join(out)
+
+
+class BackfillTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.executescript(
+            """
+            CREATE TABLE source_system(id INTEGER PRIMARY KEY, code TEXT);
+            CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT);
+            CREATE TABLE import_batch(id INTEGER PRIMARY KEY, source_system_id, source_path,
+              source_sha256, selection_start, selection_end, started_at, completed_at,
+              rows_read, rows_inserted, rows_updated, rows_rejected, status, message,
+              last_timestamp_utc);
+            CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value, min_value,
+              max_value, min_timestamp_utc, max_timestamp_utc, source_resolution_minutes,
+              import_batch_id, quality_flags, PRIMARY KEY(timestamp_utc, sensor_id));
+            INSERT INTO source_system VALUES(1,'METEOBRIDGE_LIVE_RECOVERY');
+            INSERT INTO sensor VALUES(10,0,'th0temp');
+            """
+        )
+        self.db.execute(bf.ATTEMPT_DDL)
+        self.calls = []
+
+    def run_bf(self, pages, commit=True, now=NOW):
+        def fetch(sensor, hour):
+            self.calls.append((sensor, hour))
+            return pages(hour)
+        return bf.run(self.db, fetch, lambda s: None, now, 1000, 1, commit,
+                      only={"th0temp"}, log=lambda *_: None)
+
+    def count(self):
+        return self.db.execute("SELECT COUNT(*) FROM sensor_observation").fetchone()[0]
+
+    def test_inserts_only_missing_minutes_and_never_overwrites(self):
+        self.db.execute("INSERT INTO sensor_observation VALUES(?,10,99.0,99,99,NULL,NULL,1,NULL,0)", (HOUR,))
+        t = self.run_bf(lambda h: page("th0temp", h, range(60)) if h == HOUR else "")
+        self.assertEqual(t["inserted"], 59)
+        self.assertEqual(t["conflicts"], 1)
+        value = self.db.execute("SELECT value FROM sensor_observation WHERE timestamp_utc=?", (HOUR,)).fetchone()[0]
+        self.assertEqual(value, 99.0)
+        self.assertEqual(self.count(), 60)
+
+    def test_sentinels_not_inserted_and_hour_not_retried_soon(self):
+        pages = lambda h: page("th0temp", h, range(60), invalid=(5,)) if h == HOUR else ""
+        t = self.run_bf(pages)
+        self.assertEqual(t["inserted"], 59)
+        self.calls.clear()
+        self.run_bf(pages, now=NOW + 3600)
+        self.assertNotIn(("th0temp", HOUR), self.calls)
+        self.calls.clear()
+        self.run_bf(pages, now=NOW + bf.RETRY_AFTER_SECONDS + 3600)
+        self.assertIn(("th0temp", HOUR), self.calls)
+
+    def test_recent_hours_skipped_and_dry_run_makes_no_requests(self):
+        t = self.run_bf(lambda h: "", commit=False)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(t["requests"], 0)
+        self.assertGreater(t["hours_needed"], 0)
+        self.run_bf(lambda h: "")
+        newest = max(h for _, h in self.calls)
+        self.assertLessEqual(newest + 3600, NOW - bf.SAFE_LAG_SECONDS)
+
+    def test_stops_after_consecutive_errors(self):
+        def boom(h):
+            raise OSError("down")
+        t = self.run_bf(boom)
+        self.assertEqual(t["errors"], bf.MAX_CONSECUTIVE_ERRORS)
+
+    def test_complete_hours_not_requested(self):
+        for m in range(60):
+            self.db.execute("INSERT INTO sensor_observation VALUES(?,10,1,1,1,NULL,NULL,1,NULL,0)", (HOUR + m * 60,))
+        self.run_bf(lambda h: "")
+        self.assertNotIn(("th0temp", HOUR), self.calls)
+
+    def test_out_of_range_values_rejected(self):
+        t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")
+        self.assertEqual(t["inserted"], 0)
+
+    def test_catalogue_matches_collector_written_sensors(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "collector", "meteobridge/tools/weather_collector_v3_3.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        written = {(m[0], m[1]) for m in mod.M if m[1] not in mod.RAIN_TOTAL_CODES}
+        self.assertEqual({(c[1], c[2]) for c in bf.CATALOGUE}, written)
+        for c in bf.CATALOGUE:
+            m = next(m for m in mod.M if (m[0], m[1]) == (c[1], c[2]))
+            self.assertEqual((c[4], c[5]), (m[4], m[5]), c[2])
+            self.assertEqual(c[6], m[6], c[2])
+
+
+if __name__ == "__main__":
+    unittest.main()

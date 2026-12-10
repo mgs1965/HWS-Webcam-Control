@@ -7,7 +7,7 @@
 <div class="s-grid" id="charts"></div>
 <script type="application/json" id="data">__DATA__</script>
 <script>
-const {D,$,has,el,tile}=HWS.page();
+const {D,$,has,el,tile}=HWS.page();(async()=>{if(!(D.daily||[]).length&&location.protocol!=='file:'){try{D.daily=await(await fetch('weather_daily_series.json?ts='+Date.now(),{cache:'no-store'})).json()}catch(e){}}
 const F=(v,d,u,delta)=>HWS.fmt(v,d,u,delta),rows=(D.daily||[]).filter(r=>r.date),COL=['#ffd166','#4ea9ff'];
 const periods=[...new Set(rows.flatMap(r=>[r.date.slice(0,4),r.date.slice(0,7)]))].sort().reverse();
 for(const id of['a','b'])for(const p of periods){const o=el('option','',p.length===4?p+' (whole year)':p,$(id));o.value=p}
@@ -26,4 +26,4 @@ function draw(){const P=[$('a').value,$('b').value],S=P.map(pick);
  add('Hottest',d=>{const v=d.filter(r=>has(r.temp_max_c)).map(r=>+r.temp_max_c);return v.length?F(Math.max(...v),1,'°C'):'–'});add('Coldest',d=>{const v=d.filter(r=>has(r.temp_min_c)).map(r=>+r.temp_min_c);return v.length?F(Math.min(...v),1,'°C'):'–'});
  add('Total rain',d=>F(d.reduce((s,r)=>s+(has(r.rain_mm)?+r.rain_mm:0),0),1,' mm'));add('Rain days (0.2 mm+)',d=>d.filter(r=>has(r.rain_mm)&&r.rain_mm>=0.2).length)}
 $('a').onchange=$('b').onchange=draw;draw();
-</script></div></body></html>
+})();</script></div></body></html>

@@ -11,8 +11,11 @@ the JSON feeds the publisher already writes.
 from __future__ import annotations
 
 import argparse
+import ast
+import datetime as dt
 import functools
 import http.server
+import json
 import re
 import shutil
 import sys
@@ -26,7 +29,7 @@ HEAD = (
     '<link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
 )
 # Pages whose data comes entirely from feeds fetched in the browser.
-PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile"}
+PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile", "compare.html": "Compare", "records.html": "Records"}
 FEEDS = (
     "weather-live.json",
     "weather_rainfall_daily.json",
@@ -35,6 +38,55 @@ FEEDS = (
     "weather_stations_compare.json",
     "dashboard_forecast.json",
 )
+
+
+def _dashboard_records():
+    """Pull records_data and LEGACY_RECORDS out of the dashboard include files.
+
+    Those files are exec'd into dashboard.py's namespace and are not importable, so
+    only the two definitions needed here are extracted and evaluated.
+    """
+    pkg = ROOT / "weathercam_dashboard"
+    ns: dict = {"num": _num}
+    for filename, names in (("forecast.py", {"records_data"}), ("extras.py", {"LEGACY_RECORDS"})):
+        tree = ast.parse((pkg / filename).read_text())
+        keep = [
+            n for n in tree.body
+            if (isinstance(n, ast.FunctionDef) and n.name in names)
+            or (isinstance(n, ast.Assign) and any(getattr(x, "id", None) in names for x in n.targets))
+        ]
+        exec(compile(ast.Module(keep, []), filename, "exec"), ns)
+    return ns["LEGACY_RECORDS"], ns["records_data"]
+
+
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v else None
+
+
+def derive_feeds(feeds: Path, out: Path) -> None:
+    """Write the feeds compare/records need from weather_daily_history.json.
+
+    In production the publisher would write these two files itself.
+    """
+    source = feeds / "weather_daily_history.json"
+    if not source.exists():
+        print(f"warning: {source.name} not found; compare and records will be empty", file=sys.stderr)
+        return
+    LEGACY_RECORDS, records_data = _dashboard_records()
+
+    history = json.loads(source.read_text())
+    daily = [{"date": d, **v} for d, v in sorted(history.get("days", {}).items())]
+    now = dt.datetime.now(dt.timezone.utc)
+    (out / "weather_daily_series.json").write_text(json.dumps(daily))
+    (out / "weather_records.json").write_text(json.dumps({
+        "legacy": LEGACY_RECORDS,
+        "records": records_data(daily, now),
+        "year_records": history.get("year_records"),
+    }))
 
 
 def render(name: str, title: str, nav: str) -> str:
@@ -61,6 +113,7 @@ def build(out: Path, feeds: Path | None) -> None:
                 shutil.copyfile(feeds / feed, out / feed)
             else:
                 print(f"warning: feed {feed} not found in {feeds}", file=sys.stderr)
+        derive_feeds(feeds, out)
 
 
 def main() -> None:

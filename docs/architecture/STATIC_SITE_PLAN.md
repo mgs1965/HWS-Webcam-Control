@@ -7,7 +7,7 @@ Goal: replace the 5-minute full-site build in `weathercam_dashboard/dashboard.py
 - `sqlite-weather-publisher` (every 60 s) already writes the feeds below to `/mnt/weathercam/logs/`.
 - `weathercam-dashboard` (every 5 min) renders ~25 templates, injecting a JSON blob at `__DATA__` and the menu at `__NAV__`, then FTP-uploads the result.
 - Only 4 feeds are fetched by pages today (`weather-live.json`, `weather_rainfall_daily/minute.json`, `weather_stations_compare.json`). Every other page depends on its `__DATA__` blob.
-- **Proven:** `rainfall.html` and `mobile.html` render completely (tiles, charts, year table, wettest days) from feeds alone. Build it with `tools/static_preview.py --feeds <dir> --serve`.
+- **Proven:** `rainfall.html`, `mobile.html`, `compare.html` and `records.html` render completely (tiles, charts, year table, wettest days) from feeds alone. Build it with `tools/static_preview.py --feeds <dir> --serve`.
 
 ## Feeds (publisher, 60 s unless noted)
 
@@ -28,7 +28,9 @@ Goal: replace the 5-minute full-site build in `weathercam_dashboard/dashboard.py
 2. **mobile** – done in prototype. It already polls `weather-live.json`; the template now fetches `dashboard_forecast.json` (already written to the logs directory by the existing build) when no embedded forecast is present. Existing build behaviour is unchanged.
 
 **Out of scope:** `console.html` and `weather34.html` are a third-party deployment fed directly by Meteobridge. They must not be modified or migrated.
-3. **graphs, wind, records, compare** – need the history feeds; compare already fetches one.
+3. **compare, records** – done in prototype. Both fall back to a feed when no embedded data is present: `compare.html` reads `weather_daily_series.json` (daily rows as a list with `date`) and `records.html` reads `weather_records.json` (`legacy`, `records`, `year_records`). The preview tool derives both from `weather_daily_history.json`; in production the publisher must write them (records via the existing `records_data`).
+   **graphs, wind** – still to do. `graphs.html` fetches `weather_stations_compare.json` but also needs embedded `graphs` and `pi` series (the page builder's `graph_data`/`pi_graphs`), so it needs a graph-series feed. `wind.html` needs a `weather_wind_rose.json` feed (the `wind_rose_periods` output) plus `weather-live.json`; the rose is computed from the minute series and scene rows, which is not yet in any feed.
+   Data check: all-time hottest day shows 54.5 °C (2022-07-01), which looks wrong and should be inspected before records go live.
 4. **almanac, forecast, radar, webcam, news, reports, info pages** – need new small feeds (sun/moon is deterministic and can be computed client-side; news/reports from a single `site.json`).
 5. **health pages** – last, they read Pi and webcam state that has no feed yet.
 

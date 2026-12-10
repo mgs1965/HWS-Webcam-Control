@@ -1,3 +1,6 @@
+#### V2026.12.10.09
+- Back-fill finds the daily-summary finaliser in the release tree
+
 #### V2026.12.10.08
 - Back-fill fetches biggest gaps first and adds a read-only --probe diagnostic
 

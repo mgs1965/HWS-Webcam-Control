@@ -7,7 +7,7 @@ Goal: replace the 5-minute full-site build in `weathercam_dashboard/dashboard.py
 - `sqlite-weather-publisher` (every 60 s) already writes the feeds below to `/mnt/weathercam/logs/`.
 - `weathercam-dashboard` (every 5 min) renders ~25 templates, injecting a JSON blob at `__DATA__` and the menu at `__NAV__`, then FTP-uploads the result.
 - Only 4 feeds are fetched by pages today (`weather-live.json`, `weather_rainfall_daily/minute.json`, `weather_stations_compare.json`). Every other page depends on its `__DATA__` blob.
-- **Proven:** `rainfall.html` renders completely (tiles, charts, year table, wettest days) from feeds alone. Build it with `tools/static_preview.py --feeds <dir> --serve`.
+- **Proven:** `rainfall.html` and `mobile.html` render completely (tiles, charts, year table, wettest days) from feeds alone. Build it with `tools/static_preview.py --feeds <dir> --serve`.
 
 ## Feeds (publisher, 60 s unless noted)
 
@@ -25,7 +25,7 @@ Goal: replace the 5-minute full-site build in `weathercam_dashboard/dashboard.py
 ## Page order
 
 1. **rainfall** – done in prototype; deploy first.
-2. **mobile** – needs only `weather-live.json` and the minute/series feeds; add a small `weather_forecast.json` or call the forecast source from the browser.
+2. **mobile** – done in prototype. It already polls `weather-live.json`; the template now fetches `dashboard_forecast.json` (already written to the logs directory by the existing build) when no embedded forecast is present. Existing build behaviour is unchanged.
 
 **Out of scope:** `console.html` and `weather34.html` are a third-party deployment fed directly by Meteobridge. They must not be modified or migrated.
 3. **graphs, wind, records, compare** – need the history feeds; compare already fetches one.

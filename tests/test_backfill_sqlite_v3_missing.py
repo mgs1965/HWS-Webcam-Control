@@ -143,6 +143,16 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(t["hours_needed"], 0)
 
+    def test_event_sparse_lightning_skipped_unless_explicit(self):
+        self.db.execute("INSERT INTO sensor VALUES(13,2,'lgt2!0total')")
+        self.db.execute("INSERT INTO sensor_observation VALUES(1,13,0,0,0,NULL,NULL,1,NULL,0),(2,13,0,0,0,NULL,NULL,1,NULL,0)")
+        everything = bf.run(self.db, lambda s, h: "", lambda s: None, NOW, 1000, 1, False,
+                            log=lambda *_: None)
+        explicit = bf.run(self.db, lambda s, h: "", lambda s: None, NOW, 1000, 1, False,
+                          only={"lgt2!0total"}, log=lambda *_: None)
+        self.assertGreater(explicit["hours_needed"], 0)
+        self.assertEqual(everything["hours_needed"], self.run_only({"th0temp", "th0hum"}, lambda s, h: "")["hours_needed"])
+
     def test_out_of_range_values_rejected(self):
         t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")
         self.assertEqual(t["inserted"], 0)

@@ -34,6 +34,9 @@ SAFE_LAG_SECONDS = 3 * 3600
 # Per-station temperature sensors, fetched first: if Meteobridge has no data for
 # one of them in an hour, the station was offline and its other sensors are skipped.
 CORE_SENSORS = {"th0temp", "th1!0temp", "th2!0temp"}
+# Tempest lightning only logs a row when a strike occurs, so hours are never "complete".
+# Skipped unless named explicitly with --only.
+EVENT_SPARSE_SENSORS = {"lgt2!0dist", "lgt2!0energy", "lgt2!0total"}
 RETRY_AFTER_SECONDS = 3 * 86400
 DEFAULT_BUDGET = 400
 MAX_CONSECUTIVE_ERRORS = 5
@@ -193,6 +196,8 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print):
     inactive = []
     for source_sensor, station, code, scale, lo, hi, flags in CATALOGUE:
         if only and code not in only:
+            continue
+        if code in EVENT_SPARSE_SENSORS and not only:
             continue
         sid = sensor_ids.get((station, code))
         if sid is None:

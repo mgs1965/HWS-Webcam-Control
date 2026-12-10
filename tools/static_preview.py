@@ -26,13 +26,14 @@ HEAD = (
     '<link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
 )
 # Pages whose data comes entirely from feeds fetched in the browser.
-PAGES = {"rainfall.html": "Rainfall"}
+PAGES = {"rainfall.html": "Rainfall", "mobile.html": "Mobile"}
 FEEDS = (
     "weather-live.json",
     "weather_rainfall_daily.json",
     "weather_rainfall_minute.json",
     "weather_rainfall_today.json",
     "weather_stations_compare.json",
+    "dashboard_forecast.json",
 )
 
 

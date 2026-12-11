@@ -65,7 +65,7 @@ sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.service" /etc/systemd/
 sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.timer" /etc/systemd/system/weathercam-weather-qc.timer
 sudo install -m 0644 "$DEST/systemd/weathercam-backfill.service" /etc/systemd/system/weathercam-backfill.service
 sudo install -m 0644 "$DEST/systemd/weathercam-backfill.timer" /etc/systemd/system/weathercam-backfill.timer
-for unit in meteobridge-direct-v3.service meteobridge-wittboy-rain.service meteobridge-wittboy-rain.timer sqlite-weather-publisher.service sqlite-weather-publisher.timer; do
+for unit in meteobridge-direct-v3.service meteobridge-wittboy-rain.service meteobridge-wittboy-rain.timer hws-sensor-voltage.service hws-sensor-voltage.timer sqlite-weather-publisher.service sqlite-weather-publisher.timer; do
   sudo install -m 0644 "$DEST/systemd/pi-live/$unit" "/etc/systemd/system/$unit"
 done
 for unit in hws-sqlite-backup.service hws-sqlite-backup.timer; do
@@ -82,6 +82,7 @@ for script in weather_qc.py finalise_daily_summary.py; do
 done
 sudo install -m 0644 "$DEST/meteobridge/tools/sqlite_weather_json_publisher_v1_2.py" /mnt/weathercam/weather/dashboard.py
 sudo install -m 0644 "$DEST/meteobridge/tools/weather_collector_v3_3.py" /mnt/weathercam/weather/weather_collector.py
+sudo install -m 0644 "$DEST/meteobridge/tools/sensor_voltage_collector.py" /mnt/weathercam/weather/sensor_voltage_collector.py
 sudo install -m 0644 "$DEST/meteobridge/meteobridge-schema-v3.sql" /mnt/weathercam/weather/meteobridge-schema-v3.sql
 sudo rm -f "$BASE/current"
 sudo ln -s "$DEST" "$BASE/current"
@@ -129,7 +130,7 @@ fi
 # Weather pipeline: only when a weather database exists, so a fresh Pi is not started with nothing to write to.
 # enable --now does not restart a unit that is already running.
 if [ -f /mnt/weathercam/data/harpenden_weather.db ]; then
-  for unit in meteobridge-direct-v3.service meteobridge-wittboy-rain.timer sqlite-weather-publisher.timer hws-sqlite-backup.timer; do
+  for unit in meteobridge-direct-v3.service meteobridge-wittboy-rain.timer hws-sensor-voltage.timer sqlite-weather-publisher.timer hws-sqlite-backup.timer; do
     sudo systemctl enable --now "$unit" || echo "Could not enable $unit"
   done
 else

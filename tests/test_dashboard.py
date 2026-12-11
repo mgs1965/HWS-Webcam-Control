@@ -1037,3 +1037,26 @@ def test_sensor_battery_collection():
     c.executemany('INSERT INTO sensor_battery_health VALUES(?,?,?,?)', [(1000 + 60 * i, 'wind', int(i < 2), -70.0) for i in range(5)])
     data = pub.battery_data(c, 1300)
     assert data['units'][0]['unit'] == 'wind' and data['units'][0]['low_minutes_30d'] == 2 and data['units'][0]['low_battery'] is False
+
+
+def test_sensor_voltage_collector(monkeypatch):
+    import sqlite3
+    mod = load_source_module('volt_col', ROOT / 'meteobridge/tools/sensor_voltage_collector.py')
+    live = {'piezoRain': [{'id': '0x13', 'battery': '5', 'voltage': '3.12', 'ws90cap_volt': '2.5'}]}
+    sensors = [{'img': 'wh90', 'rssi': '-82'}]
+    monkeypatch.setattr(mod, 'get_json', lambda url, timeout=8: live if 'livedata' in url else sensors)
+    rows = mod.ecowitt_status('x')
+    assert rows == [{'unit': 'ecowitt', 'voltage_v': 3.12, 'aux_voltage_v': 2.5, 'rssi_dbm': -82.0, 'battery_level': 5}]
+    c = sqlite3.connect(':memory:')
+    db = ROOT / 'tmp_volt_test.db'
+    try:
+        assert mod.write(db, rows, 1000) == 1
+        pub = load_source_module('pub_volt', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+        conn = sqlite3.connect(db)
+        conn.execute('CREATE TABLE sensor_battery_health(timestamp_utc INTEGER NOT NULL,unit TEXT NOT NULL,low_battery INTEGER,signal_dbm REAL,PRIMARY KEY(timestamp_utc,unit))')
+        conn.execute("INSERT INTO sensor_battery_health VALUES(960,'ecowitt',0,NULL)")
+        item = pub.battery_data(conn, 1000)['units'][0]
+        assert item['voltage_v'] == 3.12 and item['signal_dbm'] == -82.0
+        conn.close()
+    finally:
+        db.unlink(missing_ok=True)

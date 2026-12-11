@@ -1,0 +1,9 @@
+[Unit]
+Description=Record Tempest and Ecowitt battery voltage every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10:00 UTC
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

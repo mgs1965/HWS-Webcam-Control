@@ -1,0 +1,15 @@
+[Unit]
+Description=Record Tempest and Ecowitt battery voltage
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/weather
+EnvironmentFile=-/etc/weathercam/dashboard.env
+ExecStart=/usr/bin/python3 -u /mnt/weathercam/weather/sensor_voltage_collector.py --db /mnt/weathercam/data/harpenden_weather.db
+TimeoutStartSec=150
+Nice=10
+UMask=0077

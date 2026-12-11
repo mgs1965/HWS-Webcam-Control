@@ -94,7 +94,9 @@ def meteobridge_health(now,weather,station,daily,archive,battery=None):
  for unit in battery or []:
   if not isinstance(unit,dict):continue
   low=unit.get('low_battery');sig=num(unit.get('signal_dbm'));lows=int(num(unit.get('low_minutes_30d')) or 0);stale=(num(unit.get('age_seconds')) or 0)>900
-  detail=('Battery LOW' if low else 'Battery OK' if low is not None else 'Battery unknown')+(f', signal {sig:.0f} dBm' if sig is not None else '')+(f', low for {lows} min in 30 days' if lows else ', never low in 30 days')+(', not reporting' if stale else '')
+  volt=num(unit.get('voltage_v'))
+  if unit.get('unit')=='tempest' and volt is not None:low=volt<2.4  # Meteobridge flags the Tempest low well above its real limit
+  detail=('Battery LOW' if low else 'Battery OK' if low is not None else 'Battery unknown')+(f', {volt:.2f} V' if volt is not None else '')+(f', signal {sig:.0f} dBm' if sig is not None else '')+(f', low for {lows} min in 30 days' if lows else ', never low in 30 days')+(', not reporting' if stale else '')
   checks.append({'name':'Battery: '+str(unit.get('name')),'status':'bad' if low else 'warn' if stale or (sig is not None and sig<-90) else 'ok' if low is not None else 'unknown','detail':detail})
  days={str(r.get('date'))[:10] for r in daily or [] if num(r.get('temp_max_c')) is not None or num(r.get('rain_mm')) is not None}
  today=now.date();gaps=[(today-timedelta(days=i)).isoformat() for i in range(1,31) if (today-timedelta(days=i)).isoformat() not in days]

@@ -1,3 +1,6 @@
+#### V2026.12.11.03
+- Records: wider wind tolerance, solar capped below the solar constant
+
 #### V2026.12.11.02
 - Records: spike-proof all-time records (neighbour agreement), one merged all-time tile, rain rate, warmest night, coldest day
 

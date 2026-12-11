@@ -1,3 +1,6 @@
+#### V2026.12.11.09
+- Fix 7-day/month rain graph; merge greenhouse+soil battery unit
+
 #### V2026.12.11.08
 - Sensor battery/signal health collection; graph rain falls back to minute counter
 

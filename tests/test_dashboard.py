@@ -959,3 +959,33 @@ def test_quality_feed_includes_attached_archive_months(tmp_path):
         assert pub.station_quality_data(plain, now, None, full=True) == []
     finally:
         plain.close()
+
+
+def test_minute_records_combine_live_and_archive(tmp_path):
+    import sqlite3
+    tool = load_source_module('build_archive3', ROOT / 'tools/build_archive_db.py')
+    pub = load_source_module('pub_records', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    live, source, archive, start = _archive_fixture(tmp_path)
+    tool.build(source, live, archive)
+    w = sqlite3.connect(live)
+    temp = w.execute("select id from sensor where code='th0temp'").fetchone()[0]
+    stamp = int(datetime(2023, 6, 1, 12, tzinfo=timezone.utc).timestamp())
+    w.execute('insert into sensor_observation(timestamp_utc,sensor_id,value) values(?,?,?)', (stamp, temp, 31.0))
+    w.commit()
+    w.close()
+    now = int(datetime(2023, 6, 2, tzinfo=timezone.utc).timestamp())
+    c = pub.connect_ro(live, archive)
+    try:
+        data = pub.minute_records_data(c, now)
+        again = pub.minute_records_data(c, now, data)
+    finally:
+        c.close()
+    assert data['archive'] and data['records']['hottest']['value'] == 31.0
+    assert data['records']['coldest']['value'] == 5.5  # the archive's value; the live DB has only the new reading
+    assert data['records']['gust']['value'] == 9.0
+    assert data['since'].startswith('2022-12-01') and again['archive_part'] == data['archive_part']
+    plain = pub.connect_ro(live)
+    try:
+        assert not pub.minute_records_data(plain, now)['archive']
+    finally:
+        plain.close()

@@ -41,6 +41,7 @@ HEALTH_NAV = ('<nav id="viewNav" class="health-nav" aria-label="Health sections"
 TEMPLATE_FOR = {"about.html": "info.html", "health.html": "dashboard.html"}
 FEEDS = (
     "weather-live.json",
+    "weather_minute_records.json",
     "weather_rainfall_daily.json",
     "weather_rainfall_minute.json",
     "weather_rainfall_today.json",
@@ -93,10 +94,16 @@ def derive_feeds(feeds: Path, out: Path) -> None:
     daily = [{"date": d, **v} for d, v in sorted(history.get("days", {}).items())]
     now = dt.datetime.now(dt.timezone.utc)
     (out / "weather_daily_series.json").write_text(json.dumps(daily))
+    extra = feeds / "weather_minute_records.json"
+    minute = None
+    if extra.exists():
+        data = json.loads(extra.read_text())
+        minute = {"since": data.get("since"), "archive": bool(data.get("archive")), "records": data.get("records")}
     (out / "weather_records.json").write_text(json.dumps({
         "legacy": LEGACY_RECORDS,
         "records": records_data(daily, now),
         "year_records": history.get("year_records"),
+        "minute_records": minute,
     }))
 
 

@@ -7,6 +7,7 @@ Never contacts Meteobridge and never modifies SQLite. Initial release generates:
   weather-stations.json      availability/latest observation for all 3 stations
   weather_daily_history.json    every completed day from daily_summary (all years)
   weather_data_quality.json     per-month completeness and rain gaps from daily_summary
+  weather_minute_records.json   all-time Davis records with the minute they happened (live DB plus archive)
   weather_stations_compare.json 24h and 7d per-station series for overlay graphs
   weather_station.json       backwards-compatible current-weather subset
   weather_station_minute.json 90-minute Davis rolling series used by dashboard
@@ -1464,6 +1465,64 @@ def station_quality_data(c,now,previous=None,full=False):
   stations.append({'id':stn,'name':QUALITY_STATIONS.get(stn,'Station %s'%stn),'sensors':info,'months':months})
  return stations
 
+# All-time Davis records with the minute they happened. Plausible ranges keep sensor faults out of the records.
+MINUTE_RECORDS=(
+ ('hottest','th0temp','max',-30,45,'°C'),('coldest','th0temp','min',-30,45,'°C'),
+ ('pressure_high','thb0seapress','max',900,1070,'mb'),('pressure_low','thb0seapress','min',900,1070,'mb'),
+ ('gust','wind0wind','max',0,120,'mph'),('wind_average','wind0avgwind','max',0,100,'mph'),
+ ('humidity_low','th0hum','min',5,100,'%'),('solar','sol0rad','max',0,1500,'W/m²'),('uv','uv0index','max',0,20,'index'),
+)
+
+def _extreme(c,schema,code,kind,lo,hi):
+ row=c.execute('SELECT o.value,o.timestamp_utc FROM '+schema+'.sensor_observation o JOIN '+schema+'.sensor s ON s.id=o.sensor_id '
+  'WHERE s.station_id=0 AND s.code=? AND o.value BETWEEN ? AND ? ORDER BY o.value '+('DESC' if kind=='max' else 'ASC')+', o.timestamp_utc LIMIT 1',(code,lo,hi)).fetchone()
+ return row
+
+def _span(c,schema):
+ return c.execute('SELECT MIN(o.timestamp_utc),MAX(o.timestamp_utc) FROM '+schema+'.sensor_observation o JOIN '+schema+'.sensor s ON s.id=o.sensor_id WHERE s.station_id=0 AND s.code=?',('th0temp',)).fetchone()
+
+def archive_signature(c):
+ for _,name,file in c.execute('PRAGMA database_list'):
+  if name=='archive' and file:
+   st=os.stat(file);return f'{st.st_size}:{int(st.st_mtime)}'
+ return None
+
+def minute_records_data(c,now,previous=None):
+ """Records from every stored Davis minute, archive included. The archive never changes, so its part is cached."""
+ signature=archive_signature(c) if getattr(c,'has_archive',False) else None
+ cached=previous.get('archive_part') if isinstance(previous,dict) and signature and previous.get('archive_signature')==signature else None
+ archive_part=cached
+ if signature and archive_part is None:
+  archive_part={'span':list(_span(c,'archive'))}
+  for key,code,kind,lo,hi,_ in MINUTE_RECORDS:
+   row=_extreme(c,'archive',code,kind,lo,hi)
+   if row:archive_part[key]=list(row)
+ records={};first=None
+ live_span=_span(c,'main')
+ starts=[x for x in ((archive_part or {}).get('span',[None])[0],live_span[0]) if x]
+ first=min(starts) if starts else None
+ for key,code,kind,lo,hi,unit in MINUTE_RECORDS:
+  best=[]
+  live=_extreme(c,'main',code,kind,lo,hi)
+  if live:best.append(tuple(live))
+  if archive_part and archive_part.get(key):best.append(tuple(archive_part[key]))
+  if not best:continue
+  value,ts=(max if kind=='max' else min)(best,key=lambda r:(r[0],-r[1]) if kind=='max' else (r[0],r[1]))
+  records[key]={'value':round(value,1),'unit':unit,'when':iso(ts)}
+ out={'source':'sqlite-v3','updated':iso(now),'since':iso(first) if first else None,'updated_epoch':now,'records':records,'archive':bool(signature)}
+ if signature:out['archive_signature']=signature;out['archive_part']=archive_part
+ return out
+
+def write_minute_records(c,now,out_dir,force=False):
+ path=out_dir/'weather_minute_records.json'
+ try:previous=json.loads(path.read_text())
+ except (OSError,ValueError):previous=None
+ try:age=now-previous['updated_epoch']
+ except (TypeError,KeyError):age=None
+ has_archive=getattr(c,'has_archive',False)
+ stale=age is None or not 0<=age<QUALITY_REFRESH_SECONDS or not isinstance(previous,dict) or bool(previous.get('archive'))!=has_archive
+ if force or stale:atomic_json(path,minute_records_data(c,now,previous))
+
 def write_data_quality(c,now,out_dir,force=False):
  path=out_dir/'weather_data_quality.json'
  try:previous=json.loads(path.read_text())
@@ -1501,6 +1560,7 @@ def main():
   if c.execute('PRAGMA user_version').fetchone()[0]!=3:raise RuntimeError('Expected schema v3')
   if a.quality_only:
    write_data_quality(c,a.now or int(dt.datetime.now(UTC).timestamp()),a.out_dir,a.quality_full)
+   write_minute_records(c,a.now or int(dt.datetime.now(UTC).timestamp()),a.out_dir,a.quality_full)
    return
   ids,catalogue=sensor_ids(c,CURRENT);minute_ids,_=sensor_ids(c,MINUTE_FIELDS)
   now=a.now or int(dt.datetime.now(UTC).timestamp())
@@ -1642,6 +1702,7 @@ def main():
   atomic_json(a.out_dir/'weather_stations_compare.json',compare_data(c,catalogue,now))
   atomic_json(a.out_dir/'weather_daily_history.json',daily_history_data(c,now))
   write_data_quality(c,now,a.out_dir,a.quality_full)
+  write_minute_records(c,now,a.out_dir,a.quality_full)
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)

@@ -1,3 +1,6 @@
+#### V2026.12.10.18
+- Records page shows all-time minute records (live DB plus pre-2023 archive)
+
 #### V2026.12.10.17
 - Pre-2023 minute history in a separate read-only archive DB (tools/build_archive_db.py), attached by the publisher for the data-quality months and copied to the NAS once by the SQLite backup.
 

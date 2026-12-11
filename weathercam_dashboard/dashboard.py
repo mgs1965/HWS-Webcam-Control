@@ -614,7 +614,7 @@ def generate(upload=False):
  station=station_status(now)
  actions=recommended_checks(metrics,timelapse,scene,station)
  wseries=weather_series(now);whour=weather_hour();whistory=weather_history();sc=solar_check(weather,scene,now)
- graphs=graph_data(now,wseries_all,scene_rows,daily_stats,whistory,weather_archive(),weather_local_daily(),weather_daily_history())
+ graphs=graph_data(now,wseries_all,scene_rows,daily_stats,whistory,weather_archive(),weather_local_daily(),weather_daily_history(),weather_graph_history())
  forecast=forecast_data(now);site=site_content()
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)

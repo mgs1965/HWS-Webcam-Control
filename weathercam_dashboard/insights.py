@@ -422,7 +422,7 @@ DAILY_GRAPH_FIELDS=(
  ('current_a','current_avg',None,None),('signal_min','signal_min',None,None),('signal_max','signal_max',None,None),
  ('base_board_temperature_c','base_board_temp_avg_c',None,None),('rf_board_temperature_c','rf_board_temp_avg_c',None,None),
 )
-def graph_data(now,wseries,scene,days,history=None,archive=None,local_daily=None,daily_history=None):
+def graph_data(now,wseries,scene,days,history=None,archive=None,local_daily=None,daily_history=None,sqlite_graphs=None):
  """Chart data for 24 h, 7 days, the current calendar month and daily history."""
  live=[(dt(p.get('t')),{k:num(p.get(k)) for k,_ in GRAPH_FIELDS}) for p in wseries or []]
  live=[(t,v) for t,v in live if t]
@@ -446,6 +446,15 @@ def graph_data(now,wseries,scene,days,history=None,archive=None,local_daily=None
  month_hours=(now-month_start(now)).total_seconds()/3600
  week_graph=bucket_series(hist,now,168,60)
  month_graph=bucket_series(month,now,month_hours,180)
+ # SQLite-derived windows are complete and carry real rain accumulation; the scene log is sparse.
+ for key in ('7d','month'):
+  feed=(sqlite_graphs or {}).get(key)
+  if isinstance(feed,dict) and feed.get('t'):
+   graph={'t':list(feed['t'])}
+   for field,_ in GRAPH_FIELDS:
+    col=feed.get(field);graph[field]=list(col) if isinstance(col,list) and len(col)==len(graph['t']) else [None]*len(graph['t'])
+   if key=='7d':week_graph=graph
+   else:month_graph=graph
  def add_daily_fallback(graph,cutoff):
   additions={};fallback_fields=[]
   for field,daily_field,lower_field,upper_field in DAILY_GRAPH_FIELDS:

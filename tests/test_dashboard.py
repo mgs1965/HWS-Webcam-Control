@@ -1005,3 +1005,20 @@ def test_rain_window_records():
     # Per-minute amounts: a single 25 mm minute is a sensor fault.
     best = pub._increment_windows([(base, 0.2), (base + 60, 0.4), (base + 120, 25.6), (base + 3000, 0.2)])
     assert best['rain_10min'][0] == 0.6 and best['rain_1h'][0] == 0.8
+
+
+def test_graph_history_rain_and_gaps():
+    import sqlite3
+    pub = load_source_module('pub_graph', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    c = sqlite3.connect(':memory:')
+    c.executescript('CREATE TABLE sensor_observation(sensor_id,timestamp_utc,value);CREATE TABLE weather_daily(day_utc,rain_today_mm);')
+    midnight = 1_700_000_000 // 86400 * 86400
+    now = midnight + 86400 + 7200
+    # Yesterday: 0.6 mm of minute tips but an authoritative total of 0.8 mm; today: 0.2 mm.
+    c.executemany('INSERT INTO sensor_observation VALUES(12,?,?)', [(midnight + 3600, 0.2), (midnight + 7200, 0.2), (midnight + 10800, 0.2), (midnight + 86400 + 3600, 0.2)])
+    c.executemany('INSERT INTO sensor_observation VALUES(1,?,?)', [(midnight + 60 * i, 5.0 + i) for i in range(0, 2000, 30)])
+    c.execute('INSERT INTO weather_daily VALUES(?,?)', (pub.iso(midnight)[:10], 0.8))
+    out = pub.graph_history_window(c, {(0, 'rain0total'): 12, (0, 'th0temp'): 1}, now, midnight, 3600)
+    assert out['rain_today_mm'][-1] == 0.2 and 0.8 in out['rain_today_mm']
+    assert len(out['t']) == len(out['temperature_c']) == 27
+    assert out['temperature_c'][0] is not None and out['humidity_percent'][0] is None

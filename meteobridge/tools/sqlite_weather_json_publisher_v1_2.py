@@ -1601,6 +1601,71 @@ def minute_records_data(c,now,previous=None):
  if signature:out['archive_signature']=signature;out['archive_part']=archive_part
  return out
 
+GRAPH_HISTORY_FIELDS=(
+ ('temperature_c',(0,'th0temp'),'avg'),('indoor_temperature_c',(0,'thb0temp'),'avg'),('humidity_percent',(0,'th0hum'),'avg'),
+ ('pressure_hpa',(0,'thb0seapress'),'avg'),('wind_speed_mph',(0,'wind0avgwind'),'avg'),('wind_gust_mph',(0,'wind0wind'),'max'),
+ ('rain_rate_mm_h',(0,'rain0rate'),'max'),('solar_radiation_wm2',(0,'sol0rad'),'avg'),('ground_temperature_c',(0,'t3temp'),'avg'),
+ ('soil_temperature_c',(0,'th10temp'),'avg'),('soil_wetness_cbar',(0,'th10hum'),'avg'),('greenhouse_temperature_c',(0,'th11temp'),'avg'))
+GRAPH_HISTORY_HEALTH=(
+ ('cpu_load_percent','cpu_load_percent','avg'),('bridge_uptime_hours','uptime_hours','max'),('storage_usage_percent','storage_usage_percent','avg'),
+ ('ram_usage_percent','ram_usage_percent','avg'),('power_consumption_w','power_consumption_w','avg'),('process_count','process_count','avg'),
+ ('bridge_data_age_s','data_age_seconds','avg'),('voltage_v','voltage_v','avg'),('current_a','current_a','avg'),
+ ('signal_min','signal_min_db','min'),('signal_max','signal_max_db','max'),('base_board_temperature_c','base_board_temperature_c','avg'),
+ ('rf_board_temperature_c','rf_board_temperature_c','avg'))
+GRAPH_HISTORY_FUNC={'avg':'AVG','max':'MAX','min':'MIN'}
+
+def _bucketed(c,sql,params,step,how):  # step and how are baked into the SQL
+ return {b:v for b,v in c.execute(sql,params) if finite(v)}
+
+def graph_history_window(c,catalogue,now,start,step):
+ """Fixed-width buckets straight from SQLite so graphs have no gaps from the camera scene log."""
+ keys=range(start//step,now//step+1)
+ out={'t':[iso(k*step+step//2) for k in keys]}
+ def fill(field,data):out[field]=[round(data[k],2) if k in data else None for k in keys]
+ for field,key,how in GRAPH_HISTORY_FIELDS:
+  sid=catalogue.get(key)
+  if sid is None:out[field]=[None]*len(keys);continue
+  fn=GRAPH_HISTORY_FUNC[how]
+  fill(field,_bucketed(c,f'SELECT timestamp_utc/{step},{fn}(value) FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? AND value IS NOT NULL GROUP BY 1',(sid,start,now),step,how))
+ tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+ if 'derived_weather_observation' in tables:
+  fill('dew_point_c',_bucketed(c,f'SELECT timestamp_utc/{step},AVG(dew_point_c) FROM derived_weather_observation WHERE timestamp_utc>=? AND timestamp_utc<=? GROUP BY 1',(start,now),step,'avg'))
+ else:out['dew_point_c']=[None]*len(keys)
+ for field,column,how in GRAPH_HISTORY_HEALTH:
+  if 'meteobridge_health' in tables:
+   try:fill(field,_bucketed(c,f'SELECT timestamp_utc/{step},{GRAPH_HISTORY_FUNC[how]}({column}) FROM meteobridge_health WHERE timestamp_utc>=? AND timestamp_utc<=? GROUP BY 1',(start,now),step,how));continue
+   except sqlite3.Error:pass
+  out[field]=[None]*len(keys)
+ # Rain accumulated since UTC midnight, from minute rain, scaled to the authoritative daily total.
+ rain=[None]*len(keys);sid=catalogue.get((0,'rain0total'))
+ if sid is not None:
+  day0=start//86400*86400
+  auth={}
+  if 'weather_daily' in tables:
+   auth={r[0]:r[1] for r in c.execute('SELECT day_utc,rain_today_mm FROM weather_daily WHERE day_utc>=? AND day_utc<=?',(iso(day0)[:10],iso(now)[:10])) if finite(r[1])}
+  rows=[(t,v) for t,v in c.execute('SELECT timestamp_utc,value FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? AND value IS NOT NULL ORDER BY timestamp_utc',(sid,day0,now)) if finite(v) and 0<=v<=RAIN_MAX_MINUTE]
+  totals={}
+  for t,v in rows:totals[t//86400]=totals.get(t//86400,0)+v
+  cum={};running={}
+  for t,v in rows:
+   d=t//86400;running[d]=running.get(d,0)+v;cum[t]=running[d]
+  times=sorted(cum);i=0;carry=None
+  for n,k in enumerate(keys):
+   end=min((k+1)*step-1,now)
+   while i<len(times) and times[i]<=end:carry=(times[i]//86400,cum[times[i]]);i+=1
+   d=end//86400
+   if carry and carry[0]==d:
+    a=auth.get(iso(d*86400)[:10]);tot=totals.get(d,0)
+    rain[n]=round(carry[1]*a/tot,2) if a is not None and a>0 and tot>0 else round(carry[1],2)
+   else:rain[n]=None if auth.get(iso(d*86400)[:10],0)>0 else 0.0
+ out['rain_today_mm']=rain
+ return out
+
+def graph_history_data(c,catalogue,now):
+ d=dt.datetime.fromtimestamp(now,UTC)
+ month_start=int(d.replace(day=1,hour=0,minute=0,second=0,microsecond=0).timestamp())
+ return {'source':'sqlite-v3','updated':iso(now),'7d':graph_history_window(c,catalogue,now,now-7*86400,3600),'month':graph_history_window(c,catalogue,now,month_start,10800)}
+
 def write_minute_records(c,now,out_dir,force=False):
  path=out_dir/'weather_minute_records.json'
  try:previous=json.loads(path.read_text())
@@ -1791,6 +1856,7 @@ def main():
   atomic_json(a.out_dir/'weather_daily_history.json',daily_history_data(c,now))
   write_data_quality(c,now,a.out_dir,a.quality_full)
   write_minute_records(c,now,a.out_dir,a.quality_full)
+  atomic_json(a.out_dir/'weather_graph_history.json',graph_history_data(c,catalogue,now))
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)

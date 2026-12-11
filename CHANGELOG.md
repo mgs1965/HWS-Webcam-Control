@@ -1,3 +1,6 @@
+#### V2026.12.11.13
+- Ecowitt lightning sensor battery
+
 #### V2026.12.11.12
 - Health page shows Ecowitt array, capacitor and level
 

@@ -16,6 +16,7 @@ STOP=False
 FLAG_ENERGY=2097152
 FLAG_DISTANCE=4194304
 FLAG_LIVE_MINUTE=67108864
+CARRY_MAX_SECONDS=90
 RAIN_TOTAL_CODES={'rain0total','rain1!0total','rain1!1total','rain2!0total'}
 WITTBOY_RAIN='rain1!1total'
 RAIN_ARCHIVE_SOURCE='meteobridge:minute-history:wittboy'
@@ -419,6 +420,12 @@ def finalize(db,source,code_by_sid,now,lag_minutes,retention_days):
      if old is None or abs(old-value)>0.000001:
       conflicts+=1;c.execute('INSERT OR IGNORE INTO hws_direct_minute_conflict VALUES(?,?,?,?,?,?)',(minute,sid,old,value,len(rows),now.isoformat()))
     c.execute('UPDATE hws_direct_raw_sample SET finalized=1 WHERE sensor_id=? AND source_epoch>=? AND source_epoch<?',(sid,minute,minute+60))
+    # Slow sensors (~66 s update period) leave a minute with no stamped reading; Meteobridge carries the last value forward, so do the same when the gap is short.
+    prev=c.execute('SELECT source_epoch,value,quality_flags FROM hws_direct_raw_sample WHERE sensor_id=? AND source_epoch<? ORDER BY source_epoch DESC LIMIT 1',(sid,minute)).fetchone()
+    if prev and minute-120<=prev[0]<minute-60 and rows[0][0]-prev[0]<=CARRY_MAX_SECONDS:
+     cur=c.execute('''INSERT INTO sensor_observation(timestamp_utc,sensor_id,value,min_value,max_value,min_timestamp_utc,max_timestamp_utc,source_resolution_minutes,import_batch_id,quality_flags)
+      VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(timestamp_utc,sensor_id) DO NOTHING''',(minute-60,sid,prev[1],prev[1],prev[1],prev[0],prev[0],1,batch,prev[2]|FLAG_LIVE_MINUTE))
+     inserted+=cur.rowcount
    c.execute('UPDATE import_batch SET rows_read=?,rows_inserted=?,rows_rejected=? WHERE id=?',(samples,inserted,conflicts,batch))
    c.execute('DELETE FROM hws_direct_raw_sample WHERE finalized=1 AND source_epoch<?',(current-retention_days*86400,))
   return inserted,existing,conflicts,samples

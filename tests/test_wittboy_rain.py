@@ -59,3 +59,34 @@ class WittboyRainTest(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT value FROM sensor_observation').fetchall(), [(0.1,)])
                 self.assertEqual(db.execute('SELECT source_path FROM import_batch').fetchall(),
                                  [(collector.RAIN_ARCHIVE_SOURCE,)])
+
+
+class CarryForwardTest(unittest.TestCase):
+    def test_short_gap_minute_is_carried_forward(self):
+        import datetime as dt
+        base = 1_800_000_020 // 60 * 60
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'weather.db'
+            with sqlite3.connect(path) as db:
+                db.executescript('''
+                    CREATE TABLE quality_flag(bit INTEGER PRIMARY KEY, code TEXT UNIQUE, description TEXT);
+                    CREATE TABLE import_batch(id INTEGER PRIMARY KEY, source_system_id INTEGER,
+                        source_path TEXT, source_sha256 TEXT, selection_start TEXT, selection_end TEXT,
+                        started_at TEXT, status TEXT, message TEXT, rows_read INTEGER,
+                        rows_inserted INTEGER, rows_rejected INTEGER);
+                    CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INTEGER, code TEXT);
+                    CREATE TABLE sensor_observation(timestamp_utc INTEGER, sensor_id INTEGER, value REAL,
+                        min_value REAL, max_value REAL, min_timestamp_utc INTEGER, max_timestamp_utc INTEGER,
+                        source_resolution_minutes INTEGER, import_batch_id INTEGER, quality_flags INTEGER,
+                        PRIMARY KEY(timestamp_utc,sensor_id));
+                    INSERT INTO sensor VALUES(1,0,'th10temp');
+                ''')
+                collector.ensure_tables(db)
+                # stamps 59 s into minute 0, then 5 s into minute 2 (66 s later): minute 1 has no stamp
+                for epoch, value in ((base + 59, 7.8), (base + 125, 7.9), (base + 190, 8.0)):
+                    db.execute('INSERT INTO hws_direct_raw_sample VALUES(1,?,?,0,"x",0)', (epoch, value))
+            now = dt.datetime.fromtimestamp(base + 600, dt.timezone.utc)
+            collector.finalize(path, 1, {1: 'th10temp'}, now, 2, 7)
+            with sqlite3.connect(path) as db:
+                rows = dict(db.execute('SELECT timestamp_utc,value FROM sensor_observation').fetchall())
+            self.assertEqual(rows, {base: 7.8, base + 60: 7.8, base + 120: 7.9, base + 180: 8.0})

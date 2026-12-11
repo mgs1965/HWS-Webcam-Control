@@ -1,3 +1,6 @@
+#### V2026.12.10.16
+- Installer now deploys collector, publisher, Wittboy rain and SQLite backup units; collector watchdog, per-station quality and cross-station alerts; Davis radio link on Data quality page; back-fill covers all Meteobridge history (to Jan 2023); finaliser gap report; daily record fix
+
 #### V2026.12.10.15
 - Data quality page is now per station (Davis VP2 Plus, Ecowitt, Tempest) and per sensor, scored from each sensor's own start; lightning and rain counters are not scored; installer now deploys the weather publisher
 

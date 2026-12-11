@@ -1333,6 +1333,37 @@ def data_quality_data(c,now):
   out.append(m)
  return {'source':'sqlite-v3','updated':iso(now),'months':out}
 
+LINK_DAYS=14
+LINK_SENSORS=('th10temp','th11temp','sol0rad')  # the Davis outdoor sensors that share the ISS radio link
+
+def link_quality_data(c,now):
+ """Davis ISS radio signal per UTC day beside the minute coverage of the sensors that use that link.
+
+ The signal is the receiver's own reading (one value for the whole link), so it explains weak
+ coverage on those sensors but says nothing about wired or other-station sensors.
+ """
+ start=(now//86400-LINK_DAYS+1)*86400
+ days={}
+ try:
+  for ts,lo,hi in c.execute('SELECT timestamp_utc,signal_min_db,signal_max_db FROM meteobridge_health WHERE timestamp_utc>=? AND timestamp_utc<?',(start,now)):
+   if not(finite(lo) and finite(hi)):continue
+   d=days.setdefault(ts//86400*86400,{'n':0,'sum':0.0,'worst':hi})
+   d['n']+=1;d['sum']+=(lo+hi)/2;d['worst']=min(d['worst'],lo)
+ except sqlite3.Error:
+  return None
+ if not days:return None
+ ids={code:sid for sid,code in c.execute('SELECT id,code FROM sensor WHERE station_id=0 AND code IN (%s)'%','.join('?'*len(LINK_SENSORS)),LINK_SENSORS)}
+ cover={}
+ for code,sid in ids.items():
+  for day,n in c.execute('SELECT timestamp_utc/86400*86400,COUNT(*) FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<? GROUP BY 1',(sid,start,now)):
+   cover.setdefault(day,[]).append(n)
+ out=[]
+ for day in sorted(days):
+  d=days[day];counts=cover.get(day,[]);full_day=day+86400<=now
+  out.append({'day':dt.datetime.fromtimestamp(day,UTC).date().isoformat(),'signal_avg_db':round(d['sum']/d['n'],1),'signal_worst_db':round(d['worst'],1),
+              'sensor_coverage_pct':round(sum(counts)/(len(ids)*(1440 if full_day else max(1,(now-day)//60)))*100,1) if counts else None})
+ return {'sensors':list(LINK_SENSORS),'days':out}
+
 QUALITY_STATIONS={0:'Davis VP2 Plus',1:'Ecowitt',2:'Tempest'}
 QUALITY_MIN_ROWS=360  # a month needs six hours of rows to count as the start of a sensor's minute record (a few stray old rows do not)
 QUALITY_REFRESH_SECONDS=6*3600
@@ -1344,6 +1375,10 @@ def quality_kind(code):
  if code.startswith('rain') and code.endswith('total'):return 'counter'
  return 'continuous'
 
+def quality_cadence(code):
+ """The console updates pressure about six minutes in seven, so one missing minute there is normal."""
+ return 6/7 if code.startswith('thb') and code.endswith('press') else 1.0
+
 def month_start_ts(y,m):return int(dt.datetime(y,m,1,tzinfo=UTC).timestamp())
 def next_month(y,m):return (y+1,1) if m==12 else (y,m+1)
 
@@ -1352,7 +1387,7 @@ def station_quality_data(c,now,previous=None,full=False):
  (the first month with a day of rows) until now, or until its last row if the channel is inactive."""
  cur=dt.datetime.fromtimestamp(now,UTC)
  prev={}
- if not full and isinstance(previous,dict) and previous.get('version')==2:
+ if not full and isinstance(previous,dict) and previous.get('version')==3:
   prev={s_['id']:s_ for s_ in previous.get('stations',[]) if isinstance(s_,dict)}
  y,m=cur.year,cur.month
  for _ in range(QUALITY_RECOMPUTE_MONTHS-1):y,m=(y-1,12) if m==1 else (y,m-1)
@@ -1399,7 +1434,7 @@ def station_quality_data(c,now,previous=None,full=False):
     for r in info:
      if r['kind']=='continuous':
       lo=max(ms,r['start'] or me);hi=me
-      expected=max(0,(hi-lo)//60)
+      expected=int(max(0,(hi-lo)//60)*quality_cadence(r['code']))
       if expected>0:per[r['code']]=[min(counts.get((r['id'],key),0),expected),expected]
      elif r['kind']=='event':
       n=counts.get((r['id'],key),0)
@@ -1421,8 +1456,10 @@ def write_data_quality(c,now,out_dir,force=False):
  except (OSError,ValueError):previous=None
  try:age=now-dt.datetime.strptime(previous['updated_stations'],'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC).timestamp()
  except (TypeError,KeyError,ValueError):age=None
- feed=data_quality_data(c,now);feed['version']=2
- if not force and age is not None and 0<=age<QUALITY_REFRESH_SECONDS and previous.get('version')==2:
+ feed=data_quality_data(c,now);feed['version']=3
+ link=link_quality_data(c,now)
+ if link:feed['link']=link
+ if not force and age is not None and 0<=age<QUALITY_REFRESH_SECONDS and previous.get('version')==3:
   feed['stations']=previous.get('stations',[]);feed['updated_stations']=previous['updated_stations']
  else:
   feed['stations']=station_quality_data(c,now,previous,full=force);feed['updated_stations']=iso(now)

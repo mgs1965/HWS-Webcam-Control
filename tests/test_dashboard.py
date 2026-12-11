@@ -804,6 +804,53 @@ def test_data_quality_feed_summarises_every_month(tmp_path):
     assert [m['month'] for m in _dash(tmp_path).weather_data_quality()['months']] == ['2023-01', '2026-12']
 
 
+def test_seeded_db_flows_from_finaliser_through_publisher_to_dashboard(tmp_path):
+    """End to end: minute rows -> daily summary -> quality feed -> what the dashboard serves."""
+    import datetime as dtm
+    import sqlite3
+    from meteobridge.tools import finalise_daily_summary as fin
+    pub = load_source_module('pub_e2e', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    day = dtm.date(2026, 11, 20)
+    start = fin.utc_epoch(day)
+    db = sqlite3.connect(':memory:')
+    db.row_factory = sqlite3.Row
+    db.executescript(
+        'CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT);'
+        'CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL, quality_flags INT DEFAULT 0, PRIMARY KEY(timestamp_utc, sensor_id));'
+        'CREATE TABLE weather_daily(day_utc TEXT, rain_today_mm REAL, updated_at_utc TEXT);'
+        'CREATE TABLE daily_summary(day TEXT PRIMARY KEY, temperature_min REAL, temperature_max REAL, temperature_mean REAL, humidity_mean REAL,'
+        ' dew_point_mean REAL, pressure_min REAL, pressure_max REAL, pressure_mean REAL, rain_mm REAL, wind_gust_max_mph REAL, solar_max_wm2 REAL,'
+        ' uv_max REAL, ground_temperature_min REAL, ground_temperature_max REAL, ground_temperature_mean REAL, observation_count INT,'
+        ' expected_observation_count INT, completeness_pct REAL, quality_flags INT);')
+    catalogue = {}
+    for i, (name, (station, code)) in enumerate(fin.SENSORS.items(), start=1):
+        db.execute('INSERT INTO sensor VALUES(?,?,?)', (i, station, code))
+        catalogue[name] = i
+    db.executemany('INSERT INTO sensor_observation(timestamp_utc, sensor_id, value) VALUES(?,?,12.0)',
+                   [(start + m * 60, catalogue['temperature']) for m in range(1296)])  # 90% of the day
+    fin.upsert_daily_summary(db, fin.build_daily_summary(db, catalogue, day, 95.0))
+    feed = pub.data_quality_data(db, int(dtm.datetime(2026, 11, 22, tzinfo=dtm.timezone.utc).timestamp()))
+    (tmp_path / 'weather_data_quality.json').write_text(json.dumps(feed))
+    month = _dash(tmp_path).weather_data_quality()['months'][0]
+    assert month['month'] == '2026-11' and month['completeness_pct'] == 90.0 and month['below_90'] == 0
+
+
+def test_link_quality_pairs_signal_with_sensor_coverage():
+    import sqlite3
+    pub = load_source_module('pub_link', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    c = sqlite3.connect(':memory:')
+    c.executescript('create table meteobridge_health(timestamp_utc int, signal_min_db real, signal_max_db real);'
+                    'create table sensor(id integer, station_id integer, code text);'
+                    'create table sensor_observation(timestamp_utc int, sensor_id int);'
+                    "insert into sensor values(1,0,'th10temp');")
+    day = int(datetime(2026, 12, 3, tzinfo=timezone.utc).timestamp())
+    c.executemany('insert into meteobridge_health values(?,?,?)', [(day + 60, -90.0, -70.0), (day + 120, -80.0, -70.0)])
+    c.executemany('insert into sensor_observation values(?,1)', [(day + 60 * i,) for i in range(720)])
+    link = pub.link_quality_data(c, day + 86400 + 3600)
+    assert link['days'] == [{'day': '2026-12-03', 'signal_avg_db': -77.5, 'signal_worst_db': -90.0, 'sensor_coverage_pct': 50.0}]
+    assert pub.link_quality_data(sqlite3.connect(':memory:'), day) is None
+
+
 def test_station_quality_scores_each_sensor_from_its_own_start(tmp_path):
     import sqlite3
     pub = load_source_module('pub_station_quality', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')

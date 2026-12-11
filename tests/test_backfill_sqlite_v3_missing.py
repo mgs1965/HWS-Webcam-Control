@@ -164,6 +164,13 @@ class BackfillTests(unittest.TestCase):
                         only={"th0temp"}, log=lambda *_: None, lookback_days=60)
         self.assertGreater(longer["hours_needed"], old["hours_needed"])
 
+    def test_deep_window_starts_at_the_sensors_first_row(self):
+        first = NOW - 400 * 86400
+        self.db.execute("INSERT INTO sensor_observation VALUES(?,10,0,0,0,NULL,NULL,1,NULL,0)", (first,))
+        hours = [h for h, _ in bf.find_incomplete_hours(
+            self.db, 10, NOW - 1000 * 86400, NOW - 300 * 86400, NOW, bf.RETRY_AFTER_SECONDS)]
+        self.assertEqual(min(hours), (first // 3600) * 3600)
+
     def test_coverage_summary_averages_finished_days(self):
         self.db.execute(
             "CREATE TABLE daily_summary(day TEXT, completeness_pct REAL)")

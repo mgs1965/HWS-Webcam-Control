@@ -1,4 +1,4 @@
-Reference copies of the units installed by hand on the production Pi (not deployed by install.sh).
+Reference copies of the units installed by hand on the production Pi (not deployed by install.sh; the collector and publisher scripts they run are copied into /mnt/weathercam/weather by install.sh, but a running collector is not restarted).
 Collector: weather/weather_collector.py (= meteobridge/tools/weather_collector_v3_3.py).
 Publisher: weather/dashboard.py (= meteobridge/tools/sqlite_weather_json_publisher_v1_2.py).
 

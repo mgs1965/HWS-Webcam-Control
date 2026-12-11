@@ -1132,6 +1132,58 @@ def comparable_monthly(row):
     )
 
 
+def gap_report(connection, sensor_id, day, minimum_minutes=5):
+    """Return (missing_minutes, [(start, end, minutes)]) of UTC minute gaps."""
+    start = utc_epoch(day)
+    present = {
+        int(row[0])
+        for row in connection.execute(
+            """
+            SELECT timestamp_utc FROM sensor_observation
+            WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<?
+              AND value IS NOT NULL
+            """,
+            (sensor_id, start, start + 86400),
+        )
+    }
+    gaps, run_start = [], None
+    for minute in range(1440):
+        missing = start + minute * 60 not in present
+        if missing and run_start is None:
+            run_start = minute
+        if (not missing or minute == 1439) and run_start is not None:
+            end = minute + 1 if missing else minute
+            if end - run_start >= minimum_minutes:
+                gaps.append((run_start, end, end - run_start))
+            run_start = None
+    return 1440 - len(present), gaps
+
+
+def print_gap_report(missing, gaps):
+    print("Gap report (temperature)")
+    print("  missing minutes:", missing)
+    for first, end, length in gaps[:12]:
+        print(
+            f"  gap {first // 60:02d}:{first % 60:02d}-"
+            f"{end // 60:02d}:{end % 60:02d} UTC ({length} min)"
+        )
+    if len(gaps) > 12:
+        print(f"  ... {len(gaps) - 12} more gaps")
+
+
+def rain_change_warning(existing, summary):
+    if existing is None or existing["rain_mm"] is None:
+        return None
+    new = summary["rain_mm"]
+    old = float(existing["rain_mm"])
+    if new is None or abs(float(new) - old) > 0.000001:
+        return (
+            f"WARNING: rain_mm for {summary['day']} changed "
+            f"from {old} to {new}"
+        )
+    return None
+
+
 def print_daily(summary, existed, changed):
     print("Daily summary")
     print("  day:", summary["day"])
@@ -1308,6 +1360,15 @@ def main():
                 daily,
                 existing_daily is not None,
                 daily_changed,
+            )
+
+            warning = rain_change_warning(existing_daily, daily)
+            if warning:
+                print(warning)
+
+            print()
+            print_gap_report(
+                *gap_report(connection, catalogue["temperature"], day)
             )
 
             print()

@@ -7,6 +7,10 @@ Run every few minutes from weathercam-alerts.timer. Configure in /etc/weathercam
   HWS_ALERT_SMTP_HOST / _PORT / _USER / _PASSWORD / HWS_ALERT_EMAIL_FROM / HWS_ALERT_EMAIL_TO  (email)
 Thresholds: HWS_ALERT_CAPTURE_MINUTES (10), HWS_ALERT_WEATHER_MINUTES (30), HWS_ALERT_DISK_PERCENT (90),
 HWS_ALERT_REPEAT_HOURS (6), HWS_ALERT_INODE_PERCENT (90), HWS_ALERT_TEMP_C (80).
+Weather data quality: each active minute sensor is scored over the last 24 hours; below HWS_ALERT_QUALITY_WARN_PERCENT (80) it
+is reported per station, below HWS_ALERT_QUALITY_CRITICAL_PERCENT (50) as critical. HWS_ALERT_QUALITY_IGNORE is a comma list of
+sensor codes to skip (default rain1!0rate, a retired channel). Sensors with no rows in 30 days are treated as retired.
+Collector watchdog: a station with no new database row for HWS_ALERT_COLLECTOR_MINUTES (15) is reported.
 Storage and board health: read-only filesystem, inode exhaustion, SD-card/kernel I/O errors, Pi under-voltage
 or throttling and CPU temperature. update.sh and backup.sh leave logs/update_failed and logs/backup_failed
 markers that are reported here until the next success. State is kept in HWS_ALERT_STATE so each problem is reported once, repeated
@@ -16,6 +20,7 @@ import json
 import os
 import shutil
 import smtplib
+import sqlite3
 import subprocess
 import sys
 import time
@@ -29,6 +34,8 @@ IMAGE = Path(os.getenv('WEATHERCAM_LATEST_IMAGE', str(ROOT / 'frames/latest.jpg'
 WEATHER = Path(os.getenv('HWS_WEATHER_DATA_PATH', str(ROOT / 'logs/weather_station.json')))
 STATE = Path(os.getenv('HWS_ALERT_STATE', str(ROOT / 'logs/alerts_state.json')))
 LOGS = Path(os.getenv('HWS_LOG_DIR', str(ROOT / 'logs')))
+DB = Path(os.getenv('HWS_WEATHER_DB', str(ROOT / 'data/harpenden_weather.db')))
+STATIONS = {0: 'Davis VP2 Plus', 1: 'Ecowitt', 2: 'Tempest'}
 SERVICES = [s for s in os.getenv('HWS_ALERT_SERVICES', 'weathercam.service').split(',') if s]
 
 
@@ -148,6 +155,121 @@ def marker_problem(path, label):
     return '%s failed: %s' % (label, text or 'see the log')
 
 
+def quality_problems(now, db=None):
+    """Group sensors scoring below the warning level in the last 24 hours into one problem per station."""
+    warn = env_number('HWS_ALERT_QUALITY_WARN_PERCENT', 80)
+    critical = env_number('HWS_ALERT_QUALITY_CRITICAL_PERCENT', 50)
+    ignore = {c.strip() for c in os.getenv('HWS_ALERT_QUALITY_IGNORE', 'rain1!0rate').split(',') if c.strip()}
+    path = db or DB
+    if not Path(path).exists():
+        return {}
+    now = int(now)
+    found = {}
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            sensors = con.execute('SELECT id, station_id, code FROM sensor WHERE is_active=1 ORDER BY station_id, id').fetchall()
+            counts = dict(con.execute('SELECT sensor_id, COUNT(*) FROM sensor_observation WHERE timestamp_utc>=? AND timestamp_utc<? GROUP BY sensor_id', (now - 86400, now)).fetchall())
+            for sid, station, code in sensors:
+                if code in ignore or code.startswith('lgt') or (code.startswith('rain') and code.endswith('total')):
+                    continue
+                last, first = con.execute('SELECT MAX(timestamp_utc), MIN(timestamp_utc) FROM sensor_observation WHERE sensor_id=?', (sid,)).fetchone()
+                if last is None or now - last > 30 * 86400:
+                    continue
+                start = max(now - 86400, first)
+                minutes = (now - start) // 60
+                if minutes < 360:
+                    continue
+                if code.startswith('thb') and code.endswith('press'):
+                    minutes = minutes * 6 // 7
+                count = counts.get(sid, 0)
+                pct = min(100.0, 100.0 * count / max(1, minutes))
+                if pct < warn:
+                    found.setdefault(station, []).append((pct, code))
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    problems = {}
+    for station, items in found.items():
+        items.sort()
+        level = 'CRITICAL' if items[0][0] < critical else 'warning'
+        shown = ', '.join('%s %.0f%%' % (c, p) for p, c in items[:8]) + (' and %d more' % (len(items) - 8) if len(items) > 8 else '')
+        problems['quality:%s' % station] = 'Data quality %s, %s: %d sensor%s below %.0f%% over 24 h (%s)' % (
+            level, STATIONS.get(station, 'station %s' % station), len(items), '' if len(items) == 1 else 's', warn, shown)
+    return problems
+
+
+def collector_problems(now, db=None):
+    """Report a station whose newest minute row is older than HWS_ALERT_COLLECTOR_MINUTES (15).
+
+    Stations with no rows in the last 30 days are retired and ignored.
+    """
+    limit = env_number('HWS_ALERT_COLLECTOR_MINUTES', 15)
+    path = db or DB
+    if not Path(path).exists():
+        return {}
+    problems = {}
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            for station, name in STATIONS.items():
+                row = con.execute(
+                    'SELECT o.timestamp_utc FROM sensor_observation o JOIN sensor s ON s.id=o.sensor_id '
+                    'WHERE s.station_id=? AND s.is_active=1 ORDER BY o.timestamp_utc DESC LIMIT 1', (station,)).fetchone()
+                if row is None or now - row[0] > 30 * 86400:
+                    continue
+                age = (now - row[0]) / 60
+                if age > limit:
+                    problems['collector:%s' % station] = 'Weather collector: no new %s data for %.0f minutes (limit %.0f)' % (
+                        name, age, limit)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    return problems
+
+
+CROSS_CHECKS = (('temperature', ('th0temp', 'th1!0temp', 'th2!0temp'), 'HWS_ALERT_CROSS_TEMP_C', 3.0, 'C'),
+                ('sea-level pressure', ('thb0seapress', 'thb1!0seapress', 'thb2!0seapress'), 'HWS_ALERT_CROSS_PRESSURE_HPA', 3.0, 'hPa'))
+
+
+def cross_station_problems(now, db=None):
+    """Flag a station whose 24 h mean temperature or pressure sits far from the other stations.
+
+    The three stations are a few metres apart, so a large offset from the median points at a failing
+    sensor or a bad calibration. Wind and rain are not compared: siting and exposure make them differ.
+    """
+    path = db or DB
+    if not Path(path).exists():
+        return {}
+    problems = {}
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            for label, codes, env, default, unit in CROSS_CHECKS:
+                limit = env_number(env, default)
+                means = {}
+                for row in con.execute(
+                        'SELECT s.station_id, s.code, AVG(o.value), COUNT(*) FROM sensor_observation o JOIN sensor s ON s.id=o.sensor_id '
+                        'WHERE s.code IN (%s) AND o.timestamp_utc>=? AND o.timestamp_utc<? GROUP BY s.id' % ','.join('?' * len(codes)),
+                        codes + (now - 86400, now)):
+                    if row[3] >= 720:
+                        means[row[0]] = row[2]
+                if len(means) < 3:
+                    continue
+                median = sorted(means.values())[1]
+                for station, mean in means.items():
+                    if abs(mean - median) > limit:
+                        problems['cross:%s:%s' % (label, station)] = '%s: %s 24 h %s %.1f %s differs from the other stations (median %.1f, limit %.1f)' % (
+                            'Cross-station check', STATIONS.get(station, station), label, mean, unit, median, limit)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    return problems
+
+
 def find_problems(now=None):
     """Return {key: message} for everything currently wrong."""
     now = now if now is not None else time.time()
@@ -190,6 +312,9 @@ def find_problems(now=None):
         found = marker_problem(LOGS / (key + '_failed'), label)
         if found:
             problems[key] = found
+    problems.update(quality_problems(now))
+    problems.update(collector_problems(now))
+    problems.update(cross_station_problems(now))
     for name in SERVICES:
         if not service_active(name):
             problems['service:' + name] = 'Service %s is not running' % name

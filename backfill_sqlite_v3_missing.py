@@ -30,8 +30,11 @@ from pathlib import Path
 
 import recover_live_meteobridge_minutes_v2 as mb
 
+# Meteobridge keeps minute history back to 2023-01-01 (measured 11 Dec 2026), so the whole of it is
+# in reach; a sensor is only searched from its own first row so absent stations cost no requests.
 LOOKBACK_DAYS = 30
-MAX_LOOKBACK_DAYS = 120
+MAX_LOOKBACK_DAYS = 2000
+DEEP_AFTER_DAYS = 120
 SAFE_LAG_SECONDS = 3 * 3600
 # Per-station temperature sensors, fetched first: if Meteobridge has no data for
 # one of them in an hour, the station was offline and its other sensors are skipped.
@@ -120,6 +123,14 @@ def find_incomplete_hours(db, sensor_id, start, end, now, retry_after,
     """Return (hour start, rows present) for hours in [start, end) with <60
     observations, oldest first, excluding hours attempted recently."""
     first_hour = (start // 3600) * 3600
+    # Beyond the recent window, never search before the sensor's first row: a station that did not
+    # exist yet (Ecowitt before May 2023, Tempest before Nov 2026) has nothing to recover.
+    deep_start = now - DEEP_AFTER_DAYS * 86400
+    if first_hour < deep_start:
+        first_row = db.execute(
+            "SELECT MIN(timestamp_utc) FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=?",
+            (sensor_id, first_hour)).fetchone()[0]
+        first_hour = deep_start if first_row is None else min(max(first_hour, (first_row // 3600) * 3600), deep_start)
     counts = dict(
         db.execute(
             """

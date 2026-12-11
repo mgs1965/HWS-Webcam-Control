@@ -117,6 +117,60 @@ def test_alerts_report_once_repeat_and_recover():
     messages, state = alerts.decide({}, state, 5100, 3600)
     assert messages == ['RECOVERED: old image'] and state == {}
 
+def test_quality_alerts_group_by_station_and_skip_retired(tmp_path, monkeypatch):
+    import sqlite3
+    spec = importlib.util.spec_from_file_location('hws_alerts_q', ROOT / 'alerts.py')
+    alerts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(alerts)
+    db = tmp_path / 'w.db'
+    con = sqlite3.connect(db)
+    con.executescript('CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT, is_active INT);'
+                      'CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL);')
+    con.executemany('INSERT INTO sensor VALUES(?,?,?,1)', [(1, 0, 'th0temp'), (2, 0, 't3temp'), (3, 0, 'old0'), (4, 1, 'rain1!0rate')])
+    now = 10_000_000
+    start = now - 2 * 86400
+    rows = [(t, 1, 1.0) for t in range(start, now, 60)]
+    rows += [(t, 2, 1.0) for t in range(start, now - 7 * 3600, 60)]
+    rows += [(now - 40 * 86400, 3, 1.0), (now - 11 * 86400, 4, 1.0)]
+    con.executemany('INSERT INTO sensor_observation VALUES(?,?,?)', rows)
+    con.commit(); con.close()
+    problems = alerts.quality_problems(now, db)
+    assert list(problems) == ['quality:0'] and 't3temp' in problems['quality:0'] and 'CRITICAL' not in problems['quality:0']
+    assert 'th0temp' not in problems['quality:0'] and 'old0' not in problems['quality:0']
+
+def test_collector_watchdog_reports_stalled_station_only(tmp_path):
+    import sqlite3
+    spec = importlib.util.spec_from_file_location('hws_alerts_c', ROOT / 'alerts.py')
+    alerts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(alerts)
+    db = tmp_path / 'w.db'
+    con = sqlite3.connect(db)
+    con.executescript('CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT, is_active INT);'
+                      'CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL);')
+    con.executemany('INSERT INTO sensor VALUES(?,?,?,1)', [(1, 0, 'th0temp'), (2, 1, 'th1!0temp'), (3, 2, 'th2!0temp')])
+    now = 10_000_000
+    con.executemany('INSERT INTO sensor_observation VALUES(?,?,1.0)', [(now - 120, 1), (now - 3600, 2), (now - 40 * 86400, 3)])
+    con.commit(); con.close()
+    problems = alerts.collector_problems(now, db)
+    assert list(problems) == ['collector:1'] and 'Ecowitt' in problems['collector:1']
+
+def test_cross_station_check_flags_the_outlier(tmp_path):
+    import sqlite3
+    spec = importlib.util.spec_from_file_location('hws_alerts_x', ROOT / 'alerts.py')
+    alerts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(alerts)
+    db = tmp_path / 'w.db'
+    con = sqlite3.connect(db)
+    con.executescript('CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT, is_active INT);'
+                      'CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL);')
+    con.executemany('INSERT INTO sensor VALUES(?,?,?,1)', [(1, 0, 'th0temp'), (2, 1, 'th1!0temp'), (3, 2, 'th2!0temp')])
+    now = 10_000_000
+    for sid, value in ((1, 9.0), (2, 14.0), (3, 9.4)):
+        con.executemany('INSERT INTO sensor_observation VALUES(?,?,?)', [(t, sid, value) for t in range(now - 86400, now, 60)])
+    con.commit(); con.close()
+    problems = alerts.cross_station_problems(now, db)
+    assert list(problems) == ['cross:temperature:1'] and 'Ecowitt' in problems['cross:temperature:1']
+
 def test_news_archive_import_makes_file_authoritative(tmp_path, monkeypatch):
     monkeypatch.setenv('DASHBOARD_NEWS_PATH', str(tmp_path / 'dashboard_news.json'))
     mod = _load_dashboard(tmp_path, monkeypatch)

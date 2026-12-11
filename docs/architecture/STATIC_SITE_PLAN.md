@@ -56,3 +56,15 @@ The current `weathercam-dashboard` build is untouched; disabling a static page m
 Almanac, forecast, radar, webcam, news, reports and about/info now render from feeds in the preview. Mechanism: `HWS.page()` (and forecast and info, which parse their own data) load `<page>.data.json` with a synchronous request when no data is embedded. `dashboard.py` writes those files for `DATA_PAGES` and also `weather_daily_series.json` and `weather_records.json` (used by reports, compare and records); all are in the FTP upload list (`STATIC_FEEDS`). Until the new release is installed, `tools/static_preview.py` reads each page's data from the embedded JSON of the already published HTML. Left: health pages, and deployment (gated on the Pi catch-up and a release).
 
 Health page: `health.html` (the `dashboard.html` template) falls back to a synchronous fetch of `dashboard-data.json`, which the publisher already writes and uploads. The preview lifts it from the published health page until then. Raw health data is public on the static site only if the site is published that way; consider access control before deployment.
+
+## Staged deployment runbook (2026-12-11)
+
+Nothing below has been run; every step is gated and reversible. Do not touch `console.html` or `weather34.html`.
+
+1. **Gates** (all must hold): back-fill catch-up finished and `weathercam-backfill.timer` healthy; `ops/pi_cleanup_data.sh` legacy clean-up applied; 8-day counter retention verified (12–13 Dec); a release installed that writes every feed in `STATIC_FEEDS`.
+2. **Confirm feeds exist and are fresh** on the Pi in `/mnt/weathercam/logs/` (`<page>.data.json`, `weather_daily_series.json`, `weather_records.json`, `weather_wind_rose.json`, `weather_graphs.json`, `weather_data_quality.json`).
+3. **Preview locally** against copies of those feeds: `python3 tools/static_preview.py --out DIR --feeds DIR --serve 8096`, and compare each page with the live one.
+4. **Upload one page at a time**, in the order above (rainfall, mobile, compare, records, graphs, wind, then content pages, health last). Before each upload save the live file (`curl -o rollback/<page>.html http://www.harpendenweatherstation.co.uk/<page>.html`); upload the static page under the same name; check it in a browser and that its feed loads (HTTP 200, no console errors).
+5. **Rollback** a page by re-uploading its saved file, or simply wait for the next `weathercam-dashboard` run (every 5 minutes), which rewrites every page from the existing build. No database or collector change is involved.
+6. **Health page**: `dashboard-data.json` is public once the static health page is. Decide on access control (Apache basic auth on `/dashboard-data.json` and `/health.html`) before step 4 for that page.
+7. When all pages are proven, stop re-uploading them from the existing build (keep the build itself for a release cycle as the fallback).

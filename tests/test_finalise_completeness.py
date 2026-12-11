@@ -71,3 +71,21 @@ class CompletenessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GapAndRainWarningTests(unittest.TestCase):
+    def test_gap_report_and_rain_warning(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL)")
+        present = [m for m in range(1440) if not 100 <= m < 130 and m != 500]
+        db.executemany(
+            "INSERT INTO sensor_observation VALUES(?,1,5.0)",
+            [(START + m * 60,) for m in present],
+        )
+        missing, gaps = fin.gap_report(db, 1, DAY)
+        self.assertEqual(missing, 31)
+        self.assertEqual(gaps, [(100, 130, 30)])
+        old = {"rain_mm": 1.0}
+        self.assertIsNone(fin.rain_change_warning(old, {"day": "d", "rain_mm": 1.0}))
+        self.assertIn("1.0 to 2.5", fin.rain_change_warning(old, {"day": "d", "rain_mm": 2.5}))
+        self.assertIsNone(fin.rain_change_warning(None, {"day": "d", "rain_mm": 2.5}))

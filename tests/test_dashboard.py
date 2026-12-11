@@ -1055,7 +1055,10 @@ def test_sensor_voltage_collector(monkeypatch):
         conn = sqlite3.connect(db)
         conn.execute('CREATE TABLE sensor_battery_health(timestamp_utc INTEGER NOT NULL,unit TEXT NOT NULL,low_battery INTEGER,signal_dbm REAL,PRIMARY KEY(timestamp_utc,unit))')
         conn.execute("INSERT INTO sensor_battery_health VALUES(960,'ecowitt',0,NULL)")
-        item = pub.battery_data(conn, 1000)['units'][0]
+        conn.execute("INSERT INTO sensor_voltage_health VALUES(960,'ecowitt_lightning',NULL,NULL,-90,5)")
+        units = {u['unit']: u for u in pub.battery_data(conn, 1000)['units']}
+        assert units['ecowitt_lightning']['battery_level'] == 5
+        item = units['ecowitt']
         assert item['voltage_v'] == 3.12 and item['signal_dbm'] == -82.0
         conn.close()
     finally:

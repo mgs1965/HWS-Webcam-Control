@@ -1689,7 +1689,8 @@ def battery_data(c,now):
   row=c.execute('SELECT MAX(timestamp_utc) FROM sensor_battery_health WHERE unit=? AND low_battery=1',(unit,)).fetchone()
   item['last_low']=iso(row[0]) if row and row[0] else None
   first=c.execute('SELECT MIN(timestamp_utc) FROM sensor_battery_health WHERE unit=?',(unit,)).fetchone()[0]
-  item['monitored_since']=iso(first)
+  if first is None:first=c.execute('SELECT MIN(timestamp_utc) FROM sensor_voltage_health WHERE unit=?',(unit,)).fetchone()[0]
+  item['monitored_since']=iso(first or last[0])
   if c.execute("SELECT 1 FROM sqlite_master WHERE name='sensor_voltage_health'").fetchone():
    v=c.execute('SELECT timestamp_utc,voltage_v,aux_voltage_v,rssi_dbm,battery_level FROM sensor_voltage_health WHERE unit=? ORDER BY timestamp_utc DESC LIMIT 1',(unit,)).fetchone()
    if v and now-v[0]<=3600:

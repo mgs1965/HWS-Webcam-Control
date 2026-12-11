@@ -1,5 +1,5 @@
 [Unit]
-Description=Harpenden Wittboy archived minute rainfall collector
+Description=Harpenden archived minute rainfall collector (Davis, Wittboy, Tempest)
 Wants=network-online.target
 After=network-online.target
 
@@ -9,8 +9,8 @@ User=mgs
 Group=mgs
 WorkingDirectory=/mnt/weathercam/weather
 EnvironmentFile=/etc/weathercam/dashboard.env
-ExecStart=/usr/bin/python3 -u /mnt/weathercam/weather/weather_collector.py --env-file /mnt/weathercam/weather/systemd-empty.env --db /mnt/weathercam/data/harpenden_weather.db --wittboy-rain-hour --commit
-TimeoutStartSec=80
+ExecStart=/usr/bin/python3 -u /mnt/weathercam/weather/weather_collector.py --env-file /mnt/weathercam/weather/systemd-empty.env --db /mnt/weathercam/data/harpenden_weather.db --wittboy-rain-hour --rain-hours 3 --commit
+TimeoutStartSec=300
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=5

@@ -2,12 +2,12 @@ Reference copies of the units installed by hand on the production Pi (not deploy
 Collector: weather/weather_collector.py (= meteobridge/tools/weather_collector_v3_3.py).
 Publisher: weather/dashboard.py (= meteobridge/tools/sqlite_weather_json_publisher_v1_2.py).
 
-`meteobridge-wittboy-rain.timer` runs the collector's `--wittboy-rain-hour` mode
-at three minutes past each UTC hour. It writes only the previous completed
-hour's timestamped `rain1!1total` archive records, leaving missing minutes and
-nonzero increments immediately after missing records unwritten. The ordinary
-collector still treats rolling `sum1` as diagnostic only. This does not backfill
-earlier hours missed while the timer was off.
+`meteobridge-wittboy-rain.timer` runs the collector's `--wittboy-rain-hour --rain-hours 3` mode
+at three minutes past each UTC hour. For all three gauges (Davis `rain0total`, Wittboy `rain1!1total`,
+Tempest `rain2!0total`) it copies Meteobridge's exact per-minute rain history for the last three
+completed hours, so a missed run heals itself. Missing minutes and nonzero increments immediately
+after missing records are left unwritten. The ordinary collector still treats rolling `sum1` as
+diagnostic only. For a longer gap run it by hand with a larger `--rain-hours` (up to 2000).
 
 `weathercam-backfill.timer` (in `systemd/`, installed by `install.sh`; enabled only when `HWS_BACKFILL=1`) runs `backfill_sqlite_v3_missing.py` every six
 hours. It finds UTC hours in the last 30 days with fewer than 60 canonical

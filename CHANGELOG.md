@@ -1,3 +1,6 @@
+#### V2026.12.11.06
+- Collect exact minute rain for Davis and Tempest as well as Wittboy
+
 #### V2026.12.11.05
 - Rain records: heaviest 10 minutes and 1 hour
 

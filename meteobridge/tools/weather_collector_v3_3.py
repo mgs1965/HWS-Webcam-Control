@@ -182,7 +182,8 @@ def write_rain_archive(db,hour,rows,station=1,code=WITTBOY_RAIN):
 def collect_rain(a,base,env):
  last=int(dt.datetime.now(UTC).timestamp())//3600*3600-3600
  failures=0
- for hour in range(last-3600*(a.rain_hours-1),last+1,3600):
+ hours=[int(dt.datetime.fromisoformat(h.strip()).replace(tzinfo=UTC).timestamp())//3600*3600 for h in a.rain_at.split(',')] if a.rain_at else range(last-3600*(a.rain_hours-1),last+1,3600)
+ for hour in hours:
   for station,code in RAIN_ARCHIVE_SENSORS:
    try:
     rows=fetch_rain_archive(base,env,hour,a.timeout,code)
@@ -430,6 +431,7 @@ def main():
  p.add_argument('--all-sensors',action='store_true');p.add_argument('--commit',action='store_true');p.add_argument('--once',action='store_true')
  p.add_argument('--wittboy-rain-hour',action='store_true',help='Collect exact Meteobridge minute rain (Wittboy, Davis, Tempest) for the last completed UTC hour(s)')
  p.add_argument('--rain-hours',type=int,default=1,help='Completed hours to collect with --wittboy-rain-hour (default 1)')
+ p.add_argument('--rain-at',help='Comma-separated UTC hours (e.g. 2026-11-30T16:00,2026-11-30T19:00) to collect instead of the last --rain-hours')
  p.add_argument('--interval',type=int,default=0);p.add_argument('--timeout',type=float,default=20);p.add_argument('--max-age',type=int,default=180)
  p.add_argument('--station',type=int,choices=(0,1,2));p.add_argument('--finalize-lag',type=int,default=1,help='Whole extra minutes to hold before finalizing')
  p.add_argument('--raw-retention-days',type=int,default=7)

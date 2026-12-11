@@ -1,3 +1,6 @@
+#### V2026.12.11.12
+- Health page shows Ecowitt array, capacitor and level
+
 #### V2026.12.11.11
 - Tempest and Ecowitt battery voltage collector
 

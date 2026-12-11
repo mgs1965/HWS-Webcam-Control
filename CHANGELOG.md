@@ -1,3 +1,6 @@
+#### V2026.12.11.10
+- Battery flags for Ecowitt and Tempest
+
 #### V2026.12.11.09
 - Fix 7-day/month rain graph; merge greenhouse+soil battery unit
 

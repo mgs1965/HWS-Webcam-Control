@@ -1670,7 +1670,7 @@ def graph_history_data(c,catalogue,now):
  month_start=int(d.replace(day=1,hour=0,minute=0,second=0,microsecond=0).timestamp())
  return {'source':'sqlite-v3','updated':iso(now),'7d':graph_history_window(c,catalogue,now,now-7*86400,3600),'month':graph_history_window(c,catalogue,now,month_start,10800)}
 
-BATTERY_NAMES={'iss':'Main sensor (rain, temperature, solar, UV)','wind':'Wind','greenhouse':'Greenhouse and soil','ground':'Ground temperature','ecowitt':'Ecowitt Wittboy','ecowitt_lightning':'Ecowitt lightning sensor','tempest':'Tempest'}
+BATTERY_NAMES={'iss':'Davis Main sensor (rain, temperature, solar, UV)','wind':'Davis Wind','greenhouse':'Davis Greenhouse and soil','ground':'Davis Ground temperature','ecowitt':'Ecowitt Wittboy','ecowitt_lightning':'Ecowitt lightning sensor','tempest':'Tempest'}
 
 def battery_data(c,now):
  """Latest low-battery flag and radio signal per outdoor transmitter, with 7 and 30 day history."""

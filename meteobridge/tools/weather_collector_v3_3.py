@@ -65,9 +65,8 @@ DERIVED_FIELDS = (
 BATTERY_UNITS = (
  ('iss','Main sensor (rain, temperature, solar, UV)',('th0lowbat-act','rain0lowbat-act','sol0lowbat-act','uv0lowbat-act'),'th0signal-act'),
  ('wind','Wind',('wind0lowbat-act',),'wind0signal-act'),
- ('greenhouse','Greenhouse',('th11lowbat-act',),'th11signal-act'),
+ ('greenhouse','Greenhouse and soil',('th11lowbat-act','th10lowbat-act'),'th11signal-act'),
  ('ground','Ground temperature',('t3lowbat-act',),'t3signal-act'),
- ('soil','Soil',('th10lowbat-act',),'th10signal-act'),
 )
 BATTERY_FIELDS = tuple((f'{unit}_low{i}',expr) for unit,_n,lows,_s in BATTERY_UNITS for i,expr in enumerate(lows))+tuple((f'{unit}_signal',sig) for unit,_n,_l,sig in BATTERY_UNITS)
 DAILY_FIELDS = (

@@ -1469,8 +1469,8 @@ def station_quality_data(c,now,previous=None,full=False):
 MINUTE_RECORDS=(
  ('hottest','th0temp','max',-30,45,'°C'),('coldest','th0temp','min',-30,45,'°C'),
  ('pressure_high','thb0seapress','max',900,1070,'mb'),('pressure_low','thb0seapress','min',900,1070,'mb'),
- ('gust','wind0wind','max',0,120,'mph'),('wind_average','wind0avgwind','max',0,100,'mph'),
- ('humidity_low','th0hum','min',5,100,'%'),('solar','sol0rad','max',0,1500,'W/m²'),('uv','uv0index','max',0,20,'index'),
+ ('gust','wind0wind','max',0,85,'mph'),('wind_average','wind0avgwind','max',0,60,'mph'),
+ ('humidity_low','th0hum','min',5,100,'%'),('solar','sol0rad','max',0,1150,'W/m²'),('uv','uv0index','max',0,13,'index'),
 )
 
 def _extreme(c,schema,code,kind,lo,hi):
@@ -1484,7 +1484,7 @@ def _span(c,schema):
 def archive_signature(c):
  for _,name,file in c.execute('PRAGMA database_list'):
   if name=='archive' and file:
-   st=os.stat(file);return f'{st.st_size}:{int(st.st_mtime)}'
+   st=os.stat(file);return f'{st.st_size}:{int(st.st_mtime)}:r2'
  return None
 
 def minute_records_data(c,now,previous=None):

@@ -1,3 +1,6 @@
+#### V2026.12.10.19
+- All-time records: tighter plausibility ranges for wind, solar and UV
+
 #### V2026.12.10.18
 - Records page shows all-time minute records (live DB plus pre-2023 archive)
 

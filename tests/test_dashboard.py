@@ -970,7 +970,9 @@ def test_minute_records_combine_live_and_archive(tmp_path):
     w = sqlite3.connect(live)
     temp = w.execute("select id from sensor where code='th0temp'").fetchone()[0]
     stamp = int(datetime(2023, 6, 1, 12, tzinfo=timezone.utc).timestamp())
-    w.execute('insert into sensor_observation(timestamp_utc,sensor_id,value) values(?,?,?)', (stamp, temp, 31.0))
+    w.executemany('insert into sensor_observation(timestamp_utc,sensor_id,value) values(?,?,?)',
+                  [(stamp - 60, temp, 30.5), (stamp, temp, 31.0), (stamp + 60, temp, 30.8),
+                   (stamp + 7200, temp, 44.0), (stamp + 7260, temp, 20.0)])  # a lone spike is not a record
     w.commit()
     w.close()
     now = int(datetime(2023, 6, 2, tzinfo=timezone.utc).timestamp())
@@ -980,7 +982,7 @@ def test_minute_records_combine_live_and_archive(tmp_path):
         again = pub.minute_records_data(c, now, data)
     finally:
         c.close()
-    assert data['archive'] and data['records']['hottest']['value'] == 31.0
+    assert data['archive'] and data['records']['hottest']['value'] == 31.0 and data['records']['hottest']['when'].startswith('2023-06-01T12')
     assert data['records']['coldest']['value'] == 5.5  # the archive's value; the live DB has only the new reading
     assert data['records']['gust']['value'] == 9.0
     assert data['since'].startswith('2022-12-01') and again['archive_part'] == data['archive_part']

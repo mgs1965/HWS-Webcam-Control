@@ -1,3 +1,6 @@
+#### V2026.12.11.02
+- Records: spike-proof all-time records (neighbour agreement), one merged all-time tile, rain rate, warmest night, coldest day
+
 #### V2026.12.11.01
 - Release tool: auto date prefix from today (fixes wrong 12.10 prefix); stricter all-time record ranges
 

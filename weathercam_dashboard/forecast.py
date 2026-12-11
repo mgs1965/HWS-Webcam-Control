@@ -76,7 +76,7 @@ PLAUSIBLE={'temp_max_c':(-30,45),'temp_min_c':(-30,45)}
 def records_data(daily,now):
  """Weather records for this month, this year and all stored days, from the daily rows."""
  scopes={'month':now.strftime('%Y-%m'),'year':now.strftime('%Y'),'all':''}
- picks=(('hottest_c','temp_max_c',max),('coldest_c','temp_min_c',min),('wettest_mm','rain_mm',max),('gust_mph','wind_gust_mph',max),('pressure_high_hpa','pressure_max_hpa',max),('pressure_low_hpa','pressure_min_hpa',min))
+ picks=(('hottest_c','temp_max_c',max),('coldest_c','temp_min_c',min),('wettest_mm','rain_mm',max),('gust_mph','wind_gust_mph',max),('pressure_high_hpa','pressure_max_hpa',max),('pressure_low_hpa','pressure_min_hpa',min),('warmest_night_c','temp_min_c',max),('coldest_day_c','temp_max_c',min))
  out={}
  for scope,prefix in scopes.items():
   rows=[r for r in daily if str(r.get('date','')).startswith(prefix)];rec={'days':len(rows),'first':rows[0]['date'] if rows else None}

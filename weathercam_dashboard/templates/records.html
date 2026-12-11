@@ -7,8 +7,8 @@
 <script>
 const {D,$,has,el,tile}=HWS.page();(async()=>{if(!D.records&&location.protocol!=='file:'){try{Object.assign(D,await(await fetch('weather_records.json?ts='+Date.now(),{cache:'no-store'})).json())}catch(e){}}
 const F=(v,d,u,delta)=>HWS.fmt(v,d,u,delta),day=s=>new Date(s+'T12:00:00'),hm=s=>s?new Date(s).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'–';
-const R=D.records||{},SCOPES=[['month','This month'],['year','This year'],['all','All stored days']];
-const ROWS=[['hottest_c','Hottest day','°C',1],['coldest_c','Coldest night','°C',1],['wettest_mm','Wettest day','mm',1],['gust_mph','Strongest gust','mph',0],['pressure_high_hpa','Highest pressure','mb',1],['pressure_low_hpa','Lowest pressure','mb',1]];
+const R=D.records||{},SCOPES=[['month','This month'],['year','This year']];
+const ROWS=[['hottest_c','Hottest day','°C',1],['coldest_c','Coldest night','°C',1],['wettest_mm','Wettest day','mm',1],['gust_mph','Strongest gust','mph',0],['pressure_high_hpa','Highest pressure','mb',1],['pressure_low_hpa','Lowest pressure','mb',1]],ALLROWS=[['hottest_c','Hottest day','°C',1],['coldest_c','Coldest night','°C',1]];
 for(const[k,l]of SCOPES){const r=R[k]||{},c=el('section','s-card',undefined,$('grid'));el('h2','',l+' ('+(r.days||0)+' days)',c);const t=el('table','s-table',undefined,c);
  const add=(a,b,d)=>{const row=t.insertRow();row.insertCell().textContent=a;row.insertCell().textContent=b;row.insertCell().textContent=d||''};
  for(const[key,label,unit,dg]of ROWS)if(r[key])add(label,F(r[key].value,dg,' '+unit),r[key].date);
@@ -16,9 +16,23 @@ for(const[k,l]of SCOPES){const r=R[k]||{},c=el('section','s-card',undefined,$('g
  if(!t.rows.length)el('p','muted','No data yet',c)}
 $('intro').textContent='Records come from the daily values stored by the dashboard'+(R.all&&R.all.first?' since '+R.all.first:'')+'. Import older Meteobridge history with weather_station.py --backfill to extend them.';
 HWS.csvButton($('intro'),'Download CSV','hws-records.csv',()=>{const rows=[];for(const[k,l]of SCOPES){const r=R[k]||{};for(const[key,label,unit]of ROWS)if(r[key])rows.push([l,label,r[key].value,unit,r[key].date]);if(r.rain_total_mm!==undefined)rows.push([l,'Total rain',r.rain_total_mm,'mm','']),rows.push([l,'Rain days (0.2 mm+)',r.rain_days,'days',''])}return{header:['scope','record','value','unit','date'],rows}});
-if((D.legacy||[]).length){const c=el('section','s-card',undefined,$('grid'));el('h2','','Earlier records (from the old site)',c);const t=el('table','s-table',undefined,c);for(const r of D.legacy){const x=t.insertRow();x.insertCell().textContent=r.label;x.insertCell().textContent=F(r.value,1,' '+r.unit);x.insertCell().textContent=r.date}}
-const M=D.minute_records;if(M&&M.records){const c=el('section','s-card',undefined,$('grid'));el('h2','','All-time records'+(M.since?' (since '+M.since.slice(0,10)+')':''),c);const t=el('table','s-table',undefined,c);
- for(const[k,l,d]of[['hottest','Hottest',1],['coldest','Coldest',1],['gust','Strongest gust',0],['wind_average','Highest average wind',0],['pressure_high','Highest pressure',1],['pressure_low','Lowest pressure',1],['humidity_low','Lowest humidity',0],['solar','Peak solar',0],['uv','Peak UV',1]]){const r=M.records[k];if(!r)continue;const x=t.insertRow();x.insertCell().textContent=l;x.insertCell().textContent=F(r.value,d,' '+r.unit);x.insertCell().textContent=String(r.when||'').replace('T',' ').slice(0,16)+' UTC'}
- el('p','muted','Highest or lowest single reading in the station minute data'+(M.archive?', including the Weather Display archive.':'.'),c)}
+{const c=el('section','s-card',undefined,$('grid')),M=(D.minute_records||{}).records||{},A=R.all||{},L={};for(const r of D.legacy||[])L[r.label]=r;
+ el('h2','','All-time records'+((D.minute_records||{}).since?' (since '+D.minute_records.since.slice(0,10)+')':''),c);const t=el('table','s-table',undefined,c),rows=[];
+ const when=w=>String(w||'').replace('T',' ').slice(0,16)+' UTC';
+ const add=(label,v,d,u,date)=>{if(v===undefined||v===null)return;rows.push([label,v,d,u,date]);const x=t.insertRow();x.insertCell().textContent=label;x.insertCell().textContent=F(v,d,' '+u);x.insertCell().textContent=date||''};
+ const m=(label,k,d,fallback)=>{const r=M[k];if(r)return add(label,r.value,d,r.unit,when(r.when));if(fallback)add(label,fallback.value,d,fallback.u,fallback.date)};
+ m('Hottest','hottest',1,A.hottest_c&&{value:A.hottest_c.value,u:'°C',date:A.hottest_c.date});
+ m('Coldest','coldest',1,L['Lowest temperature']&&{value:L['Lowest temperature'].value,u:'°C',date:L['Lowest temperature'].date});
+ if(A.warmest_night_c)add('Warmest night (lowest temperature of the day)',A.warmest_night_c.value,1,'°C',A.warmest_night_c.date);
+ if(A.coldest_day_c)add('Coldest day (highest temperature of the day)',A.coldest_day_c.value,1,'°C',A.coldest_day_c.date);
+ m('Strongest gust','gust',0,A.gust_mph&&{value:A.gust_mph.value,u:'mph',date:A.gust_mph.date});
+ m('Highest average wind','wind_average',0);
+ m('Highest pressure','pressure_high',1,A.pressure_high_hpa&&{value:A.pressure_high_hpa.value,u:'mb',date:A.pressure_high_hpa.date});
+ m('Lowest pressure','pressure_low',1,A.pressure_low_hpa&&{value:A.pressure_low_hpa.value,u:'mb',date:A.pressure_low_hpa.date});
+ m('Lowest humidity','humidity_low',0);m('Peak solar radiation','solar',0);m('Peak UV index','uv',1);m('Highest rain rate','rain_rate',1);
+ const w=A.wettest_mm||(L['Wettest day']&&{value:L['Wettest day'].value,date:L['Wettest day'].date});if(w)add('Wettest day',w.value,1,'mm',w.date);
+ if(A.rain_total_mm!==undefined){add('Total rain ('+(A.days||0)+' stored days)',A.rain_total_mm,1,'mm','');add('Rain days (0.2 mm+)',A.rain_days,0,'days','')}
+ if(!rows.length)el('p','muted','No data yet',c);else el('p','muted','Single readings only count when the readings either side agree, so sensor spikes are ignored.'+((D.minute_records||{}).archive?' Includes the Weather Display archive.':''),c);
+ HWS.csvButton($('intro'),'Download all-time CSV','hws-all-time-records.csv',()=>({header:['record','value','unit','date'],rows:rows.map(r=>[r[0],r[1],r[3],r[4]])}))}
 const Y=D.year_records;if(Y&&Object.keys(Y).length){$('yr').hidden=false;const t=el('table','s-table',undefined,$('yrbody'));for(const[k,l,u]of[['temp_max_c','Hottest','°C'],['temp_min_c','Coldest','°C'],['pressure_max_hpa','Highest pressure','mb'],['pressure_min_hpa','Lowest pressure','mb']])if(Y[k]){const r=t.insertRow();r.insertCell().textContent=l;r.insertCell().textContent=F(Y[k].value,1,' '+u);r.insertCell().textContent=String(Y[k].when||'').slice(0,10)}}
 })();</script></div></body></html>

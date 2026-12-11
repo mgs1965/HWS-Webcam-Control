@@ -2,6 +2,7 @@
 """One-command release.
 
   python3 tools/release.py 55.12 "What changed"                   bump, test and build a dotted release
+  python3 tools/release.py auto "What changed" --publish          today's date prefix, next sequence number
   python3 tools/release.py V2026-11-24-01 "What changed" --publish also publish a date-based release
 
 The new version is written to every file that carries it, the changelog and manifest get a new entry,
@@ -31,6 +32,13 @@ def current_version():
     return re.search(r'VERSION="V(' + VERSION_PATTERN + r')"', (ROOT / 'version.py').read_text(encoding='utf-8')).group(1)
 
 
+def next_dated(old, today):
+    """Today's YYYY.MM.DD.NN, continuing the sequence when the current version is already from today."""
+    prefix = today.strftime('%Y.%m.%d')
+    match = re.fullmatch(r'(\d{4}\.\d{2}\.\d{2})\.(\d{2})', old)
+    return '%s.%02d' % (prefix, int(match.group(2)) + 1 if match and match.group(1) == prefix else 1)
+
+
 def bump(old, new, today):
     pattern = re.compile(r'(?<![\d.])' + re.escape(old) + r'(?!\.?\d)')
     for name in VERSIONED:
@@ -56,7 +64,11 @@ def main():
     ap.add_argument('--publish', action='store_true', help='commit, push main and create the GitHub release')
     args = ap.parse_args()
     CHANGE = args.change.strip()
-    new, old = args.version.lstrip('Vv'), current_version()
+    old = current_version()
+    new = next_dated(old, date.today()) if args.version == 'auto' else args.version.lstrip('Vv')
+    stamp = re.match(r'(\d{4})\.(\d{2})\.(\d{2})\.\d{2}$', new)
+    if stamp and '.'.join(stamp.groups()) != date.today().strftime('%Y.%m.%d'):
+        sys.exit('Version date prefix %s is not today (%s); use "auto"' % ('.'.join(stamp.groups()), date.today().isoformat()))
     if not re.fullmatch(VERSION_PATTERN, new):
         sys.exit('Version must be dotted (55.14) or date-based (2026-11-24-01)')
     if new != old:

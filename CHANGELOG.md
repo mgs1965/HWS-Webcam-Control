@@ -1,3 +1,6 @@
+#### V2026.12.11.01
+- Release tool: auto date prefix from today (fixes wrong 12.10 prefix); stricter all-time record ranges
+
 #### V2026.12.10.20
 - All-time records: stricter solar, UV and wind plausibility
 

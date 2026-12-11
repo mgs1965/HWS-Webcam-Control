@@ -61,6 +61,15 @@ DERIVED_FIELDS = (
  ('wet_bulb_c','th0wetbulb-act=c'),('wind_chill_c','wind0chill-act=c'),
  ('lightning_distance','lgt0distance-act'),('lightning_energy','lgt0energy-act'),
 )
+# Davis transmitters report a low-battery flag (0 ok, 1 low) and a radio signal strength, not a voltage.
+BATTERY_UNITS = (
+ ('iss','Main sensor (rain, temperature, solar, UV)',('th0lowbat-act','rain0lowbat-act','sol0lowbat-act','uv0lowbat-act'),'th0signal-act'),
+ ('wind','Wind',('wind0lowbat-act',),'wind0signal-act'),
+ ('greenhouse','Greenhouse',('th11lowbat-act',),'th11signal-act'),
+ ('ground','Ground temperature',('t3lowbat-act',),'t3signal-act'),
+ ('soil','Soil',('th10lowbat-act',),'th10signal-act'),
+)
+BATTERY_FIELDS = tuple((f'{unit}_low{i}',expr) for unit,_n,lows,_s in BATTERY_UNITS for i,expr in enumerate(lows))+tuple((f'{unit}_signal',sig) for unit,_n,_l,sig in BATTERY_UNITS)
 DAILY_FIELDS = (
  ('rain_today_mm','rain0total-sumday=mm'),
  ('wind_gust_max_today_mph','wind0wind-dmax=mph'),
@@ -97,6 +106,7 @@ def fetch(rows,base,env,timeout):
   fields.extend((f'h{i}',expr) for i,(_name,expr) in enumerate(HEALTH_FIELDS))
   fields.extend((f'd{i}',expr) for i,(_name,expr) in enumerate(DERIVED_FIELDS))
   fields.extend((f'y{i}',expr) for i,(_name,expr) in enumerate(DAILY_FIELDS))
+  fields.extend((f'b{i}',expr) for i,(_name,expr) in enumerate(BATTERY_FIELDS))
  template=';'.join(f'{k}=[{e}]' for k,e in fields);url=base+'?template='+urllib.parse.quote(template,safe='')
  with urllib.request.urlopen(urllib.request.Request(url,headers=request_headers(env)),timeout=timeout) as response:
   raw=response.read(65537)
@@ -252,6 +262,26 @@ def parse_optional_fields(values,fields,prefix):
     out[name]=value
   except ValueError:pass
  return out
+
+def battery_rows(values):
+ """[(unit, low_battery 0/1 or None, signal dBm or None)] from the b* template fields."""
+ got=parse_optional_fields(values,BATTERY_FIELDS,'b');out=[]
+ for unit,_name,lows,_sig in BATTERY_UNITS:
+  flags=[got[f'{unit}_low{i}'] for i in range(len(lows)) if f'{unit}_low{i}' in got]
+  signal=got.get(f'{unit}_signal')
+  if flags or signal is not None:out.append((unit,int(max(flags)>=1) if flags else None,signal))
+ return out
+
+def write_battery(db,rows,now):
+ if not rows:return 0
+ c=sqlite3.connect(db,timeout=30)
+ try:
+  minute=int(now.timestamp())//60*60
+  with c:
+   c.execute('CREATE TABLE IF NOT EXISTS sensor_battery_health(timestamp_utc INTEGER NOT NULL,unit TEXT NOT NULL,low_battery INTEGER,signal_dbm REAL,PRIMARY KEY(timestamp_utc,unit)) WITHOUT ROWID')
+   c.executemany('INSERT OR REPLACE INTO sensor_battery_health(timestamp_utc,unit,low_battery,signal_dbm) VALUES(?,?,?,?)',[(minute,u,l,s) for u,l,s in rows])
+  return len(rows)
+ finally:c.close()
 
 def write_derived_daily(db,derived,daily,now):
  c=sqlite3.connect(db,timeout=30)
@@ -417,7 +447,7 @@ def main():
   source,sensors=validate_db(a.db,rows);code_by_sid={sid:code for (st,code),sid in sensors.items()}
  signal.signal(signal.SIGINT,handle);signal.signal(signal.SIGTERM,handle)
  while not STOP:
-  started=time.monotonic();now=dt.datetime.now(UTC);accepted=[];rejected=[];health={};derived={};daily={}
+  started=time.monotonic();now=dt.datetime.now(UTC);accepted=[];rejected=[];health={};derived={};daily={};battery=[]
   for station in sorted(set(r[0] for r in rows)):
    group=[r for r in rows if r[0]==station]
    try:
@@ -425,14 +455,14 @@ def main():
     if station==0:
      health=parse_health(response)
      derived=parse_optional_fields(response,DERIVED_FIELDS,'d')
-     daily=parse_optional_fields(response,DAILY_FIELDS,'y')
+     daily=parse_optional_fields(response,DAILY_FIELDS,'y');battery=battery_rows(response)
    except (urllib.error.URLError,TimeoutError,OSError,ValueError) as exc:rejected.append((f'station_{station}',f'request failed: {type(exc).__name__}'))
   print(f'{now.isoformat()} accepted={len(accepted)} rejected={len(rejected)} commit={a.commit}',flush=True)
   for st,code,epoch,value,flags,stamp in accepted:print(f'  station={st} {code:20} value={value:g} source_utc={stamp} epoch={epoch}',flush=True)
   if rejected:print('  rejected:',rejected[:20],flush=True)
   if a.commit:
    added,rawdup=stage(a.db,accepted,sensors,now);ins,exists,conf,samples=finalize(a.db,source,code_by_sid,dt.datetime.now(UTC),a.finalize_lag,a.raw_retention_days)
-   health_written=write_health(a.db,health,dt.datetime.now(UTC))
+   health_written=write_health(a.db,health,dt.datetime.now(UTC));write_battery(a.db,battery,dt.datetime.now(UTC))
    derived_written,daily_written=write_derived_daily(a.db,derived,daily,dt.datetime.now(UTC))
    print(f'  raw_added={added} raw_duplicates={rawdup} finalized_samples={samples} minute_inserted={ins} existing_minutes={exists} minute_conflicts={conf} health_fields={health_written} derived_fields={derived_written} daily_fields={daily_written}',flush=True)
   if not a.interval:break

@@ -1022,3 +1022,18 @@ def test_graph_history_rain_and_gaps():
     assert out['rain_today_mm'][-1] == 0.2 and 0.8 in out['rain_today_mm']
     assert len(out['t']) == len(out['temperature_c']) == 27
     assert out['temperature_c'][0] is not None and out['humidity_percent'][0] is None
+
+
+def test_sensor_battery_collection():
+    import sqlite3
+    col = load_source_module('col_batt', ROOT / 'meteobridge/tools/weather_collector_v3_3.py')
+    pub = load_source_module('pub_batt', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    values = {f'b{i}': '0.0' for i in range(len(col.BATTERY_FIELDS))}
+    values['b3'] = '1.0'
+    rows = col.battery_rows(values)
+    assert rows[0][0] == 'iss' and rows[0][1] == 1 and rows[1][1] == 0
+    c = sqlite3.connect(':memory:')
+    c.execute('CREATE TABLE sensor_battery_health(timestamp_utc INTEGER NOT NULL,unit TEXT NOT NULL,low_battery INTEGER,signal_dbm REAL,PRIMARY KEY(timestamp_utc,unit))')
+    c.executemany('INSERT INTO sensor_battery_health VALUES(?,?,?,?)', [(1000 + 60 * i, 'wind', int(i < 2), -70.0) for i in range(5)])
+    data = pub.battery_data(c, 1300)
+    assert data['units'][0]['unit'] == 'wind' and data['units'][0]['low_minutes_30d'] == 2 and data['units'][0]['low_battery'] is False

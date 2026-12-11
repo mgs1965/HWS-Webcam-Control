@@ -638,7 +638,7 @@ def generate(upload=False):
   'config':safe_config,
  }
  template=(Path(__file__).resolve().parent/'templates/dashboard.html').read_text()
- payload['meteobridge_health']=meteobridge_health(now,weather,station,graphs.get('daily') or [],weather_archive())
+ payload['meteobridge_health']=meteobridge_health(now,weather,station,graphs.get('daily') or [],weather_archive(),weather_sensor_battery())
  payload.update({'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
  if template.count('__DATA__') != 1:raise RuntimeError('Dashboard template must contain exactly one data placeholder')
  template=site_document('dashboard.html',template)

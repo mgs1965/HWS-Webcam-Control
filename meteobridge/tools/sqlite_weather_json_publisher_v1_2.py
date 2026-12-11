@@ -1670,6 +1670,26 @@ def graph_history_data(c,catalogue,now):
  month_start=int(d.replace(day=1,hour=0,minute=0,second=0,microsecond=0).timestamp())
  return {'source':'sqlite-v3','updated':iso(now),'7d':graph_history_window(c,catalogue,now,now-7*86400,3600),'month':graph_history_window(c,catalogue,now,month_start,10800)}
 
+BATTERY_NAMES={'iss':'Main sensor (rain, temperature, solar, UV)','wind':'Wind','greenhouse':'Greenhouse','ground':'Ground temperature','soil':'Soil'}
+
+def battery_data(c,now):
+ """Latest low-battery flag and radio signal per outdoor transmitter, with 7 and 30 day history."""
+ out={'source':'sqlite-v3','updated':iso(now),'units':[]}
+ if not c.execute("SELECT 1 FROM sqlite_master WHERE name='sensor_battery_health'").fetchone():return out
+ for unit,name in BATTERY_NAMES.items():
+  last=c.execute('SELECT timestamp_utc,low_battery,signal_dbm FROM sensor_battery_health WHERE unit=? ORDER BY timestamp_utc DESC LIMIT 1',(unit,)).fetchone()
+  if not last:continue
+  item={'unit':unit,'name':name,'last_seen':iso(last[0]),'age_seconds':now-last[0],'low_battery':None if last[1] is None else bool(last[1]),'signal_dbm':last[2]}
+  for days in (7,30):
+   r=c.execute('SELECT COUNT(low_battery),SUM(low_battery),AVG(signal_dbm),MIN(signal_dbm),MIN(timestamp_utc) FROM sensor_battery_health WHERE unit=? AND timestamp_utc>=?',(unit,now-days*86400)).fetchone()
+   item[f'low_minutes_{days}d']=int(r[1] or 0);item[f'samples_{days}d']=r[0];item[f'signal_avg_{days}d']=round(r[2],1) if r[2] is not None else None;item[f'signal_min_{days}d']=r[3]
+  row=c.execute('SELECT MAX(timestamp_utc) FROM sensor_battery_health WHERE unit=? AND low_battery=1',(unit,)).fetchone()
+  item['last_low']=iso(row[0]) if row and row[0] else None
+  first=c.execute('SELECT MIN(timestamp_utc) FROM sensor_battery_health WHERE unit=?',(unit,)).fetchone()[0]
+  item['monitored_since']=iso(first)
+  out['units'].append(item)
+ return out
+
 def write_minute_records(c,now,out_dir,force=False):
  path=out_dir/'weather_minute_records.json'
  try:previous=json.loads(path.read_text())
@@ -1861,6 +1881,7 @@ def main():
   write_data_quality(c,now,a.out_dir,a.quality_full)
   write_minute_records(c,now,a.out_dir,a.quality_full)
   atomic_json(a.out_dir/'weather_graph_history.json',graph_history_data(c,catalogue,now))
+  atomic_json(a.out_dir/'weather_sensor_battery.json',battery_data(c,now))
   atomic_json(a.out_dir/'weather_station_minute.json',minute)
   atomic_json(a.out_dir/'weather_rainfall_minute.json',rainfall_minute)
   atomic_json(a.out_dir/'weather_rainfall_daily.json',rainfall_daily)

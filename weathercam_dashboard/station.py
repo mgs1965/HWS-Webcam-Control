@@ -7,6 +7,10 @@ def weather_backfill_status():
  data=jsonfile(LD/'weather_backfill_status.json')
  return data if isinstance(data,dict) and data.get('updated') and 'rows_inserted' in data else None
 
+def weather_sensor_battery():
+ data=jsonfile(LD/'weather_sensor_battery.json')
+ return data.get('units') if isinstance(data,dict) and isinstance(data.get('units'),list) else []
+
 def weather_graph_history():
  data=jsonfile(LD/'weather_graph_history.json')
  return data if isinstance(data,dict) and data.get('source')=='sqlite-v3' else None

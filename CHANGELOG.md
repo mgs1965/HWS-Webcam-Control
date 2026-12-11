@@ -1,3 +1,6 @@
+#### V2026.12.11.11
+- Tempest and Ecowitt battery voltage collector
+
 #### V2026.12.11.10
 - Battery flags for Ecowitt and Tempest
 

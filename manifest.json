@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.11.06",
+  "release": "V2026.12.11.07",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.11.06.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.11.06",
+  "package": "HWS-Webcam-Control-2026.12.11.07.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.11.07",
   "built": "2026-12-11",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Graphs from SQLite: complete 7-day and month series, rain accumulation",
     "Collect exact minute rain for Davis and Tempest as well as Wittboy",
     "Rain records: heaviest 10 minutes and 1 hour",
     "Records page: drop the duplicate year-to-date tile and the unreliable rain-rate record",

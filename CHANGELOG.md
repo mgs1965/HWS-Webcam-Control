@@ -1,3 +1,6 @@
+#### V2026.12.11.07
+- Graphs from SQLite: complete 7-day and month series, rain accumulation
+
 #### V2026.12.11.06
 - Collect exact minute rain for Davis and Tempest as well as Wittboy
 

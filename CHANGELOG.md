@@ -1,3 +1,6 @@
+#### V2026.12.11.08
+- Sensor battery/signal health collection; graph rain falls back to minute counter
+
 #### V2026.12.11.07
 - Graphs from SQLite: complete 7-day and month series, rain accumulation
 

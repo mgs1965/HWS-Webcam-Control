@@ -1,3 +1,6 @@
+#### V2026.12.11.14
+- Fix publisher crash for lightning battery unit
+
 #### V2026.12.11.13
 - Ecowitt lightning sensor battery
 

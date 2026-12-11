@@ -1,3 +1,6 @@
+#### V2026.12.11.19
+- Backfill runs at night with a gentler request rate
+
 #### V2026.12.11.18
 - Live collector polls every 30s and carries slow-sensor readings across empty minutes
 

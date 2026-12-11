@@ -46,6 +46,9 @@ RETRY_AFTER_SECONDS = 3 * 86400
 # Hours where Meteobridge supplied nothing new are almost certainly gaps in its own
 # record, so they are retried far less often than hours that partly filled.
 NO_DATA_RETRY_SECONDS = 14 * 86400
+# Meteobridge never gains minutes for hours more than a month old, so empty ones are retried rarely.
+OLD_NO_DATA_AGE_SECONDS = 30 * 86400
+OLD_NO_DATA_RETRY_SECONDS = 120 * 86400
 DEFAULT_BUDGET = 400
 MAX_CONSECUTIVE_ERRORS = 5
 PROGRESS_EVERY = 25
@@ -119,7 +122,7 @@ CREATE TABLE IF NOT EXISTS hws_backfill_hour_attempt (
 
 
 def find_incomplete_hours(db, sensor_id, start, end, now, retry_after,
-                          no_data_retry=NO_DATA_RETRY_SECONDS):
+                          no_data_retry=NO_DATA_RETRY_SECONDS, not_before=None):
     """Return (hour start, rows present) for hours in [start, end) with <60
     observations, oldest first, excluding hours attempted recently."""
     first_hour = (start // 3600) * 3600
@@ -131,6 +134,8 @@ def find_incomplete_hours(db, sensor_id, start, end, now, retry_after,
             "SELECT MIN(timestamp_utc) FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=?",
             (sensor_id, first_hour)).fetchone()[0]
         first_hour = deep_start if first_row is None else min(max(first_hour, (first_row // 3600) * 3600), deep_start)
+    if not_before is not None:
+        first_hour = max(first_hour, (not_before // 3600) * 3600)
     counts = dict(
         db.execute(
             """
@@ -149,7 +154,8 @@ def find_incomplete_hours(db, sensor_id, start, end, now, retry_after,
             "WHERE sensor_id=?",
             (sensor_id,),
         )
-        if attempted_at > now - (retry_after if inserted else no_data_retry)
+        if attempted_at > now - (retry_after if inserted else
+                                 OLD_NO_DATA_RETRY_SECONDS if hour_utc < now - OLD_NO_DATA_AGE_SECONDS else no_data_retry)
     }
     hours = []
     hour = first_hour
@@ -214,6 +220,13 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
         for sid, st, code in db.execute("SELECT id,station_id,code FROM sensor")
     }
 
+    # A station cannot have history from before its first stored row (Tempest began 30 Nov 2026).
+    station_start = {}
+    for (st, _code), sid in sensor_ids.items():
+        first = db.execute("SELECT MIN(timestamp_utc) FROM sensor_observation WHERE sensor_id=?", (sid,)).fetchone()[0]
+        if first is not None:
+            station_start[st] = min(first, station_start.get(st, first))
+
     work = []
     skipped = []
     inactive = []
@@ -231,10 +244,12 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
         ).fetchone():
             inactive.append((station, code))  # never written: nothing to back-fill into
             continue
-        for hour, present in find_incomplete_hours(db, sid, start, end, now, RETRY_AFTER_SECONDS):
+        for hour, present in find_incomplete_hours(db, sid, start, end, now, RETRY_AFTER_SECONDS,
+                                                   not_before=station_start.get(station)):
             work.append((hour, station, code, source_sensor, scale, sid, lo, hi, flags, present))
-    # Biggest gaps first; core sensors lead each station-hour so offline hours are cheap.
-    work.sort(key=lambda w: (w[9], w[0], w[1], w[2] not in CORE_SENSORS, w[2]))
+    # Newest hours first, so the budget goes to gaps that show on the dashboard before ancient history;
+    # core sensors lead each station-hour so offline hours are cheap.
+    work.sort(key=lambda w: (-w[0], w[1], w[2] not in CORE_SENSORS, w[2]))
     per_sensor = {}
     for w in work:
         per_sensor[(w[1], w[2])] = per_sensor.get((w[1], w[2]), 0) + 1

@@ -157,6 +157,18 @@ class BackfillTests(unittest.TestCase):
         self.assertNotIn(HOUR, hours)  # nothing inserted 5 days ago: wait 14 days
         self.assertIn(HOUR - 3600, hours)  # partly filled: retry after 3 days
 
+    def test_old_empty_hours_wait_months_and_station_start_is_a_floor(self):
+        self.db.execute(bf.ATTEMPT_DDL)
+        old = NOW - 60 * 86400
+        self.db.execute("INSERT INTO hws_backfill_hour_attempt VALUES(10,?,?,0)", (old, NOW - 40 * 86400))
+        hours = [h for h, _ in bf.find_incomplete_hours(
+            self.db, 10, old, old + 7200, NOW, bf.RETRY_AFTER_SECONDS)]
+        self.assertNotIn(old, hours)
+        floor = NOW - 10 * 86400
+        hours = [h for h, _ in bf.find_incomplete_hours(
+            self.db, 10, NOW - 30 * 86400, NOW - 86400, NOW, bf.RETRY_AFTER_SECONDS, not_before=floor)]
+        self.assertEqual(min(hours), (floor // 3600) * 3600)
+
     def test_lookback_days_extends_the_window(self):
         old = bf.run(self.db, lambda s, h: "", lambda s: None, NOW, 1000, 1, False,
                      only={"th0temp"}, log=lambda *_: None)

@@ -77,6 +77,11 @@ def ecowitt_status(host):
     if ws90:
         out.append({'unit': 'ecowitt', 'voltage_v': number(ws90.get('voltage')), 'aux_voltage_v': number(ws90.get('ws90cap_volt')),
                     'rssi_dbm': number(info.get('rssi')), 'battery_level': int(number(ws90.get('battery'))) if number(ws90.get('battery')) is not None else None})
+    lightning = next((r for r in live.get('lightning', []) if isinstance(r, dict) and 'battery' in r), None)
+    linfo = next((s for s in sensors if isinstance(s, dict) and s.get('img') == 'wh57'), {}) if isinstance(sensors, list) else {}
+    if lightning and number(lightning.get('battery')) is not None:
+        out.append({'unit': 'ecowitt_lightning', 'voltage_v': None, 'aux_voltage_v': None,
+                    'rssi_dbm': number(linfo.get('rssi')), 'battery_level': int(number(lightning.get('battery')))})
     return out
 
 

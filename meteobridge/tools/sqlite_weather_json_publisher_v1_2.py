@@ -1670,7 +1670,7 @@ def graph_history_data(c,catalogue,now):
  month_start=int(d.replace(day=1,hour=0,minute=0,second=0,microsecond=0).timestamp())
  return {'source':'sqlite-v3','updated':iso(now),'7d':graph_history_window(c,catalogue,now,now-7*86400,3600),'month':graph_history_window(c,catalogue,now,month_start,10800)}
 
-BATTERY_NAMES={'iss':'Main sensor (rain, temperature, solar, UV)','wind':'Wind','greenhouse':'Greenhouse and soil','ground':'Ground temperature','ecowitt':'Ecowitt Wittboy','tempest':'Tempest'}
+BATTERY_NAMES={'iss':'Main sensor (rain, temperature, solar, UV)','wind':'Wind','greenhouse':'Greenhouse and soil','ground':'Ground temperature','ecowitt':'Ecowitt Wittboy','ecowitt_lightning':'Ecowitt lightning sensor','tempest':'Tempest'}
 
 def battery_data(c,now):
  """Latest low-battery flag and radio signal per outdoor transmitter, with 7 and 30 day history."""
@@ -1678,7 +1678,10 @@ def battery_data(c,now):
  if not c.execute("SELECT 1 FROM sqlite_master WHERE name='sensor_battery_health'").fetchone():return out
  for unit,name in BATTERY_NAMES.items():
   last=c.execute('SELECT timestamp_utc,low_battery,signal_dbm FROM sensor_battery_health WHERE unit=? ORDER BY timestamp_utc DESC LIMIT 1',(unit,)).fetchone()
-  if not last:continue
+  if not last:
+   v0=c.execute("SELECT MAX(timestamp_utc) FROM sensor_voltage_health WHERE unit=?",(unit,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE name='sensor_voltage_health'").fetchone() else None
+   if not v0 or not v0[0]:continue
+   last=(v0[0],None,None)
   item={'unit':unit,'name':name,'last_seen':iso(last[0]),'age_seconds':now-last[0],'low_battery':None if last[1] is None else bool(last[1]),'signal_dbm':last[2]}
   for days in (7,30):
    r=c.execute('SELECT COUNT(low_battery),SUM(low_battery),AVG(signal_dbm),MIN(signal_dbm),MIN(timestamp_utc) FROM sensor_battery_health WHERE unit=? AND timestamp_utc>=?',(unit,now-days*86400)).fetchone()

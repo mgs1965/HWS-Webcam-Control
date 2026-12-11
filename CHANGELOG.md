@@ -1,3 +1,6 @@
+#### V2026.12.11.18
+- Live collector polls every 30s and carries slow-sensor readings across empty minutes
+
 #### V2026.12.11.17
 - Backfill service timeout 2h
 

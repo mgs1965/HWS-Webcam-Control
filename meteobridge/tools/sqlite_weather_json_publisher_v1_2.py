@@ -1649,6 +1649,10 @@ def graph_history_window(c,catalogue,now,start,step):
   cum={};running={}
   for t,v in rows:
    d=t//86400;running[d]=running.get(d,0)+v;cum[t]=running[d]
+  if 'weather_daily_observation' in tables:
+   # Minute counter kept for the last few days covers days with no per-minute increments.
+   for t,v in c.execute('SELECT timestamp_utc,rain_today_mm FROM weather_daily_observation WHERE timestamp_utc>=? AND timestamp_utc<=? AND rain_today_mm IS NOT NULL ORDER BY timestamp_utc',(day0,now)):
+    if finite(v) and t//86400 not in running:cum[t]=v;totals[t//86400]=max(totals.get(t//86400,0),v)
   times=sorted(cum);i=0;carry=None
   for n,k in enumerate(keys):
    end=min((k+1)*step-1,now)

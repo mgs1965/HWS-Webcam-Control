@@ -67,8 +67,10 @@ BATTERY_UNITS = (
  ('wind','Wind',('wind0lowbat-act',),'wind0signal-act'),
  ('greenhouse','Greenhouse and soil',('th11lowbat-act','th10lowbat-act'),'th11signal-act'),
  ('ground','Ground temperature',('t3lowbat-act',),'t3signal-act'),
+ ('ecowitt','Ecowitt Wittboy',('th1!0lowbat-act','wind1!0lowbat-act','rain1!1lowbat-act','sol1!0lowbat-act'),None),
+ ('tempest','Tempest',('th2!0lowbat-act','wind2!0lowbat-act','rain2!0lowbat-act','sol2!0lowbat-act','uv2!0lowbat-act'),None),
 )
-BATTERY_FIELDS = tuple((f'{unit}_low{i}',expr) for unit,_n,lows,_s in BATTERY_UNITS for i,expr in enumerate(lows))+tuple((f'{unit}_signal',sig) for unit,_n,_l,sig in BATTERY_UNITS)
+BATTERY_FIELDS = tuple((f'{unit}_low{i}',expr) for unit,_n,lows,_s in BATTERY_UNITS for i,expr in enumerate(lows))+tuple((f'{unit}_signal',sig) for unit,_n,_l,sig in BATTERY_UNITS if sig)
 DAILY_FIELDS = (
  ('rain_today_mm','rain0total-sumday=mm'),
  ('wind_gust_max_today_mph','wind0wind-dmax=mph'),

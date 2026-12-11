@@ -1,3 +1,6 @@
+#### V2026.12.11.05
+- Rain records: heaviest 10 minutes and 1 hour
+
 #### V2026.12.11.04
 - Records page: drop the duplicate year-to-date tile and the unreliable rain-rate record
 

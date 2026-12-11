@@ -1473,7 +1473,7 @@ MINUTE_RECORDS=(
  ('gust','wind0wind','max',0,150,'mph',35),('wind_average','wind0avgwind','max',0,120,'mph',25),
  ('humidity_low','th0hum','min',5,100,'%',10),('solar','sol0rad','max',0,1300,'W/m²',250),('uv','uv0index','max',0,20,'index',2),
 )
-RECORD_VERSION='r6'
+RECORD_VERSION='r7'
 RECORD_CANDIDATES=400
 NEIGHBOUR_SECONDS=15*60
 
@@ -1489,6 +1489,75 @@ def _extreme(c,schema,code,kind,lo,hi,tol):
   around=[v for v in (_neighbour(c,schema,sid,ts,True),_neighbour(c,schema,sid,ts,False)) if v is not None]
   if around and all(abs(v-value)<=tol for v in around):return value,ts
  return None
+
+# Rainfall in a rolling window. The archive and the new daily counter are cumulative (they reset at midnight);
+# the live minute sensor holds per-minute amounts. Counter jumps that fall back again are treated as faults.
+RAIN_WINDOWS=(('rain_10min',600,60.0),('rain_1h',3600,120.0))
+RAIN_GAP_SECONDS=900
+RAIN_MAX_MINUTE=5.0
+
+def _counter_windows(rows):
+ best={k:None for k,_,_ in RAIN_WINDOWS}
+ hist=[];ptr={k:0 for k,_,_ in RAIN_WINDOWS};pending=None
+ def settle(item,nxt):
+  ts,v,amounts=item
+  if nxt is not None and nxt[0]-ts<=RAIN_GAP_SECONDS and nxt[1]<v-0.01 and nxt[1]>0.05:return
+  for k,amount in amounts.items():
+   if best[k] is None or amount>best[k][0]:best[k]=(round(amount,2),ts)
+ for ts,v in rows:
+  if v is None:continue
+  if pending is not None:settle(pending,(ts,v));pending=None
+  hist.append((ts,v));amounts={}
+  for k,w,cap in RAIN_WINDOWS:
+   i=ptr[k]
+   while i+1<len(hist) and hist[i+1][0]<=ts-w:i+=1
+   ptr[k]=i
+   bts,bv=hist[i]
+   if v>0 and bts<=ts-w and ts-w-bts<=RAIN_GAP_SECONDS:
+    amount=v-bv if v>=bv else v
+    if 0<amount<=cap:amounts[k]=amount
+  if amounts:pending=(ts,v,amounts)
+  low=min(ptr.values())
+  if low>1000:
+   del hist[:low-1]
+   for k in ptr:ptr[k]-=low-1
+ if pending is not None:settle(pending,None)
+ return best
+
+def _increment_windows(rows):
+ best={k:None for k,_,_ in RAIN_WINDOWS};recent=[]
+ for ts,v in rows:
+  if not 0<v<=RAIN_MAX_MINUTE:continue
+  recent.append((ts,v))
+  for k,w,cap in RAIN_WINDOWS:
+   amount=sum(x for t,x in recent if t>ts-w)
+   if amount<=cap and (best[k] is None or amount>best[k][0]):best[k]=(round(amount,2),ts)
+  del recent[:max(0,len(recent)-200)]
+ return best
+
+def _merge_rain(*parts):
+ out={}
+ for part in parts:
+  for k,row in (part or {}).items():
+   if row and (k not in out or row[0]>out[k][0]):out[k]=row
+ return out
+
+def rain_window_records(c,schema,archive):
+ sid=c.execute('SELECT id FROM '+schema+'.sensor WHERE station_id=0 AND code=?',('rain0total',)).fetchone()
+ if archive:
+  if not sid:return {}
+  return _counter_windows(c.execute('SELECT timestamp_utc,value FROM '+schema+'.sensor_observation WHERE sensor_id=? ORDER BY timestamp_utc',(sid[0],)))
+ try:first=c.execute('SELECT MIN(timestamp_utc) FROM weather_daily_observation').fetchone()[0]
+ except sqlite3.OperationalError:first=None
+ counter=_counter_windows(c.execute('SELECT timestamp_utc,rain_today_mm FROM weather_daily_observation ORDER BY timestamp_utc')) if first else {}
+ minute={}
+ if sid:
+  query='SELECT timestamp_utc,value FROM sensor_observation WHERE sensor_id=? AND value>0 AND timestamp_utc>=?'+(' AND timestamp_utc<?' if first else '')+' ORDER BY timestamp_utc'
+  args=(sid[0],ARCHIVE_END_EPOCH)+((first,) if first else ())
+  minute=_increment_windows(c.execute(query,args))
+ return _merge_rain(counter,minute)
+
+ARCHIVE_END_EPOCH=1672531200  # 2023-01-01 UTC: the archive owns everything before, live minute rows after
 
 def _span(c,schema):
  return c.execute('SELECT MIN(o.timestamp_utc),MAX(o.timestamp_utc) FROM '+schema+'.sensor_observation o JOIN '+schema+'.sensor s ON s.id=o.sensor_id WHERE s.station_id=0 AND s.code=?',('th0temp',)).fetchone()
@@ -1509,6 +1578,8 @@ def minute_records_data(c,now,previous=None):
   for key,code,kind,lo,hi,_,tol in MINUTE_RECORDS:
    row=_extreme(c,'archive',code,kind,lo,hi,tol)
    if row:archive_part[key]=list(row)
+  for key,row in rain_window_records(c,'archive',True).items():
+   if row:archive_part[key]=list(row)
  records={};first=None
  live_span=_span(c,'main')
  starts=[x for x in ((archive_part or {}).get('span',[None])[0],live_span[0]) if x]
@@ -1521,6 +1592,11 @@ def minute_records_data(c,now,previous=None):
   if not best:continue
   value,ts=(max if kind=='max' else min)(best,key=lambda r:(r[0],-r[1]) if kind=='max' else (r[0],r[1]))
   records[key]={'value':round(value,1),'unit':unit,'when':iso(ts)}
+ live_rain=rain_window_records(c,'main',False)
+ for key,_,_ in RAIN_WINDOWS:
+  best=[tuple(r) for r in (live_rain.get(key),(archive_part or {}).get(key)) if r]
+  if best:
+   value,ts=max(best,key=lambda r:(r[0],-r[1]));records[key]={'value':round(value,1),'unit':'mm','when':iso(ts)}
  out={'source':'sqlite-v3','updated':iso(now),'since':iso(first) if first else None,'updated_epoch':now,'record_version':RECORD_VERSION,'records':records,'archive':bool(signature)}
  if signature:out['archive_signature']=signature;out['archive_part']=archive_part
  return out

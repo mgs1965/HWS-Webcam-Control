@@ -30,6 +30,7 @@ HWS.csvButton($('intro'),'Download CSV','hws-records.csv',()=>{const rows=[];for
  m('Highest pressure','pressure_high',1,A.pressure_high_hpa&&{value:A.pressure_high_hpa.value,u:'mb',date:A.pressure_high_hpa.date});
  m('Lowest pressure','pressure_low',1,A.pressure_low_hpa&&{value:A.pressure_low_hpa.value,u:'mb',date:A.pressure_low_hpa.date});
  m('Lowest humidity','humidity_low',0);m('Peak solar radiation','solar',0);m('Peak UV index','uv',1);
+ m('Heaviest rain in 10 minutes','rain_10min',1);m('Heaviest rain in 1 hour','rain_1h',1);
  const w=A.wettest_mm||(L['Wettest day']&&{value:L['Wettest day'].value,date:L['Wettest day'].date});if(w)add('Wettest day',w.value,1,'mm',w.date);
  if(A.rain_total_mm!==undefined){add('Total rain ('+(A.days||0)+' stored days)',A.rain_total_mm,1,'mm','');add('Rain days (0.2 mm+)',A.rain_days,0,'days','')}
  if(!rows.length)el('p','muted','No data yet',c);else el('p','muted','Single readings only count when the readings either side agree, so sensor spikes are ignored.'+((D.minute_records||{}).archive?' Includes the Weather Display archive.':''),c);

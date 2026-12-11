@@ -991,3 +991,17 @@ def test_minute_records_combine_live_and_archive(tmp_path):
         assert not pub.minute_records_data(plain, now)['archive']
     finally:
         plain.close()
+
+
+def test_rain_window_records():
+    pub = load_source_module('pub_rain', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    base = 1_700_000_000
+    # Cumulative counter: 3 mm in the best ten minutes, an upward glitch that falls back is ignored.
+    rows = [(base + 60 * i, v) for i, v in enumerate([0, 0, 0.2, 0.2, 1.0, 2.0, 3.0, 3.2, 3.2, 3.2, 3.2, 3.2, 3.4, 3.4])]
+    rows = [(base - 3600, 0.0)] + rows
+    rows += [(base + 60 * 20, 40.0), (base + 60 * 21, 3.4)]
+    best = pub._counter_windows(rows)
+    assert best['rain_10min'][0] == 3.2 and best['rain_1h'][0] == 3.4
+    # Per-minute amounts: a single 25 mm minute is a sensor fault.
+    best = pub._increment_windows([(base, 0.2), (base + 60, 0.4), (base + 120, 25.6), (base + 3000, 0.2)])
+    assert best['rain_10min'][0] == 0.6 and best['rain_1h'][0] == 0.8

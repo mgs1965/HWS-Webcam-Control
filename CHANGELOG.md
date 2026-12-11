@@ -1,3 +1,6 @@
+#### V2026.12.11.15
+- Davis battery names, rain-at hour re-collection
+
 #### V2026.12.11.14
 - Fix publisher crash for lightning battery unit
 

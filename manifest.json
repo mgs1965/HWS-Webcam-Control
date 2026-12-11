@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.11.14",
+  "release": "V2026.12.11.15",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.11.14.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.11.14",
+  "package": "HWS-Webcam-Control-2026.12.11.15.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.11.15",
   "built": "2026-12-11",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Davis battery names, rain-at hour re-collection",
     "Fix publisher crash for lightning battery unit",
     "Ecowitt lightning sensor battery",
     "Health page shows Ecowitt array, capacitor and level",

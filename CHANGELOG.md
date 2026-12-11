@@ -1,3 +1,6 @@
+#### V2026.12.11.04
+- Records page: drop the duplicate year-to-date tile and the unreliable rain-rate record
+
 #### V2026.12.11.03
 - Records: wider wind tolerance, solar capped below the solar constant
 

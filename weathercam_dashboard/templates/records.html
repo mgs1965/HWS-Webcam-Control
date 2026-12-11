@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Weather records</title>
 </head><body class="s-base"><div class="s-page">
 <header class="s-head"><h1>Weather records</h1><div class="s-nav muted">__NAV__</div></header>
-<p class="muted" id="intro"></p><div class="s-grid records-grid" id="grid"></div><div class="s-card" id="yr" hidden><h2>Year to date (from the Meteobridge)</h2><div id="yrbody"></div></div>
+<p class="muted" id="intro"></p><div class="s-grid records-grid" id="grid"></div>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const {D,$,has,el,tile}=HWS.page();(async()=>{if(!D.records&&location.protocol!=='file:'){try{Object.assign(D,await(await fetch('weather_records.json?ts='+Date.now(),{cache:'no-store'})).json())}catch(e){}}
@@ -29,10 +29,9 @@ HWS.csvButton($('intro'),'Download CSV','hws-records.csv',()=>{const rows=[];for
  m('Highest average wind','wind_average',0);
  m('Highest pressure','pressure_high',1,A.pressure_high_hpa&&{value:A.pressure_high_hpa.value,u:'mb',date:A.pressure_high_hpa.date});
  m('Lowest pressure','pressure_low',1,A.pressure_low_hpa&&{value:A.pressure_low_hpa.value,u:'mb',date:A.pressure_low_hpa.date});
- m('Lowest humidity','humidity_low',0);m('Peak solar radiation','solar',0);m('Peak UV index','uv',1);m('Highest rain rate','rain_rate',1);
+ m('Lowest humidity','humidity_low',0);m('Peak solar radiation','solar',0);m('Peak UV index','uv',1);
  const w=A.wettest_mm||(L['Wettest day']&&{value:L['Wettest day'].value,date:L['Wettest day'].date});if(w)add('Wettest day',w.value,1,'mm',w.date);
  if(A.rain_total_mm!==undefined){add('Total rain ('+(A.days||0)+' stored days)',A.rain_total_mm,1,'mm','');add('Rain days (0.2 mm+)',A.rain_days,0,'days','')}
  if(!rows.length)el('p','muted','No data yet',c);else el('p','muted','Single readings only count when the readings either side agree, so sensor spikes are ignored.'+((D.minute_records||{}).archive?' Includes the Weather Display archive.':''),c);
  HWS.csvButton($('intro'),'Download all-time CSV','hws-all-time-records.csv',()=>({header:['record','value','unit','date'],rows:rows.map(r=>[r[0],r[1],r[3],r[4]])}))}
-const Y=D.year_records;if(Y&&Object.keys(Y).length){$('yr').hidden=false;const t=el('table','s-table',undefined,$('yrbody'));for(const[k,l,u]of[['temp_max_c','Hottest','°C'],['temp_min_c','Coldest','°C'],['pressure_max_hpa','Highest pressure','mb'],['pressure_min_hpa','Lowest pressure','mb']])if(Y[k]){const r=t.insertRow();r.insertCell().textContent=l;r.insertCell().textContent=F(Y[k].value,1,' '+u);r.insertCell().textContent=String(Y[k].when||'').slice(0,10)}}
 })();</script></div></body></html>

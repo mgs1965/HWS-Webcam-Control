@@ -1,3 +1,6 @@
+#### V2026.12.10.17
+- Pre-2023 minute history in a separate read-only archive DB (tools/build_archive_db.py), attached by the publisher for the data-quality months and copied to the NAS once by the SQLite backup.
+
 #### V2026.12.10.16
 - Installer now deploys collector, publisher, Wittboy rain and SQLite backup units; collector watchdog, per-station quality and cross-station alerts; Davis radio link on Data quality page; back-fill covers all Meteobridge history (to Jan 2023); finaliser gap report; daily record fix
 

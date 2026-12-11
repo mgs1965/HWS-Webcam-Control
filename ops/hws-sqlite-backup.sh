@@ -130,4 +130,21 @@ mapfile -t files < <(find "$OUT" -maxdepth 1 -type f -name "${PREFIX}-*.db.gz" -
 for ((i=KEEP;i<${#files[@]};i++)); do
   rm -f -- "$OUT/${files[i]}" "$OUT/${files[i]}.sha256"
 done
+# The pre-2023 archive never changes, so it is copied to the NAS once, not nightly.
+backup_archive_once() {
+  local src=${HWS_ARCHIVE_DB:-/mnt/weathercam/data/harpenden_weather_archive.db}
+  [[ -f $src && -n $REMOTE && -d $REMOTE && -w $REMOTE ]] || return 0
+  compgen -G "$REMOTE/${PREFIX}_archive-*.db.gz" >/dev/null && return 0
+  local name="${PREFIX}_archive-${stamp}.db.gz"
+  ionice -c2 -n7 nice -n 15 sqlite3 "$src" ".timeout 60000" ".backup '$tmp/archive.db'" || return 1
+  [[ $(sqlite3 "$tmp/archive.db" 'PRAGMA quick_check;') == ok ]] || return 1
+  ionice -c2 -n7 nice -n 15 gzip -1 -c "$tmp/archive.db" > "$tmp/$name" && gzip -t "$tmp/$name" || return 1
+  (cd "$tmp" && sha256sum "$name" > "$name.sha256")
+  cp -- "$tmp/$name" "$REMOTE/.$name.part" && mv -- "$REMOTE/.$name.part" "$REMOTE/$name" || return 1
+  cp -- "$tmp/$name.sha256" "$REMOTE/$name.sha256"
+  (cd "$REMOTE" && sha256sum -c "$name.sha256") || return 1
+  echo "Archive DB copied once: $REMOTE/$name"
+}
+backup_archive_once || echo 'WARNING: archive DB backup failed; will retry tomorrow' >&2
+
 printf 'PASS: %s verified, %s bytes, remote=%s\n' "$OUT/$base" "$(stat -c %s "$OUT/$base")" "${REMOTE:-NOT CONFIGURED}"

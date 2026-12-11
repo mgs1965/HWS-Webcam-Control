@@ -879,3 +879,83 @@ def test_station_quality_scores_each_sensor_from_its_own_start(tmp_path):
     assert 49 < davis['months'][1]['completeness_pct'] < 51
     assert [m['month'] for m in tempest['months']] == ['2026-02']
     assert tempest['months'][0]['events'] == {'lgt2!0total': 1} and 'lgt2!0total' not in tempest['months'][0]['sensors']
+
+
+def _archive_fixture(tmp_path):
+    import sqlite3
+    live = tmp_path / 'live.db'
+    c = sqlite3.connect(live)
+    c.executescript(
+        'create table weather_station(id integer primary key, code text, name text);'
+        'create table sensor(id integer primary key, station_id integer, code text, measurement text, unit text,'
+        ' role text default "primary", is_derived integer default 0, is_active integer default 1,'
+        ' confidence text default "confirmed", notes text);'
+        'create table sensor_observation(timestamp_utc integer, sensor_id integer, value real, min_value real, max_value real,'
+        ' min_timestamp_utc integer, max_timestamp_utc integer, source_resolution_minutes integer default 1,'
+        ' import_batch_id integer, quality_flags integer default 0, primary key(timestamp_utc, sensor_id));'
+        'pragma user_version=3;')
+    c.execute("insert into weather_station values(0,'davis','Davis')")
+    codes = ['th0temp', 'th0hum', 'thb0seapress', 'wind0avgwind', 'wind0wind', 'wind0dir', 'sol0rad', 'uv0index',
+             'thb0temp', 'rain0total', 'rain0rate']
+    c.executemany('insert into sensor(id,station_id,code,measurement) values(?,0,?,?)',
+                  [(i + 1, code, code) for i, code in enumerate(codes)])
+    c.commit()
+    c.close()
+    header = ('observed_at_local,observed_at_utc,source_system,source_resolution_minutes,temperature_c,humidity_pct,'
+              'dew_point_c,pressure_hpa,wind_speed_mph,wind_gust_mph,wind_direction_deg,rain_last_minute_mm,'
+              'daily_rain_counter_mm,monthly_rain_counter_mm,yearly_rain_counter_mm,heat_index_c,solar_radiation_wm2,'
+              'uv_index,daily_et_mm,vantage_extra_1_raw,vantage_extra_2_raw,indoor_temperature_c,indoor_humidity_pct,'
+              'extra_measurements_json,source_files,quality_flags')
+    rows = [header]
+    start = int(datetime(2022, 12, 1, tzinfo=timezone.utc).timestamp())
+    for i in range(0, 2 * 24 * 60):
+        stamp = datetime.fromtimestamp(start + i * 60, timezone.utc).strftime('%Y-%m-%dT%H:%M')
+        humidity = '' if i == 0 else '90'
+        rows.append(f'{stamp},{stamp}+00:00,WD,1,5.5,{humidity},3.0,1001.5,4.0,9.0,200,0.2,1.5,1.5,1.5,5,0,0,0,0,0,18,50,,x,')
+    # A bad temperature and a row on the cutoff date must not be imported.
+    rows.append('2022-12-03T00:00,2022-12-03T00:00+00:00,WD,1,999,90,3.0,1001.5,4.0,9.0,200,0,0,0,0,5,0,0,0,0,0,18,50,,x,')
+    rows.append('2023-01-01T00:00,2023-01-01T00:00+00:00,WD,1,5.5,90,3.0,1001.5,4.0,9.0,200,0,0,0,0,5,0,0,0,0,0,18,50,,x,')
+    source = tmp_path / 'wd.csv'
+    source.write_text('\n'.join(rows) + '\n')
+    return live, source, tmp_path / 'archive.db', start
+
+
+def test_archive_builder_maps_columns_and_resumes(tmp_path):
+    import sqlite3
+    tool = load_source_module('build_archive', ROOT / 'tools/build_archive_db.py')
+    live, source, archive, start = _archive_fixture(tmp_path)
+    first = tool.build(source, live, archive, limit=1000)
+    result = tool.build(source, live, archive)
+    assert first['rows_read'] == 1000 and first['rows_read'] + result['rows_read'] == 2 * 24 * 60 + 1  # includes the out-of-range row
+    c = sqlite3.connect(archive)
+    ids = dict(c.execute('select code,id from sensor'))
+    assert c.execute('select count(*) from sensor_observation where sensor_id=?', (ids['th0temp'],)).fetchone()[0] == 2 * 24 * 60
+    # The empty humidity cell is skipped; wind speed/gust/pressure land on the live sensor ids.
+    assert c.execute('select count(*) from sensor_observation where sensor_id=?', (ids['th0hum'],)).fetchone()[0] == 2 * 24 * 60  # one empty cell, plus the bad-temperature row's valid humidity
+    assert c.execute('select value from sensor_observation where timestamp_utc=? and sensor_id=?', (start + 60, ids['wind0wind'])).fetchone()[0] == 9.0
+    assert c.execute('select value from sensor_observation where timestamp_utc=? and sensor_id=?', (start + 60, ids['wind0avgwind'])).fetchone()[0] == 4.0
+    assert c.execute('select value from sensor_observation where timestamp_utc=? and sensor_id=?', (start + 60, ids['thb0seapress'])).fetchone()[0] == 1001.5
+    assert c.execute('select value from sensor_observation where timestamp_utc=? and sensor_id=?', (start + 60, ids['rain0rate'])).fetchone()[0] == 12.0
+    assert c.execute("select status from import_batch").fetchall() == [('COMPLETE',)]
+    assert c.execute('select max(timestamp_utc) from sensor_observation').fetchone()[0] < int(datetime(2023, 1, 1, tzinfo=timezone.utc).timestamp())
+
+
+def test_quality_feed_includes_attached_archive_months(tmp_path):
+    tool = load_source_module('build_archive2', ROOT / 'tools/build_archive_db.py')
+    pub = load_source_module('pub_archive', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    live, source, archive, start = _archive_fixture(tmp_path)
+    tool.build(source, live, archive)
+    now = int(datetime(2023, 1, 5, tzinfo=timezone.utc).timestamp())
+    c = pub.connect_ro(live, archive)
+    try:
+        assert c.has_archive
+        davis = pub.station_quality_data(c, now, None, full=True)[0]
+    finally:
+        c.close()
+    assert davis['months'][0]['month'] == '2022-12'
+    plain = pub.connect_ro(live)
+    try:
+        assert not plain.has_archive
+        assert pub.station_quality_data(plain, now, None, full=True) == []
+    finally:
+        plain.close()

@@ -1,6 +1,14 @@
-# Importing pre-2023 minute data: feasibility (2026-12-11)
+# Importing pre-2023 minute data (2026-12-11)
 
-**Verdict: feasible, with caveats. Recommended as a separate attached archive database first, merged only if the size is acceptable.** Nothing has been imported.
+**Status: done as option 1, a separate read-only archive database.** See "Implemented" below. The rest of this page is the original feasibility analysis.
+
+## Implemented
+
+- `tools/build_archive_db.py` streams the Weather Display CSV into `/mnt/weathercam/data/harpenden_weather_archive.db` (same `sensor_observation` schema and the same Davis sensor ids as the live DB, source `WEATHER_DISPLAY_CSV`, one `import_batch`). It is resumable and safe to re-run.
+- Mapping: `th0temp`, `th0hum`, `thb0seapress` (the extract's pressure is sea level and joins the live series without a step), `wind0avgwind` (average speed), `wind0wind` (gust), `wind0dir`, `sol0rad`, `uv0index`, `thb0temp`, `rain0total` (daily counter) and `rain0rate` (mm in the interval x 60 / interval minutes). Out-of-range values are dropped. Only rows before 2023-01-01 UTC are imported.
+- The publisher attaches the archive read-only (`--archive-db`, default path above) and the quality feed then includes the pre-2023 months. The live DB and the dashboard queries are unchanged.
+- `hws-sqlite-backup.sh` copies the archive to the NAS once (`harpenden_weather_archive-*.db.gz` plus checksum), not nightly.
+
 
 ## What exists
 

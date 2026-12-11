@@ -58,9 +58,17 @@ STATION_FIELDS={
  }
 }
 
-def connect_ro(path):
+class ReadOnlyConnection(sqlite3.Connection):
+ has_archive=False
+
+def connect_ro(path,archive=None):
  uri='file:'+quote(str(path.resolve()),safe='/')+'?mode=ro'
- c=sqlite3.connect(uri,uri=True,timeout=20);c.execute('PRAGMA query_only=ON');return c
+ c=sqlite3.connect(uri,uri=True,timeout=20,factory=ReadOnlyConnection);c.execute('PRAGMA query_only=ON')
+ c.has_archive=False
+ if archive is not None and Path(archive).is_file():
+  # The pre-2023 archive is read-only history with the same sensor ids as the live DB.
+  c.execute('ATTACH DATABASE ? AS archive',('file:'+quote(str(Path(archive).resolve()),safe='/')+'?mode=ro',));c.has_archive=True
+ return c
 
 def iso(ts):return dt.datetime.fromtimestamp(ts,UTC).isoformat().replace('+00:00','Z')
 def finite(v):return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)
@@ -1396,8 +1404,14 @@ def station_quality_data(c,now,previous=None,full=False):
  sensors=c.execute('SELECT id,station_id,code,measurement,is_active FROM sensor ORDER BY station_id,id').fetchall()
  counts={}
  ids=[r[0] for r in sensors if quality_kind(r[2])!='counter']
- for sid,mon,n in c.execute("SELECT sensor_id,strftime('%%Y-%%m',timestamp_utc,'unixepoch'),COUNT(*) FROM sensor_observation WHERE timestamp_utc>=? AND sensor_id IN (%s) GROUP BY 1,2"%','.join('?'*len(ids)),(cutoff,*ids)):
-  counts[(sid,mon)]=n
+ archive=getattr(c,'has_archive',False)
+ sources=['main'] if not archive else ['main','archive']
+ for src in sources:
+  # The archive is complete history that never changes, so only a full recompute reads it.
+  if src=='archive' and cutoff:continue
+  sql="SELECT sensor_id,strftime('%Y-%m',timestamp_utc,'unixepoch'),COUNT(*) FROM "+src+".sensor_observation WHERE timestamp_utc>=? AND sensor_id IN ("+','.join('?'*len(ids))+") GROUP BY 1,2"
+  for sid,mon,n in c.execute(sql,(cutoff,*ids)):
+   counts[(sid,mon)]=counts.get((sid,mon),0)+n
  stations=[]
  for stn in sorted({r[1] for r in sensors}):
   old=prev.get(stn,{});old_sensors={x['code']:x for x in old.get('sensors',[])}
@@ -1411,8 +1425,8 @@ def station_quality_data(c,now,previous=None,full=False):
      first=sorted(mo for (s_,mo),n in counts.items() if s_==sid and n>=QUALITY_MIN_ROWS)
      if first:
       yy,mm=int(first[0][:4]),int(first[0][5:])
-      row=c.execute('SELECT MIN(timestamp_utc) FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=?',(sid,month_start_ts(yy,mm))).fetchone()
-      start=row[0]
+      starts_found=[c.execute('SELECT MIN(timestamp_utc) FROM '+src+'.sensor_observation WHERE sensor_id=? AND timestamp_utc>=?',(sid,month_start_ts(yy,mm))).fetchone()[0] for src in sources]
+      start=min(t for t in starts_found if t is not None)
     rec['start']=start
     last=c.execute('SELECT MAX(timestamp_utc) FROM sensor_observation WHERE sensor_id=?',(sid,)).fetchone()[0]
     rec['last_seen']=last
@@ -1457,6 +1471,10 @@ def write_data_quality(c,now,out_dir,force=False):
  try:age=now-dt.datetime.strptime(previous['updated_stations'],'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC).timestamp()
  except (TypeError,KeyError,ValueError):age=None
  feed=data_quality_data(c,now);feed['version']=3
+ archive=getattr(c,'has_archive',False)
+ if archive:feed['archive']=True
+ # The first run after the archive appears needs one full recompute to pick up its months.
+ if archive and not (isinstance(previous,dict) and previous.get('archive')):force=True
  link=link_quality_data(c,now)
  if link:feed['link']=link
  if not force and age is not None and 0<=age<QUALITY_REFRESH_SECONDS and previous.get('version')==3:
@@ -1469,6 +1487,7 @@ def main():
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('--db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather.db'))
  p.add_argument('--out-dir',type=Path,default=Path('/mnt/weathercam/logs/sqlite-published'))
+ p.add_argument('--archive-db',type=Path,default=Path('/mnt/weathercam/data/harpenden_weather_archive.db'),help='optional read-only pre-2023 history')
  p.add_argument('--minutes',type=int,default=90)
  p.add_argument('--stale-seconds',type=int,default=300)
  p.add_argument('--now',type=int,help='Testing only: Unix UTC now')
@@ -1477,7 +1496,7 @@ def main():
  a=p.parse_args()
  if not a.db.is_file():p.error('Database not found')
  if not 5<=a.minutes<=1440 or not 60<=a.stale_seconds<=86400:p.error('Invalid retention/stale threshold')
- c=connect_ro(a.db)
+ c=connect_ro(a.db,a.archive_db)
  try:
   if c.execute('PRAGMA user_version').fetchone()[0]!=3:raise RuntimeError('Expected schema v3')
   if a.quality_only:

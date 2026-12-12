@@ -1,3 +1,6 @@
+#### V2026.12.12.01
+- Backfill runs once a night (150 requests); collector polls every 60 s
+
 #### V2026.12.11.19
 - Backfill runs at night with a gentler request rate
 

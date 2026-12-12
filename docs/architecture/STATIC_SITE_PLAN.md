@@ -94,3 +94,13 @@ Live site stays on the 5-minute build until all steps below are done and verifie
 - `health.json` (about 20 KB live status) and `health-history.json` (slow data); the health page merges them. `dashboard-data.json` is still written for compatibility.
 - `indexnew.data.json` trimmed from 250 KB to 40 KB.
 - Not done: the build still computes everything in one pass (about 40 s CPU on the Pi: telemetry parsing, quality problems, scene records). With static pages and hash-skipped uploads each run now sends only a few small files, so it can stay at 5 minutes or be throttled with `DASHBOARD_MIN_INTERVAL_SECONDS`. Removing the compute itself needs incremental producers for health and insights.
+
+## Live state (V2026.12.12.10)
+
+- Cutover done (`DASHBOARD_STATIC_PAGES=all`); the heavy build stays at 5 minutes by choice (`DASHBOARD_MIN_INTERVAL_SECONDS` can throttle it; 900 cuts CPU and uploads by two thirds).
+- Light job every minute: rainfall/station feeds, `latest.jpg` and `status-live.json` (camera and upload age, overlaid on the health page's slower snapshot).
+- Every full publish logs `[PUBLISH] uploaded N files (X KB)` and writes `publish_summary.json` (shown on the health page). Failed uploads retry 3 times; an alert fires after 45 minutes without a successful upload.
+- Every page except health/console/weather34 shows a banner when `weather-live.json` is 15+ minutes old.
+- Watchdogs in `alerts.py`: dropped channel, stuck-zero wind versus another station, humidity cross-check, publish stall.
+- Known-bad observations are hidden, not deleted: `tools/flag_observations.py` sets bit 16777216 (`SUSPECT_CONFIG_OUTAGE`) in `sensor_observation.quality_flags`; live series feeds skip flagged rows. Dry run by default; `--clear` reverses it. Precomputed daily summaries are not recalculated. Pre-flag backup: `/mnt/weathercam/data/pre-flag-20261212.db`.
+- Still open: retire `generate()` page generation, incremental health/insight producers, per-station quality panel, year-on-year overlays, offline states and browser caching.

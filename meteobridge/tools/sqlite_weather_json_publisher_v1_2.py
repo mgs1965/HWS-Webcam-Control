@@ -1470,10 +1470,10 @@ def station_quality_data(c,now,previous=None,full=False):
 MINUTE_RECORDS=(
  ('hottest','th0temp','max',-30,45,'°C',3),('coldest','th0temp','min',-30,45,'°C',3),
  ('pressure_high','thb0seapress','max',900,1070,'mb',3),('pressure_low','thb0seapress','min',900,1070,'mb',3),
- ('gust','wind0wind','max',0,150,'mph',35),('wind_average','wind0avgwind','max',0,120,'mph',25),
+ ('gust','wind0wind','max',0,150,'mph',45),('wind_average','wind0avgwind','max',0,120,'mph',25),
  ('humidity_low','th0hum','min',5,100,'%',10),('solar','sol0rad','max',0,1300,'W/m²',250),('uv','uv0index','max',0,20,'index',2),
 )
-RECORD_VERSION='r7'
+RECORD_VERSION='r8'
 RECORD_CANDIDATES=400
 NEIGHBOUR_SECONDS=15*60
 

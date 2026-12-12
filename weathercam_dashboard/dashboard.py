@@ -777,7 +777,7 @@ def generate(upload=False):
    os.replace(temp,target)
   elif target.exists():
    target.unlink()
- atomic(OUT/'dashboard-data.json',json.dumps(payload,indent=2))
+ atomic(OUT/'dashboard-data.json',json.dumps(payload,separators=(',',':')))
  result=publish() if upload else 'generated'
  print(json.dumps({'result':result,'state':state,'mode':mode,'capture_age_seconds':capture_age,'health_records':len(health_rows),'telemetry_records':len(telemetry_rows)}))
 def system_status():

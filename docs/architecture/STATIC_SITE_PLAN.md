@@ -83,3 +83,7 @@ All code is released but inert until `/etc/weathercam/dashboard.env` has:
 Then re-run `install.sh` (it enables `weathercam-feeds.timer` when `DASHBOARD_STATIC_PAGES` is set). The light job (`dashboard.py --feeds-only`, every 60 s) uploads only changed rainfall, stations and forecast feeds. Uploads are hash-skipped (`.upload_state.json`, reset daily); big feeds are throttled (`weather_graphs.json` 15 min, `weather_daily_series.json` 1 h).
 
 Rollback: remove the two env lines and `systemctl disable --now weathercam-feeds.timer`; the next build re-embeds all data.
+
+## Re-architecture (decided 2026-12-12): no live change until complete
+
+Live site stays on the 5-minute build until all steps below are done and verified together. Order: (2) health split into a small `health.json` plus daily history; (3) page-data feeds (`indexnew`, almanac, forecast, news, webcam) from their producers; (4) graph feeds split by period (24h/7d/month/year-YYYY); (5) retire page generation from `dashboard.py`. `dashboard-data.json` is 1.4 MB, mostly `weather_series` (241 KB), `data_quality` (136 KB), `series` (133 KB) and `modes` (76 KB), none of which are live status.

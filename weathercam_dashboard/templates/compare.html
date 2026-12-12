@@ -7,7 +7,7 @@
 <div class="s-grid" id="charts"></div>
 <script type="application/json" id="data">__DATA__</script>
 <script>
-const {D,$,has,el,tile}=HWS.page();(async()=>{if(!(D.daily||[]).length&&location.protocol!=='file:'){try{D.daily=await(await fetch('weather_daily_series.json?ts='+Date.now(),{cache:'no-store'})).json()}catch(e){}}
+const {D,$,has,el,tile}=HWS.page();(async()=>{if(!(D.daily||[]).length&&location.protocol!=='file:'){try{D.daily=HWS.dailyAll()}catch(e){}}
 const F=(v,d,u,delta)=>HWS.fmt(v,d,u,delta),rows=(D.daily||[]).filter(r=>r.date),COL=['#ffd166','#4ea9ff'];
 const periods=[...new Set(rows.flatMap(r=>[r.date.slice(0,4),r.date.slice(0,7)]))].sort().reverse();
 for(const id of['a','b'])for(const p of periods){const o=el('option','',p.length===4?p+' (whole year)':p,$(id));o.value=p}

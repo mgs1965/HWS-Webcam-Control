@@ -13,6 +13,10 @@ const HWS={units,theme,
  digits(unit,d){const r=rule(unit);return r&&r[3]?Math.max(d,r[3]):d},
  fmt(v,d,unit,delta){if(!has(v))return'–';d=d||0;unit=unit||'';return Number(HWS.conv(v,unit,delta)).toFixed(HWS.digits(unit,d))+HWS.label(unit)},
  sync(url){if(location.protocol==='file:')return null;try{const x=new XMLHttpRequest();x.open('GET',url+'?ts='+Date.now(),false);x.send();return x.status===200?JSON.parse(x.responseText):null}catch(e){return null}},
+ // Daily history is split per year (daily/index.json + daily/<year>.json); the index version makes past years cacheable.
+ dailyIndex(){if(!HWS._di){const x=HWS.sync('daily/index.json');HWS._di=(x&&x.years)||{}}return HWS._di},
+ dailyYear(y){const meta=HWS.dailyIndex()[y];if(!meta)return[];HWS._dy=HWS._dy||{};if(!HWS._dy[y]){try{const x=new XMLHttpRequest();x.open('GET','daily/'+y+'.json?v='+meta.v,false);x.send();HWS._dy[y]=x.status===200?JSON.parse(x.responseText):[]}catch(e){HWS._dy[y]=[]}}return HWS._dy[y]},
+ dailyAll(){const years=Object.keys(HWS.dailyIndex()).sort();return years.length?years.flatMap(y=>HWS.dailyYear(y)):(HWS.sync('weather_daily_series.json')||[])},
  page(id){const n=document.getElementById(id||'data'),raw=n?n.textContent.trim():'',D=raw.startsWith('{')?JSON.parse(raw):{},$=i=>document.getElementById(i);
   // Static build: no embedded data, so load <page>.data.json (synchronous; the page scripts are not async).
   if(!raw.startsWith('{')){const stem=(location.pathname.split('/').pop()||'index').replace(/\.html$/,'');Object.assign(D,HWS.sync(stem+'.data.json')||{})}
@@ -50,7 +54,7 @@ HWS.refreshWeather=async function(current){
  try{next=await read('weather-live.json');if(!next||!Number.isFinite(Date.parse(next.updated)))throw new Error('Live weather has no valid timestamp')}
  catch(e){error=e;next=null}
  if(!next||Date.now()-Date.parse(next.updated)>120000){
-  try{const data=await read('dashboard-data.json'),w=data.weather;if(!w||!Number.isFinite(Date.parse(w.updated)))throw new Error('Dashboard weather has no valid timestamp');if(!next||Date.parse(w.updated)>Date.parse(next.updated))next=w}
+  try{const data=await read('health.json'),w=data.weather;if(!w||!Number.isFinite(Date.parse(w.updated)))throw new Error('Dashboard weather has no valid timestamp');if(!next||Date.parse(w.updated)>Date.parse(next.updated))next=w}
   catch(e){if(!next)throw new Error('Weather data unavailable. Check the weather station connection and service. ('+(error?error.message+'; ':'')+e.message+')')}
  }
  return Date.parse(next.updated)>=Date.parse(current.updated||'')||!Number.isFinite(Date.parse(current.updated))?next:current;

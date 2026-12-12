@@ -5,7 +5,7 @@ from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.12.12.04'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.12.05'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -226,6 +226,19 @@ def keogram_date(path):
  return datetime.strptime(path.stem[8:],'%Y%m%d').date().isoformat()
 def seconds_since(value,now):
  stamp=dt(value);return None if stamp is None else max(0,int((now-stamp).total_seconds()))
+def write_daily_split(daily,folder):
+ """One immutable file per year plus a small index; the index version changes only when that year's data does."""
+ folder.mkdir(parents=True,exist_ok=True)
+ by_year={}
+ for row in daily:
+  date=str(row.get('date') or '')
+  if re.fullmatch(r'\d{4}-\d{2}-\d{2}',date):by_year.setdefault(date[:4],[]).append(row)
+ years={}
+ for year,rows in sorted(by_year.items()):
+  text=json.dumps(rows,separators=(',',':'))
+  atomic(folder/(year+'.json'),text)
+  years[year]={'v':hashlib.sha1(text.encode()).hexdigest()[:10],'n':len(rows),'keys':sorted({k for r in rows for k,v in r.items() if k!='date' and v is not None})}
+ atomic(folder/'index.json',json.dumps({'years':years},separators=(',',':')))
 def file_digest(path):
  h=hashlib.sha1()
  with path.open('rb') as f:
@@ -350,9 +363,21 @@ def publish_with(ftp,host,user,pw,remote,desired,state=None):
   try:ftp.voidcmd('TYPE I');remote_size=ftp.size(KEOGRAM_NAME)
   except (ftplib.error_perm,ftplib.error_reply,AttributeError):remote_size=None
   if remote_size!=keogram.stat().st_size:atomic_send(keogram,KEOGRAM_NAME)
+ daily_dir=OUT/'daily'
+ if daily_dir.is_dir() and (daily_dir/'index.json').is_file():
+  # Closed years never change, so they are sent once; the index goes last so it never points at a missing year.
+  ftp.cwd(remote)
+  try:ftp.mkd('daily')
+  except ftplib.error_perm:pass
+  ftp.cwd('daily');daily_present={Path(n).name for n in remote_names()};sf=state.setdefault('files',{})
+  for local in sorted(daily_dir.glob('[0-9]*.json'))+[daily_dir/'index.json']:
+   key='daily/'+local.name;digest=file_digest(local)
+   if local.name in daily_present and sf.get(key)==digest:continue
+   atomic_send(local,local.name);sf[key]=digest
+  ftp.cwd(remote)
  # Send only what changed (or is missing on the site); unchanged pages and assets are skipped.
  present={Path(n).name for n in remote_names()};sent_files=state.setdefault('files',{});sent_at=state.setdefault('sent_at',{});clock=time.time()
- for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json')+STATIC_FEEDS+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
+ for name in ('latest.jpg','dashboard-data.json','health.json','health-history.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json')+STATIC_FEEDS+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
   local=OUT/name
   if not local.is_file():continue
   digest=file_digest(local)
@@ -468,9 +493,10 @@ def static_pages():
  if raw.lower()=='all':return STATIC_PAGE_NAMES
  return frozenset(x.strip() for x in raw.split(',') if x.strip())&STATIC_PAGE_NAMES
 # Feeds the SQLite publisher refreshes every minute; the light feed job uploads them without a site build.
+HEALTH_HISTORY_KEYS=frozenset({'weather_series','data_quality','series','modes','weather_history','scene_history','forecast','insights','events','timeline_events','coverage','calendar','reports','mode_performance','completeness_history','gallery','timelapse_library'})
 LIGHT_FEEDS=('weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json')
 # Large feeds that only need sending now and then, in seconds.
-FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':900}
+FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':900,'health-history.json':900,'dashboard-data.json':900}
 UPLOAD_STATE_NAME='.upload_state.json'
 UPLOAD_RESEND_SECONDS=86400
 SITE_ASSETS=('site.css','site.js','favicon.svg','favicon.png','logo.svg','logo.png','banner.jpg')
@@ -689,7 +715,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.12.12.04','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.12.05','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),
@@ -733,7 +759,10 @@ def generate(upload=False):
  page('weather34.html',{})
  graph_feed={'graphs':graphs,'pi':pi_graphs(chart_series),'generated':now.isoformat()}
  page('graphs.html',graph_feed)
- atomic(OUT/'weather_graphs.json',json.dumps(graph_feed,separators=(',',':')))
+ # Static site: daily history is served per year (see write_daily_split), so the period feed stays small.
+ split_daily='graphs.html' in static_pages()
+ slim_feed=dict(graph_feed,graphs={k:v for k,v in graphs.items() if k!='daily'}) if split_daily else graph_feed
+ atomic(OUT/'weather_graphs.json',json.dumps(slim_feed,separators=(',',':')))
  page('forecast.html',{'forecast':forecast})
  page('mobile.html',{'weather':weather,'forecast':forecast})
  for kind in ('about','station'):page('info.html',{'kind':kind,'site':site,'weather':weather},kind+'.html')
@@ -744,12 +773,14 @@ def generate(upload=False):
  try:share_card(weather,now,OUT/'share.png',Path(__file__).resolve().parent/'templates'/'logo.png')
  except Exception as exc:print('[SHARE CARD] failed:',exc)
  page('index.html',{})
- page('indexnew.html',{'alert_limits':limits,'today':today,'news':news[:3],'media_base':media,'keogram':payload.get('keogram'),'weather':weather,'forecast':forecast,'sun_moon':payload['sun_moon'],'weather_series':wseries,'site':site,'state':state,'capture_time':capture_text,'insights':winsight[:3]})
+ page('indexnew.html',{'alert_limits':limits,'today':today,'news':news[:3],'media_base':media,'keogram':payload.get('keogram'),'weather':weather,'forecast':forecast,'sun_moon':payload['sun_moon'],'weather_series':[{'t':r.get('t'),'temperature_c':r.get('temperature_c')} for r in wseries],'site':site,'state':state,'capture_time':capture_text,'insights':winsight[:3]})
  page('webcam.html',{k:payload.get(k) for k in ('timelapse_library','keogram','keogram_archive','gallery','state','capture_time','mode')}|{'media_base':media})
  page('radar.html',{'site':site})
  page('satellite.html',{'site':site,'satellite':True})
  page('compare.html',{'daily':daily})
- atomic(OUT/'weather_daily_series.json',json.dumps(daily,separators=(',',':')))
+ write_daily_split(daily,OUT/'daily')
+ if split_daily:(OUT/'weather_daily_series.json').unlink(missing_ok=True)
+ else:atomic(OUT/'weather_daily_series.json',json.dumps(daily,separators=(',',':')))
  page('rainfall.html',{'graphs':{k:graphs.get(k) for k in ('24h','7d','month','daily')},'generated':now.isoformat()})
  page('wind.html',{'rose':rose,'weather':weather,'generated':now.isoformat()})
  atomic(OUT/'weather_wind_rose.json',json.dumps({'rose':rose,'weather':weather,'generated':now.isoformat()},separators=(',',':')))
@@ -778,6 +809,9 @@ def generate(upload=False):
   elif target.exists():
    target.unlink()
  atomic(OUT/'dashboard-data.json',json.dumps(payload,separators=(',',':')))
+ # Health page feeds: small live status, and slow-moving history/diagnostics that can refresh far less often.
+ atomic(OUT/'health.json',json.dumps({k:v for k,v in payload.items() if k not in HEALTH_HISTORY_KEYS},separators=(',',':')))
+ atomic(OUT/'health-history.json',json.dumps({k:v for k,v in payload.items() if k in HEALTH_HISTORY_KEYS},separators=(',',':')))
  result=publish() if upload else 'generated'
  print(json.dumps({'result':result,'state':state,'mode':mode,'capture_age_seconds':capture_age,'health_records':len(health_rows),'telemetry_records':len(telemetry_rows)}))
 def system_status():

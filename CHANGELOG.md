@@ -1,3 +1,6 @@
+#### V2026.12.12.05
+- Static site: per-year daily feeds, slim graph feed, health.json split, leaner home data
+
 #### V2026.12.12.04
 - Static site cutover: hash-skip uploads, light feeds job, min interval, full static pages
 

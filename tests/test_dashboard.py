@@ -1092,3 +1092,17 @@ def test_feeds_only_upload_skips_unchanged_files(tmp_path, monkeypatch):
     assert dash.publish_feeds()['sent'] == []
     (dash.LD / 'weather_rainfall_minute.json').write_text('{"a":2}')
     assert dash.publish_feeds()['sent'] == ['weather_rainfall_minute.json']
+
+def test_daily_history_split_per_year_with_index(tmp_path):
+    dash = _dash(tmp_path)
+    rows = [{'date': '2025-12-31', 'rain_mm': 1.0, 'uv_max': None}, {'date': '2026-01-01', 'rain_mm': 0.0}, {'date': 'bad'}]
+    folder = tmp_path / 'daily'
+    dash.write_daily_split(rows, folder)
+    index = json.loads((folder / 'index.json').read_text())['years']
+    assert set(index) == {'2025', '2026'}
+    assert index['2025']['keys'] == ['rain_mm'] and index['2025']['n'] == 1
+    assert json.loads((folder / '2026.json').read_text())[0]['date'] == '2026-01-01'
+    before = index['2025']['v']
+    dash.write_daily_split(rows + [{'date': '2026-01-02', 'rain_mm': 2}], folder)
+    after = json.loads((folder / 'index.json').read_text())['years']
+    assert after['2025']['v'] == before and after['2026']['n'] == 2

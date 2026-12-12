@@ -1,3 +1,6 @@
+#### V2026.12.12.12
+- Mobile fix: rainfall tables scroll inside their cards
+
 #### V2026.12.12.11
 - Per-station channel panel, offline JSON cache, previous-year overlay
 

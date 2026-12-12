@@ -12,7 +12,7 @@ The catch-up (`backfill_sqlite_v3_missing.py --commit --budget 2000`) runs in a 
    ```
 5. **Final legacy clean-up.** `ops/pi_cleanup_legacy.sh --apply --include-checkpoint-backup`.
 6. **Watch for a day.** The health page back-fill row shows the status file; confirm no failed units and that the 03:00 and 03:20 backups ran.
-7. **12–13 Dec.** Verify the 8-day counter-history retention.
+7. **12–13 Dec.** Verify the 8-day counter-history retention. **Done 12 Dec:** the oldest row sat exactly on the 8-day cutoff (4 Dec 17:14 UTC).
 8. **After a few days of normal running.** Free about 59 GB with `ops/pi_cleanup_data.sh --purge` (deletes `_retired-20261210`).
 
 Parked: back up `WDExtract/` (about 32 GB) to the NAS; decide whether sun-heated peaks (2025-04-30, September 2023) count as bad data.

@@ -72,3 +72,14 @@ Nothing below has been run; every step is gated and reversible. Do not touch `co
 ## Stage 1 switch (2026-12-12)
 
 Feeds were checked on the Pi (all fresh in `/mnt/weathercam/dashboard/`). The live `rainfall.html` embeds 4.6 MB of graph data that the page does not need; the static version is 16 KB plus the feeds it already fetches. The existing build re-uploads every page every 5 minutes, so a manual upload would be overwritten. Instead `DASHBOARD_STATIC_PAGES` (comma-separated page names, empty by default) makes the build publish those pages without the embedded blob. Enable with `DASHBOARD_STATIC_PAGES=rainfall.html` in `/etc/weathercam/dashboard.env`; roll back by removing the line (the next run, within 5 minutes, restores the embedded page). Only use it for pages proven from feeds (rainfall, mobile, compare, records).
+
+## Cutover (V2026.12.12.04)
+
+All code is released but inert until `/etc/weathercam/dashboard.env` has:
+
+    DASHBOARD_STATIC_PAGES=all          # every page except console/weather34 becomes a small static shell
+    DASHBOARD_MIN_INTERVAL_SECONDS=900  # heavy build at most every 15 min (timer stays 5 min)
+
+Then re-run `install.sh` (it enables `weathercam-feeds.timer` when `DASHBOARD_STATIC_PAGES` is set). The light job (`dashboard.py --feeds-only`, every 60 s) uploads only changed rainfall, stations and forecast feeds. Uploads are hash-skipped (`.upload_state.json`, reset daily); big feeds are throttled (`weather_graphs.json` 15 min, `weather_daily_series.json` 1 h).
+
+Rollback: remove the two env lines and `systemctl disable --now weathercam-feeds.timer`; the next build re-embeds all data.

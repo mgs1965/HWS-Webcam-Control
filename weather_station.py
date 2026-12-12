@@ -109,7 +109,7 @@ METEOBRIDGE_FIELDS = (
     ('temperature_c', 'th0temp-act'), ('indoor_temperature_c', 'thb0temp-act'), ('humidity_percent', 'th0hum-act'), ('dew_point_c', 'th0dew-act'),
     ('pressure_hpa', 'thb0seapress-act'), ('wind_speed_mph', 'wind0avgwind-act=mph'), ('wind_gust_mph', 'wind0wind-act=mph'),
     ('wind_direction_deg', 'wind0dir-act'), ('wind_gust_max_today_mph', 'wind0wind-dmax=mph'),
-    ('rain_rate_mm_h', 'rain0rate-act'), ('rain_today_mm', 'rain0total-sum@D0'),
+    ('rain_rate_mm_h', 'rain0rate-act'), ('rain_today_mm', 'rain0total-daysum'),
     ('solar_radiation_wm2', 'sol0rad-act'), ('uv_index', 'uv0index-act'), ('sunshine_hours_today', 'sol0total-daysum'),
     ('lightning_strikes_today', 'lgt0total-daysum'), ('lightning_distance', 'lgt0distance-act'), ('lightning_energy', 'lgt0energy-act'),
     ('heat_index_c', 'th0heatindex-act'), ('wet_bulb_c', 'th0wetbulb-act'), ('wind_chill_c', 'wind0chill-act'),

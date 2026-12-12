@@ -1,3 +1,6 @@
+#### V2026.12.12.13
+- Fix live rain today (Meteobridge rain0total-daysum; sum@D0 returned 0)
+
 #### V2026.12.12.12
 - Mobile fix: rainfall tables scroll inside their cards
 

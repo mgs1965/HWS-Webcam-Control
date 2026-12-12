@@ -1,8 +1,8 @@
 [Unit]
-Description=Run the Meteobridge SQLite gap back-fill at night (01:20 and 04:20 UTC)
+Description=Run the Meteobridge SQLite gap back-fill once a night (03:20 UTC)
 
 [Timer]
-OnCalendar=*-*-* 01,04:20:00 UTC
+OnCalendar=*-*-* 03:20:00 UTC
 AccuracySec=1min
 Persistent=true
 

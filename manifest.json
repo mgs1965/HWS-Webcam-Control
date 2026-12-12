@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.12.06",
+  "release": "V2026.12.12.07",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.12.06.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.12.06",
+  "package": "HWS-Webcam-Control-2026.12.12.07.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.12.07",
   "built": "2026-12-12",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Config-change and stuck-wind watchdogs; humidity cross-check",
     "Strip null values from per-year daily feeds; plan update",
     "Static site: per-year daily feeds, slim graph feed, health.json split, leaner home data",
     "Static site cutover: hash-skip uploads, light feeds job, min interval, full static pages",

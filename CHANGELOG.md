@@ -1,3 +1,6 @@
+#### V2026.12.12.07
+- Config-change and stuck-wind watchdogs; humidity cross-check
+
 #### V2026.12.12.06
 - Strip null values from per-year daily feeds; plan update
 

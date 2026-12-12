@@ -11,6 +11,9 @@ Weather data quality: each active minute sensor is scored over the last 24 hours
 is reported per station, below HWS_ALERT_QUALITY_CRITICAL_PERCENT (50) as critical. HWS_ALERT_QUALITY_IGNORE is a comma list of
 sensor codes to skip (default rain1!0rate, a retired channel). Sensors with no rows in 30 days are treated as retired.
 Collector watchdog: a station with no new database row for HWS_ALERT_COLLECTOR_MINUTES (15) is reported.
+Config-change watchdog: an active channel silent for HWS_ALERT_CHANNEL_MINUTES (20) while its station still reports is flagged
+(a restored Meteobridge config that lost mappings). Wind reading exactly 0 for HWS_ALERT_WIND_STUCK_HOURS (3) while another station
+averages HWS_ALERT_WIND_ACTIVE_MPH (0.5) or more is flagged. Cross-station checks cover temperature, humidity and sea-level pressure.
 Storage and board health: read-only filesystem, inode exhaustion, SD-card/kernel I/O errors, Pi under-voltage
 or throttling and CPU temperature. update.sh and backup.sh leave logs/update_failed and logs/backup_failed
 markers that are reported here until the next success. State is kept in HWS_ALERT_STATE so each problem is reported once, repeated
@@ -231,6 +234,7 @@ def collector_problems(now, db=None):
 
 
 CROSS_CHECKS = (('temperature', ('th0temp', 'th1!0temp', 'th2!0temp'), 'HWS_ALERT_CROSS_TEMP_C', 3.0, 'C'),
+                ('humidity', ('th0hum', 'th1!0hum', 'th2!0hum'), 'HWS_ALERT_CROSS_HUMIDITY', 15.0, '%'),
                 ('sea-level pressure', ('thb0seapress', 'thb1!0seapress', 'thb2!0seapress'), 'HWS_ALERT_CROSS_PRESSURE_HPA', 3.0, 'hPa'))
 
 
@@ -267,6 +271,78 @@ def cross_station_problems(now, db=None):
             con.close()
     except sqlite3.Error:
         return {}
+    return problems
+
+
+def channel_problems(now, db=None):
+    """Report active channels that stopped while their station is still reporting.
+
+    This is the signature of a Meteobridge config change (a restored or edited config that dropped or renamed a
+    mapping): the station keeps sending other channels, one family goes quiet. A whole-station stall is left to
+    collector_problems. Channels silent for more than 14 days are treated as retired.
+    """
+    limit = env_number('HWS_ALERT_CHANNEL_MINUTES', 20)
+    ignore = {c.strip() for c in os.getenv('HWS_ALERT_QUALITY_IGNORE', 'rain1!0rate').split(',') if c.strip()}
+    path = db or DB
+    if not Path(path).exists():
+        return {}
+    problems = {}
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            lasts = {}
+            for sid, station, code in con.execute('SELECT id, station_id, code FROM sensor WHERE is_active=1').fetchall():
+                if code in ignore or code.startswith('lgt') or (code.startswith('rain') and code.endswith('total')):
+                    continue
+                last = con.execute('SELECT MAX(timestamp_utc) FROM sensor_observation WHERE sensor_id=?', (sid,)).fetchone()[0]
+                if last is not None and now - last <= 14 * 86400:
+                    lasts.setdefault(station, []).append((code, last))
+            for station, items in lasts.items():
+                newest = max(last for _, last in items)
+                if now - newest > env_number('HWS_ALERT_COLLECTOR_MINUTES', 15) * 60:
+                    continue
+                quiet = sorted((last, code) for code, last in items if now - last > limit * 60)
+                if quiet:
+                    shown = ', '.join('%s (%.0f min)' % (c, (now - t) / 60) for t, c in quiet[:8]) + (' and %d more' % (len(quiet) - 8) if len(quiet) > 8 else '')
+                    problems['channels:%s' % station] = 'Channels stopped on %s while the station is still reporting (check the Meteobridge config): %s' % (
+                        STATIONS.get(station, station), shown)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    return problems
+
+
+WIND_CODES = {0: 'wind0avgwind', 1: 'wind1avgwind', 2: 'wind2!0avgwind'}
+
+
+def wind_stuck_problems(now, db=None):
+    """Flag a station whose wind has read exactly zero for hours while another station records wind."""
+    hours = env_number('HWS_ALERT_WIND_STUCK_HOURS', 3)
+    active_mph = env_number('HWS_ALERT_WIND_ACTIVE_MPH', 0.5)
+    path = db or DB
+    if not Path(path).exists():
+        return {}
+    stats = {}
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            for station, code in WIND_CODES.items():
+                row = con.execute(
+                    'SELECT COUNT(*), MAX(o.value), AVG(o.value) FROM sensor_observation o JOIN sensor s ON s.id=o.sensor_id '
+                    'WHERE s.code=? AND o.timestamp_utc>=? AND o.timestamp_utc<?', (code, now - hours * 3600, now)).fetchone()
+                if row[0] >= hours * 40:
+                    stats[station] = (row[1] or 0, row[2] or 0)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    problems = {}
+    for station, (peak, _) in stats.items():
+        others = [mean for other, (_, mean) in stats.items() if other != station]
+        if peak == 0 and others and max(others) >= active_mph:
+            problems['windstuck:%s' % station] = 'Wind sensor check: %s has read 0 mph for %.0f hours while other stations record wind (config or anemometer fault?)' % (
+                STATIONS.get(station, station), hours)
     return problems
 
 
@@ -315,6 +391,8 @@ def find_problems(now=None):
     problems.update(quality_problems(now))
     problems.update(collector_problems(now))
     problems.update(cross_station_problems(now))
+    problems.update(channel_problems(now))
+    problems.update(wind_stuck_problems(now))
     for name in SERVICES:
         if not service_active(name):
             problems['service:' + name] = 'Service %s is not running' % name

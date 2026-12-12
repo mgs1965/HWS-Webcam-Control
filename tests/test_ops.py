@@ -293,3 +293,37 @@ def test_system_status_keeps_unavailable_power_and_storage_unknown(tmp_path, mon
     state = alerts.system_status()
     assert state['under_voltage'] is None and state['throttled'] is None
     assert state['read_only'] is None and state['inode_percent'] is None
+
+def test_channel_watchdog_flags_dropped_channel_not_whole_station_stall(tmp_path):
+    import sqlite3
+    spec = importlib.util.spec_from_file_location('hws_alerts_ch', ROOT / 'alerts.py')
+    alerts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(alerts)
+    db = tmp_path / 'w.db'
+    con = sqlite3.connect(db)
+    con.executescript('CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT, is_active INT);'
+                      'CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL);')
+    con.executemany('INSERT INTO sensor VALUES(?,?,?,1)', [(1, 1, 'th1!0temp'), (2, 1, 'wind1wind'), (3, 0, 'th0temp'), (4, 0, 'wind0wind')])
+    now = 10_000_000
+    con.executemany('INSERT INTO sensor_observation VALUES(?,?,1.0)', [(now - 60, 1), (now - 3 * 3600, 2), (now - 4 * 3600, 3), (now - 4 * 3600, 4)])
+    con.commit(); con.close()
+    problems = alerts.channel_problems(now, db)
+    assert list(problems) == ['channels:1'] and 'wind1wind' in problems['channels:1'] and 'th1!0temp' not in problems['channels:1']
+
+def test_wind_stuck_flags_zero_wind_only_when_another_station_has_wind(tmp_path):
+    import sqlite3
+    spec = importlib.util.spec_from_file_location('hws_alerts_w', ROOT / 'alerts.py')
+    alerts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(alerts)
+    def build(davis, ecowitt):
+        db = tmp_path / ('w%s.db' % davis)
+        con = sqlite3.connect(db)
+        con.executescript('CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT, is_active INT);'
+                          'CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL);')
+        con.executemany('INSERT INTO sensor VALUES(?,?,?,1)', [(1, 0, 'wind0avgwind'), (2, 1, 'wind1avgwind')])
+        for sid, value in ((1, davis), (2, ecowitt)):
+            con.executemany('INSERT INTO sensor_observation VALUES(?,?,?)', [(t, sid, value) for t in range(10_000_000 - 3 * 3600, 10_000_000, 60)])
+        con.commit(); con.close()
+        return db
+    assert list(alerts.wind_stuck_problems(10_000_000, build(0.0, 2.0))) == ['windstuck:0']
+    assert alerts.wind_stuck_problems(10_000_000, build(0.1, 0.0)) == {}

@@ -1,3 +1,6 @@
+#### V2026.12.12.06
+- Strip null values from per-year daily feeds; plan update
+
 #### V2026.12.12.05
 - Static site: per-year daily feeds, slim graph feed, health.json split, leaner home data
 

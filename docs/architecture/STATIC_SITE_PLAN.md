@@ -87,3 +87,10 @@ Rollback: remove the two env lines and `systemctl disable --now weathercam-feeds
 ## Re-architecture (decided 2026-12-12): no live change until complete
 
 Live site stays on the 5-minute build until all steps below are done and verified together. Order: (2) health split into a small `health.json` plus daily history; (3) page-data feeds (`indexnew`, almanac, forecast, news, webcam) from their producers; (4) graph feeds split by period (24h/7d/month/year-YYYY); (5) retire page generation from `dashboard.py`. `dashboard-data.json` is 1.4 MB, mostly `weather_series` (241 KB), `data_quality` (136 KB), `series` (133 KB) and `modes` (76 KB), none of which are live status.
+
+## Delivered in V2026.12.12.05 (still inert until cutover)
+
+- `daily/<year>.json` + `daily/index.json` (per-year, nulls stripped, index carries a version per year so closed years upload once). `weather_graphs.json` drops `daily` (5 MB -> 150 KB). Graphs, compare and reports load years on demand via `HWS.dailyYear/dailyAll`.
+- `health.json` (about 20 KB live status) and `health-history.json` (slow data); the health page merges them. `dashboard-data.json` is still written for compatibility.
+- `indexnew.data.json` trimmed from 250 KB to 40 KB.
+- Not done: the build still computes everything in one pass (about 40 s CPU on the Pi: telemetry parsing, quality problems, scene records). With static pages and hash-skipped uploads each run now sends only a few small files, so it can stay at 5 minutes or be throttled with `DASHBOARD_MIN_INTERVAL_SECONDS`. Removing the compute itself needs incremental producers for health and insights.

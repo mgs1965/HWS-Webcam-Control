@@ -313,6 +313,39 @@ def channel_problems(now, db=None):
     return problems
 
 
+def station_summary(now=None, db=None):
+    """Per-station channel health for the health page: how many active channels, how many are current."""
+    now = now if now is not None else time.time()
+    limit = env_number('HWS_ALERT_CHANNEL_MINUTES', 20)
+    path = db or DB
+    if not Path(path).exists():
+        return []
+    out = {}
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            for sid, station, code in con.execute('SELECT id, station_id, code FROM sensor WHERE is_active=1').fetchall():
+                if code.startswith('lgt') or (code.startswith('rain') and code.endswith('total')):
+                    continue
+                last = con.execute('SELECT MAX(timestamp_utc) FROM sensor_observation WHERE sensor_id=?', (sid,)).fetchone()[0]
+                if last is None or now - last > 14 * 86400:
+                    continue
+                rec = out.setdefault(station, {'station': STATIONS.get(station, str(station)), 'channels': 0, 'reporting': 0, 'quiet': [], 'last_age_seconds': None})
+                rec['channels'] += 1
+                age = int(now - last)
+                if age <= limit * 60:
+                    rec['reporting'] += 1
+                else:
+                    rec['quiet'].append(code)
+                if rec['last_age_seconds'] is None or age < rec['last_age_seconds']:
+                    rec['last_age_seconds'] = age
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    return [out[k] for k in sorted(out)]
+
+
 WIND_CODES = {0: 'wind0avgwind', 1: 'wind1avgwind', 2: 'wind2!0avgwind'}
 
 

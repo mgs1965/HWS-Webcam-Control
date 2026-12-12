@@ -5,7 +5,7 @@ from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.12.12.10'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.12.11'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -728,7 +728,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.12.12.10','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.12.11','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),
@@ -748,7 +748,7 @@ def generate(upload=False):
  }
  template=(Path(__file__).resolve().parent/'templates/dashboard.html').read_text()
  payload['meteobridge_health']=meteobridge_health(now,weather,station,graphs.get('daily') or [],weather_archive(),weather_sensor_battery())
- payload.update({'publish':last_publish(),'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
+ payload.update({'publish':last_publish(),'station_quality':station_quality(),'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
  if template.count('__DATA__') != 1:raise RuntimeError('Dashboard template must contain exactly one data placeholder')
  template=site_document('dashboard.html',template)
  template=template.replace('__DATA__','' if 'health.html' in static_pages() else json.dumps(payload,separators=(',',':')).replace('</','<\\/'),1)
@@ -834,6 +834,13 @@ def generate(upload=False):
     if attempt==2:raise
     time.sleep(10*(attempt+1))
  print(json.dumps({'result':result,'state':state,'mode':mode,'capture_age_seconds':capture_age,'health_records':len(health_rows),'telemetry_records':len(telemetry_rows)}))
+def station_quality():
+ try:
+  sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+  import alerts
+  return alerts.station_summary()
+ except Exception as exc:
+  print('[STATION QUALITY] failed:',exc);return []
 def last_publish():
  try:return json.loads((OUT/'publish_summary.json').read_text(encoding='utf-8'))
  except (OSError,ValueError):return None

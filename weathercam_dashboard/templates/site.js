@@ -107,3 +107,18 @@ function staleBanner(){if(/health\.html|console|weather34/.test(location.pathnam
  check();setInterval(check,60000)}
 if(document.body)staleBanner();else document.addEventListener('DOMContentLoaded',staleBanner);
 })();
+
+// Offline resilience: remember small JSON feeds and fall back to the last copy when the network or host fails.
+(function(){
+ if(!window.fetch||!window.localStorage)return;
+ const native=window.fetch.bind(window),P='hws-cache:',MAX=600000;
+ const key=u=>{try{const x=new URL(u,location.href);x.searchParams.delete('ts');x.searchParams.delete('_');return P+x.pathname+x.search}catch(e){return null}};
+ const note=when=>{const bar=()=>{let b=document.getElementById('hws-offline');if(!b){b=document.createElement('div');b.id='hws-offline';b.setAttribute('role','status');b.style.cssText='position:fixed;left:8px;bottom:40px;z-index:50;max-width:70vw;padding:5px 9px;border-radius:8px;background:#6b2a00;color:#fff;font:12px Verdana,Geneva,sans-serif';document.body.append(b)}b.textContent='Showing saved data from '+new Date(when).toLocaleString('en-GB')+' because the latest could not be loaded.'};if(document.body)bar();else document.addEventListener('DOMContentLoaded',bar)};
+ window.fetch=async function(input,init){
+  const url=typeof input==='string'?input:input&&input.url,method=((init&&init.method)||(input&&input.method)||'GET').toUpperCase(),k=method==='GET'&&url&&/\.json(\?|$)/.test(url)?key(url):null;
+  if(!k)return native(input,init);
+  const fallback=()=>{try{const s=JSON.parse(localStorage.getItem(k));if(s&&s.body){note(s.saved);return new Response(s.body,{status:200,headers:{'Content-Type':'application/json','X-HWS-Cached':'1'}})}}catch(e){}return null};
+  let r;try{r=await native(input,init)}catch(e){const f=fallback();if(f)return f;throw e}
+  if(r.ok&&typeof r.clone==='function'){r.clone().text().then(t=>{if(t.length<=MAX){try{localStorage.setItem(k,JSON.stringify({saved:Date.now(),body:t}))}catch(e){try{Object.keys(localStorage).filter(n=>n.indexOf(P)===0).forEach(n=>localStorage.removeItem(n))}catch(e2){}}}}).catch(()=>{});return r}
+  return fallback()||r};
+})();

@@ -1,3 +1,6 @@
+#### V2026.12.12.11
+- Per-station channel panel, offline JSON cache, previous-year overlay
+
 #### V2026.12.12.10
 - Reversible observation flag tool; live feeds hide flagged observations
 

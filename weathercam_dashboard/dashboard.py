@@ -507,7 +507,7 @@ def static_pages():
  return frozenset(x.strip() for x in raw.split(',') if x.strip())&STATIC_PAGE_NAMES
 # Feeds the SQLite publisher refreshes every minute; the light feed job uploads them without a site build.
 HEALTH_HISTORY_KEYS=frozenset({'weather_series','data_quality','series','modes','weather_history','scene_history','forecast','insights','events','timeline_events','coverage','calendar','reports','mode_performance','completeness_history','gallery','timelapse_library'})
-LIGHT_FEEDS=('weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json')
+LIGHT_FEEDS=('weather-live.json','weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json')
 # Large feeds that only need sending now and then, in seconds.
 FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':900,'health-history.json':900,'dashboard-data.json':900}
 UPLOAD_STATE_NAME='.upload_state.json'

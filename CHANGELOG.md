@@ -1,3 +1,6 @@
+#### V2026.12.12.02
+- Records: gust tolerance loosened to 45 mph
+
 #### V2026.12.12.01
 - Backfill runs once a night (150 requests); collector polls every 60 s
 

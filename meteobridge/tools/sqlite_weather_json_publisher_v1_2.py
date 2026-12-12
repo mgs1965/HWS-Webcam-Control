@@ -147,7 +147,7 @@ def minute_series(c,ids,now,minutes):
  by_ts={}
  # Query each indexed sensor independently, then coalesce onto minute timestamps.
  for field,sid in ids.items():
-  for ts,value in c.execute('SELECT timestamp_utc,value FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? ORDER BY timestamp_utc',(sid,start,now)):
+  for ts,value in c.execute('SELECT timestamp_utc,value FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<=? AND quality_flags&16777216=0 ORDER BY timestamp_utc',(sid,start,now)):
    if finite(value):by_ts.setdefault(ts,{'t':iso(ts)})[field]=value
  fields=list(ids)
  rows=[]
@@ -224,6 +224,7 @@ def series_data(c, catalogue, now, hours=24, interval=300):
                   AND timestamp_utc>=?
                   AND timestamp_utc<=?
                   AND value IS NOT NULL
+                  AND quality_flags&16777216=0
                 ORDER BY timestamp_utc DESC
                 LIMIT 1
                 ''',

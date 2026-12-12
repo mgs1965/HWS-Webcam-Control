@@ -1,3 +1,6 @@
+#### V2026.12.12.10
+- Reversible observation flag tool; live feeds hide flagged observations
+
 #### V2026.12.12.09
 - Per-minute latest.jpg and camera status upload, upload retry, publish-stall alert
 

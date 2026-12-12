@@ -327,3 +327,29 @@ def test_wind_stuck_flags_zero_wind_only_when_another_station_has_wind(tmp_path)
         return db
     assert list(alerts.wind_stuck_problems(10_000_000, build(0.0, 2.0))) == ['windstuck:0']
     assert alerts.wind_stuck_problems(10_000_000, build(0.1, 0.0)) == {}
+
+
+def test_flag_observations_is_reversible_and_only_flags_false_calms(tmp_path):
+    import sqlite3, sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
+    import flag_observations as fo
+    db = tmp_path / 'w.db'
+    con = sqlite3.connect(db)
+    con.executescript('CREATE TABLE sensor(id INTEGER PRIMARY KEY, code TEXT);'
+                      'CREATE TABLE sensor_observation(timestamp_utc INTEGER, sensor_id INTEGER, value REAL, quality_flags INTEGER DEFAULT 0);'
+                      'CREATE TABLE quality_flag(bit INTEGER PRIMARY KEY, code TEXT, description TEXT);'
+                      "INSERT INTO sensor VALUES(1,'wind0wind'),(2,'wind2!0wind');")
+    t0 = fo.epoch('2026-12-11T16:00')
+    # minute 0: davis 0 / tempest 3 (bad); minute 1: both calm (genuine)
+    con.executemany('INSERT INTO sensor_observation(timestamp_utc,sensor_id,value) VALUES(?,?,?)',
+                    [(t0, 1, 0), (t0, 2, 3), (t0 + 60, 1, 0), (t0 + 60, 2, 0)])
+    con.commit(); con.close()
+    args = ['--db', str(db), '--codes', 'wind0wind', '--start', '2026-12-11T16:00', '--end', '2026-12-11T17:00',
+            '--zero-while-reference', 'wind2!0wind']
+    fo.main(args)
+    assert sqlite3.connect(db).execute('SELECT SUM(quality_flags) FROM sensor_observation').fetchone()[0] == 0
+    fo.main(args + ['--apply'])
+    flagged = sqlite3.connect(db).execute('SELECT timestamp_utc FROM sensor_observation WHERE quality_flags&?>0', (fo.FLAG,)).fetchall()
+    assert flagged == [(t0,)]
+    fo.main(args + ['--apply', '--clear'])
+    assert sqlite3.connect(db).execute('SELECT SUM(quality_flags) FROM sensor_observation').fetchone()[0] == 0

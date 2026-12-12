@@ -1,3 +1,6 @@
+#### V2026.12.12.04
+- Static site cutover: hash-skip uploads, light feeds job, min interval, full static pages
+
 #### V2026.12.12.03
 - Static site stage 1: optional DASHBOARD_STATIC_PAGES switch (off by default)
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import argparse,csv,ftplib,gzip,json,math,os,re,shutil,socket,sys,tempfile
+import argparse,csv,ftplib,gzip,hashlib,json,math,os,re,shutil,socket,sys,tempfile,time
 from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.12.12.03'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.12.04'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -226,18 +226,67 @@ def keogram_date(path):
  return datetime.strptime(path.stem[8:],'%Y%m%d').date().isoformat()
 def seconds_since(value,now):
  stamp=dt(value);return None if stamp is None else max(0,int((now-stamp).total_seconds()))
+def file_digest(path):
+ h=hashlib.sha1()
+ with path.open('rb') as f:
+  for chunk in iter(lambda:f.read(1048576),b''):h.update(chunk)
+ return h.hexdigest()
+def load_upload_state(path):
+ """What was last sent, so unchanged files are not uploaded again. Cleared daily so a remote loss self-heals."""
+ try:state=json.loads(path.read_text())
+ except (OSError,ValueError):state={}
+ if not isinstance(state,dict) or time.time()-state.get('reset',0)>UPLOAD_RESEND_SECONDS:state={'reset':time.time()}
+ return state
+def save_upload_state(path,state):
+ try:atomic(path,json.dumps(state,separators=(',',':')))
+ except OSError:pass
+def ftp_client():
+ host=os.getenv('DASHBOARD_FTP_HOST');user=os.getenv('DASHBOARD_FTP_USER');pw=os.getenv('DASHBOARD_FTP_PASSWORD')
+ if not all((host,user,pw)):return None
+ ftp=(ftplib.FTP_TLS if os.getenv('DASHBOARD_FTP_TLS','0')!='0' else ftplib.FTP)()
+ ftp.connect(host,int(os.getenv('DASHBOARD_FTP_PORT','21')),timeout=45);ftp.login(user,pw)
+ if isinstance(ftp,ftplib.FTP_TLS):ftp.prot_p()
+ ftp.cwd(os.getenv('DASHBOARD_FTP_DIR','/'))
+ return ftp
+def publish_feeds():
+ """Light job: upload only the small feeds the SQLite publisher refreshes every minute. No site build."""
+ path=OUT/'.light_upload_state.json';state=load_upload_state(path);files=state.setdefault('files',{});sent=[]
+ ftp=None
+ try:
+  for name in LIGHT_FEEDS:
+   local=LD/name
+   if not local.is_file():continue
+   digest=file_digest(local)
+   if files.get(name)==digest:continue
+   if ftp is None:
+    ftp=ftp_client()
+    if ftp is None:return 'disabled'
+   tmp=name+'.uploading'
+   with local.open('rb') as handle:ftp.storbinary('STOR '+tmp,handle)
+   try:ftp.delete(name)
+   except ftplib.error_perm:pass
+   ftp.rename(tmp,name);files[name]=digest;sent.append(name)
+  if ftp is not None:ftp.quit()
+  return {'result':'feeds','sent':sent}
+ finally:
+  save_upload_state(path,state)
+  if ftp is not None:
+   try:ftp.close()
+   except Exception:pass
 def publish():
  host=os.getenv('DASHBOARD_FTP_HOST');user=os.getenv('DASHBOARD_FTP_USER');pw=os.getenv('DASHBOARD_FTP_PASSWORD');remote=os.getenv('DASHBOARD_FTP_DIR','/')
  if not all((host,user,pw)):return 'disabled'
  desired={p.name for p in (OUT/'gallery').glob('frame_*.jpg') if p.is_file()}
  cls=ftplib.FTP_TLS if os.getenv('DASHBOARD_FTP_TLS','0')!='0' else ftplib.FTP
- ftp=cls()
+ ftp=cls();path=OUT/UPLOAD_STATE_NAME;state=load_upload_state(path)
  try:
-  return publish_with(ftp,host,user,pw,remote,desired)
+  return publish_with(ftp,host,user,pw,remote,desired,state)
  finally:
+  save_upload_state(path,state)
   try:ftp.close()
   except Exception:pass
-def publish_with(ftp,host,user,pw,remote,desired):
+def publish_with(ftp,host,user,pw,remote,desired,state=None):
+ state={} if state is None else state
  ftp.connect(host,int(os.getenv('DASHBOARD_FTP_PORT','21')),timeout=45);ftp.login(user,pw)
  if isinstance(ftp,ftplib.FTP_TLS):ftp.prot_p()
  ftp.cwd(remote)
@@ -259,7 +308,9 @@ def publish_with(ftp,host,user,pw,remote,desired):
   ftp.rename(tmp,name)
  # Stage and verify every required gallery image before making the page visible.
  ensure_gallery()
- for name in sorted(desired):atomic_send(OUT/'gallery'/name,name)
+ # Frame names are timestamps, so a frame that is already on the site is never re-sent.
+ on_site={Path(n).name for n in remote_names()}
+ for name in sorted(desired-on_site):atomic_send(OUT/'gallery'/name,name)
  remote_frames={Path(n).name for n in remote_names() if Path(n).name.startswith('frame_') and Path(n).name.lower().endswith('.jpg')}
  missing=desired-remote_frames
  if missing:raise RuntimeError('Remote gallery verification failed; missing: '+', '.join(sorted(missing)[:10]))
@@ -299,9 +350,15 @@ def publish_with(ftp,host,user,pw,remote,desired):
   try:ftp.voidcmd('TYPE I');remote_size=ftp.size(KEOGRAM_NAME)
   except (ftplib.error_perm,ftplib.error_reply,AttributeError):remote_size=None
   if remote_size!=keogram.stat().st_size:atomic_send(keogram,KEOGRAM_NAME)
+ # Send only what changed (or is missing on the site); unchanged pages and assets are skipped.
+ present={Path(n).name for n in remote_names()};sent_files=state.setdefault('files',{});sent_at=state.setdefault('sent_at',{});clock=time.time()
  for name in ('latest.jpg','dashboard-data.json','weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json')+STATIC_FEEDS+SITE_ASSETS+SITE_EXTRAS+tuple(h for h,_ in SITE_PAGES)+tuple(SITE_DETAILS):
   local=OUT/name
-  if local.is_file():atomic_send(local,name)
+  if not local.is_file():continue
+  digest=file_digest(local)
+  if name in present and sent_files.get(name)==digest:continue
+  if name in present and clock-sent_at.get(name,0)<FEED_MIN_SECONDS.get(name,0):continue
+  atomic_send(local,name);sent_files[name]=digest;sent_at[name]=clock
  if 'data.html' in {Path(n).name for n in remote_names()}:ftp.delete('data.html')
  ftp.quit()
  return {'state':'published','gallery_files':len(desired),'obsolete_deleted':deleted,'remote_verified':True}
@@ -401,8 +458,21 @@ def health_navigation(name):
  return '<nav id="viewNav" class="health-nav" aria-label="Health sections">'+views+'</nav>'
 SITE_EXTRAS=('share.png',)
 # Pages that also publish their data as <page>.data.json so a static copy of the page can load it.
-DATA_PAGES=('almanac.html','forecast.html','radar.html','webcam.html','news.html','about.html','station.html')
-STATIC_FEEDS=('weather_wind_rose.json','weather_graphs.json','weather_daily_series.json','weather_records.json')+tuple(p[:-5]+'.data.json' for p in DATA_PAGES)
+DATA_PAGES=('indexnew.html','almanac.html','forecast.html','radar.html','webcam.html','news.html','about.html','station.html')
+STATIC_FEEDS=('weather_wind_rose.json','weather_graphs.json','weather_daily_series.json','weather_records.json','dashboard_forecast.json')+tuple(p[:-5]+'.data.json' for p in DATA_PAGES)
+# Pages that can be published as static HTML (data loaded from feeds). console.html and weather34.html are a
+# third-party deployment and are never part of this set; satellite, donate and index embed only a few bytes.
+STATIC_PAGE_NAMES=frozenset({'graphs.html','rainfall.html','wind.html','compare.html','records.html','reports.html','mobile.html','health.html','dashboard.html'})|frozenset(DATA_PAGES)
+def static_pages():
+ raw=os.environ.get('DASHBOARD_STATIC_PAGES','').strip()
+ if raw.lower()=='all':return STATIC_PAGE_NAMES
+ return frozenset(x.strip() for x in raw.split(',') if x.strip())&STATIC_PAGE_NAMES
+# Feeds the SQLite publisher refreshes every minute; the light feed job uploads them without a site build.
+LIGHT_FEEDS=('weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json')
+# Large feeds that only need sending now and then, in seconds.
+FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':900}
+UPLOAD_STATE_NAME='.upload_state.json'
+UPLOAD_RESEND_SECONDS=86400
 SITE_ASSETS=('site.css','site.js','favicon.svg','favicon.png','logo.svg','logo.png','banner.jpg')
 SITE_HEAD='<link rel="icon" href="favicon.png" type="image/png"><link rel="apple-touch-icon" href="logo.png"><link rel="stylesheet" href="site.css"><script src="site.js"></script></head>'
 SITE_FOOT='<footer id="hws-foot"><p class="hws-disclaimer">This information is provided by a private automatic weather station.<br>Though we strive to achieve accurate reporting for our own use, it is important that you DO NOT depend <br>on the data provided here for any purpose.</p><p class="hws-disclaimer">If you have found this site useful please visit the <a href="donate.html">donation page</a>.</p><p>&copy; 2026 Mark Sanders &nbsp; <a href="mailto:info@harpendenweatherstation.co.uk">Contact Me</a></p></footer>'
@@ -619,7 +689,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.12.12.03','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.12.04','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),
@@ -642,15 +712,18 @@ def generate(upload=False):
  payload.update({'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
  if template.count('__DATA__') != 1:raise RuntimeError('Dashboard template must contain exactly one data placeholder')
  template=site_document('dashboard.html',template)
- template=template.replace('__DATA__',json.dumps(payload,separators=(',',':')).replace('</','<\\/'),1)
+ template=template.replace('__DATA__','' if 'health.html' in static_pages() else json.dumps(payload,separators=(',',':')).replace('</','<\\/'),1)
  atomic(OUT/'dashboard.html',template)
  atomic(OUT/'health.html',template)
- static_pages={x.strip() for x in os.environ.get('DASHBOARD_STATIC_PAGES','').split(',') if x.strip()}
+ static=static_pages()
  def page(name,data,out=None):
-  if (out or name) in static_pages and (out or name) not in DATA_PAGES:data={'graphs':{'daily':[]}}
-  text=site_document(out or name,(Path(__file__).resolve().parent/'templates'/name).read_text())
-  atomic(OUT/(out or name),text.replace('__DATA__',json.dumps(data,separators=(',',':')).replace('</','<\\/'),1))
-  if (out or name) in DATA_PAGES:atomic(OUT/((out or name)[:-5]+'.data.json'),json.dumps(data,separators=(',',':')))
+  target=out or name
+  text=site_document(target,(Path(__file__).resolve().parent/'templates'/name).read_text())
+  # Static pages carry no data blob: they load their feeds in the browser (empty for pages that read D.graphs).
+  blob='' if target in DATA_PAGES or target in ('reports.html','health.html','dashboard.html') else '{"graphs":{"daily":[]}}'
+  embedded=blob if target in static else json.dumps(data,separators=(',',':')).replace('</','<\\/')
+  atomic(OUT/target,text.replace('__DATA__',embedded,1))
+  if target in DATA_PAGES:atomic(OUT/(target[:-5]+'.data.json'),json.dumps(data,separators=(',',':')))
  for asset in SITE_ASSETS:
   src=Path(__file__).resolve().parent/'templates'/asset;dest=OUT/asset;dest.parent.mkdir(parents=True,exist_ok=True)
   tmp_asset=dest.with_name(dest.name+'.tmp');tmp_asset.write_bytes(src.read_bytes());os.replace(tmp_asset,dest)
@@ -695,7 +768,7 @@ def generate(upload=False):
  if os.environ.get('DASHBOARD_WRITE_REDIRECTS','').lower() in ('1','true','yes','on'):atomic(OUT/'redirects.htaccess',redirects_htaccess())
  # Publish the canonical SQLite live-weather feed alongside the dashboard.
  # Browser polling can then refresh weather without rebuilding the page.
- for feed_name in ('weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json'):
+ for feed_name in ('weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json','dashboard_forecast.json'):
   source=LD/feed_name
   target=OUT/feed_name
   if source.is_file():
@@ -765,6 +838,8 @@ def main():
  p.add_argument('--upload',action='store_true')
  p.add_argument('--import-news-archive',action='store_true',help='copy the bundled articles into the editable news file (once) and exit')
  p.add_argument('--version',action='version',version=V)
+ p.add_argument('--feeds-only',action='store_true',help='upload only the light feeds (no site build)')
+ p.add_argument('--force',action='store_true',help='ignore DASHBOARD_MIN_INTERVAL_SECONDS')
  p.add_argument('--add-news',metavar='TITLE',help='save a news entry locally before generating the site')
  body=p.add_mutually_exclusive_group()
  body.add_argument('--news-text',metavar='TEXT')
@@ -778,5 +853,14 @@ def main():
   try:add_news(a.add_news,a.news_file.read_text(encoding='utf-8') if a.news_file else a.news_text,a.news_date)
   except (OSError,ValueError) as exc:p.error(str(exc))
  elif a.news_text or a.news_file or a.news_date:p.error('news options require --add-news')
+ if a.feeds_only:print(json.dumps(publish_feeds()));return
+ stamp=OUT/'.last_full_run';gap=envnum('DASHBOARD_MIN_INTERVAL_SECONDS',0)
+ if a.upload and gap and not a.force:
+  try:
+   if time.time()-stamp.stat().st_mtime<gap-30:print(json.dumps({'result':'skipped','reason':'min interval'}));return
+  except OSError:pass
  generate(a.upload)
+ if a.upload:
+  try:stamp.parent.mkdir(parents=True,exist_ok=True);stamp.touch()
+  except OSError:pass
 if __name__=='__main__':main()

@@ -1063,3 +1063,32 @@ def test_sensor_voltage_collector(monkeypatch):
         conn.close()
     finally:
         db.unlink(missing_ok=True)
+
+def test_static_pages_switch_never_includes_third_party_pages(tmp_path, monkeypatch):
+    dash = _dash(tmp_path)
+    monkeypatch.delenv('DASHBOARD_STATIC_PAGES', raising=False)
+    assert not dash.static_pages()
+    monkeypatch.setenv('DASHBOARD_STATIC_PAGES', 'all')
+    pages = dash.static_pages()
+    assert 'rainfall.html' in pages and 'indexnew.html' in pages
+    assert 'console.html' not in pages and 'weather34.html' not in pages
+    monkeypatch.setenv('DASHBOARD_STATIC_PAGES', 'console.html,graphs.html')
+    assert set(dash.static_pages()) == {'graphs.html'}
+
+def test_feeds_only_upload_skips_unchanged_files(tmp_path, monkeypatch):
+    dash = _dash(tmp_path)
+    dash.OUT = tmp_path / 'out'; dash.OUT.mkdir()
+    dash.LD = tmp_path / 'logs'; dash.LD.mkdir()
+    (dash.LD / 'weather_rainfall_minute.json').write_text('{"a":1}')
+    sent = []
+    class FTP:
+        def storbinary(self, command, handle): sent.append(command)
+        def delete(self, name): pass
+        def rename(self, old, new): pass
+        def quit(self): pass
+        def close(self): pass
+    monkeypatch.setattr(dash, 'ftp_client', lambda: FTP())
+    assert dash.publish_feeds()['sent'] == ['weather_rainfall_minute.json']
+    assert dash.publish_feeds()['sent'] == []
+    (dash.LD / 'weather_rainfall_minute.json').write_text('{"a":2}')
+    assert dash.publish_feeds()['sent'] == ['weather_rainfall_minute.json']

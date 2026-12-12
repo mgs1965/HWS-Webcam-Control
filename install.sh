@@ -47,6 +47,8 @@ sudo cp -a "$SRC" "$DEST"
 python3 "$DEST/verify.py"
 sudo install -m 0644 "$DEST/systemd/weathercam-dashboard.service" /etc/systemd/system/weathercam-dashboard.service
 sudo install -m 0644 "$DEST/systemd/weathercam-dashboard.timer" /etc/systemd/system/weathercam-dashboard.timer
+sudo install -m 0644 "$DEST/systemd/weathercam-feeds.service" /etc/systemd/system/weathercam-feeds.service
+sudo install -m 0644 "$DEST/systemd/weathercam-feeds.timer" /etc/systemd/system/weathercam-feeds.timer
 if [ "$INSTALL_CAMERA_UNIT" -eq 1 ]; then
   sudo install -m 0644 "$DEST/systemd/weathercam.service" /etc/systemd/system/weathercam.service
 fi
@@ -121,6 +123,11 @@ if sudo grep -Eq '^HWS_DIGEST=1$' /etc/weathercam/dashboard.env; then
   sudo systemctl enable --now weathercam-digest.timer
 else
   echo "Weekly digest not enabled: add HWS_DIGEST=1 to /etc/weathercam/dashboard.env, then run: sudo systemctl enable --now weathercam-digest.timer"
+fi
+if sudo grep -Eq '^DASHBOARD_STATIC_PAGES=.+$' /etc/weathercam/dashboard.env; then
+  sudo systemctl enable --now weathercam-feeds.timer
+else
+  sudo systemctl disable --now weathercam-feeds.timer 2>/dev/null || true
 fi
 if sudo grep -Eq '^HWS_BACKFILL=1$' /etc/weathercam/dashboard.env; then
   sudo systemctl enable --now weathercam-backfill.timer

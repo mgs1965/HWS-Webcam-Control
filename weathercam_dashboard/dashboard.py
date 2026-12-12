@@ -645,7 +645,9 @@ def generate(upload=False):
  template=template.replace('__DATA__',json.dumps(payload,separators=(',',':')).replace('</','<\\/'),1)
  atomic(OUT/'dashboard.html',template)
  atomic(OUT/'health.html',template)
+ static_pages={x.strip() for x in os.environ.get('DASHBOARD_STATIC_PAGES','').split(',') if x.strip()}
  def page(name,data,out=None):
+  if (out or name) in static_pages and (out or name) not in DATA_PAGES:data={'graphs':{'daily':[]}}
   text=site_document(out or name,(Path(__file__).resolve().parent/'templates'/name).read_text())
   atomic(OUT/(out or name),text.replace('__DATA__',json.dumps(data,separators=(',',':')).replace('</','<\\/'),1))
   if (out or name) in DATA_PAGES:atomic(OUT/((out or name)[:-5]+'.data.json'),json.dumps(data,separators=(',',':')))

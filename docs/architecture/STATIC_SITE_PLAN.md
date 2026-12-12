@@ -68,3 +68,7 @@ Nothing below has been run; every step is gated and reversible. Do not touch `co
 5. **Rollback** a page by re-uploading its saved file, or simply wait for the next `weathercam-dashboard` run (every 5 minutes), which rewrites every page from the existing build. No database or collector change is involved.
 6. **Health page**: `dashboard-data.json` is public once the static health page is. Decide on access control (Apache basic auth on `/dashboard-data.json` and `/health.html`) before step 4 for that page.
 7. When all pages are proven, stop re-uploading them from the existing build (keep the build itself for a release cycle as the fallback).
+
+## Stage 1 switch (2026-12-12)
+
+Feeds were checked on the Pi (all fresh in `/mnt/weathercam/dashboard/`). The live `rainfall.html` embeds 4.6 MB of graph data that the page does not need; the static version is 16 KB plus the feeds it already fetches. The existing build re-uploads every page every 5 minutes, so a manual upload would be overwritten. Instead `DASHBOARD_STATIC_PAGES` (comma-separated page names, empty by default) makes the build publish those pages without the embedded blob. Enable with `DASHBOARD_STATIC_PAGES=rainfall.html` in `/etc/weathercam/dashboard.env`; roll back by removing the line (the next run, within 5 minutes, restores the embedded page). Only use it for pages proven from feeds (rainfall, mobile, compare, records).

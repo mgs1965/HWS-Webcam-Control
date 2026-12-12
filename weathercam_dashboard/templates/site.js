@@ -101,4 +101,9 @@ function bar(){if(document.getElementById('hws-bar'))return;const b=document.cre
  const mk=(label,key,cur,opts)=>{const s=document.createElement('select');s.setAttribute('aria-label',label);for(const[v,t]of opts){const o=document.createElement('option');o.value=v;o.textContent=t;if(v===cur)o.selected=true;s.append(o)}s.addEventListener('change',()=>{set(key,s.value);location.reload()});b.append(s)};
  mk('Units','hws-units',units,[['uk','°C · mph'],['metric','°C · km/h'],['us','°F · inHg']]);mk('Theme','hws-theme',theme,[['green','Racing green'],['dark','Navy'],['light','Light'],['auto','Auto']]);document.body.append(b)}
 if(document.body)bar();else document.addEventListener('DOMContentLoaded',bar);
+function staleBanner(){if(/health\.html|console|weather34/.test(location.pathname))return;
+ const show=msg=>{let b=document.getElementById('hws-stale');if(!msg){if(b)b.remove();return}if(!b){b=document.createElement('div');b.id='hws-stale';b.setAttribute('role','status');b.style.cssText='position:fixed;left:8px;bottom:8px;z-index:50;max-width:70vw;padding:5px 9px;border-radius:8px;background:#5a3a00;color:#fff;font:12px Verdana,Geneva,sans-serif';document.body.append(b)}b.textContent=msg};
+ const check=async()=>{try{const r=await fetch('weather-live.json?ts='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;const d=await r.json(),t=Date.parse(d.updated),age=Math.floor((Date.now()-t)/60000);show(Number.isFinite(t)&&age<15?'':'Weather data is '+(Number.isFinite(age)?age+' minutes':'of unknown age')+' old; the station may be offline.')}catch(e){show('Live weather data could not be loaded.')}};
+ check();setInterval(check,60000)}
+if(document.body)staleBanner();else document.addEventListener('DOMContentLoaded',staleBanner);
 })();

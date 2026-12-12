@@ -1,3 +1,6 @@
+#### V2026.12.12.08
+- Upload summary per publish run, site-wide stale-data banner
+
 #### V2026.12.12.07
 - Config-change and stuck-wind watchdogs; humidity cross-check
 

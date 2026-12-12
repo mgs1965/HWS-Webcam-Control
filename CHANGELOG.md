@@ -1,3 +1,6 @@
+#### V2026.12.12.03
+- Static site stage 1: optional DASHBOARD_STATIC_PAGES switch (off by default)
+
 #### V2026.12.12.02
 - Records: gust tolerance loosened to 45 mph
 

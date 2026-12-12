@@ -5,7 +5,7 @@ from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.12.12.08'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.12.09'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -262,13 +262,19 @@ def ftp_client():
  if isinstance(ftp,ftplib.FTP_TLS):ftp.prot_p()
  ftp.cwd(os.getenv('DASHBOARD_FTP_DIR','/'))
  return ftp
+def live_status():
+ """Cheap per-minute status: no analysis, just the camera clock the health page overlays on its slower snapshot."""
+ now=datetime.now(timezone.utc);d=status();cap=d.get('capture_time') or d.get('last_capture_time');ct=dt(cap);up=dt(d.get('ftp_last_success_time'))
+ return {'generated':now.isoformat(timespec='seconds'),'capture_time':cap,'capture_age_seconds':max(0,int((now-ct).total_seconds())) if ct else None,'upload_age_seconds':max(0,int((now-up).total_seconds())) if up else None}
 def publish_feeds():
  """Light job: upload only the small feeds the SQLite publisher refreshes every minute. No site build."""
  path=OUT/'.light_upload_state.json';state=load_upload_state(path);files=state.setdefault('files',{});sent=[]
  ftp=None
  try:
-  for name in LIGHT_FEEDS:
-   local=LD/name
+  try:atomic(OUT/'status-live.json',json.dumps(live_status(),separators=(',',':')))
+  except OSError:pass
+  for name in ('latest.jpg','status-live.json')+LIGHT_FEEDS:
+   local=IMG if name=='latest.jpg' else OUT/name if name=='status-live.json' else LD/name
    if not local.is_file():continue
    digest=file_digest(local)
    if files.get(name)==digest:continue
@@ -722,7 +728,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.12.12.08','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.12.09','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),
@@ -819,7 +825,14 @@ def generate(upload=False):
  # Health page feeds: small live status, and slow-moving history/diagnostics that can refresh far less often.
  atomic(OUT/'health.json',json.dumps({k:v for k,v in payload.items() if k not in HEALTH_HISTORY_KEYS},separators=(',',':')))
  atomic(OUT/'health-history.json',json.dumps({k:v for k,v in payload.items() if k in HEALTH_HISTORY_KEYS},separators=(',',':')))
- result=publish() if upload else 'generated'
+ result='generated'
+ if upload:
+  for attempt in range(3):
+   try:result=publish();break
+   except (OSError,ftplib.Error,RuntimeError) as exc:
+    print('[PUBLISH] attempt %d failed: %s'%(attempt+1,exc))
+    if attempt==2:raise
+    time.sleep(10*(attempt+1))
  print(json.dumps({'result':result,'state':state,'mode':mode,'capture_age_seconds':capture_age,'health_records':len(health_rows),'telemetry_records':len(telemetry_rows)}))
 def last_publish():
  try:return json.loads((OUT/'publish_summary.json').read_text(encoding='utf-8'))

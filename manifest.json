@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.12.08",
+  "release": "V2026.12.12.09",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.12.08.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.12.08",
+  "package": "HWS-Webcam-Control-2026.12.12.09.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.12.09",
   "built": "2026-12-12",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Per-minute latest.jpg and camera status upload, upload retry, publish-stall alert",
     "Upload summary per publish run, site-wide stale-data banner",
     "Config-change and stuck-wind watchdogs; humidity cross-check",
     "Strip null values from per-year daily feeds; plan update",

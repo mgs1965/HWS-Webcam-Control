@@ -1080,6 +1080,8 @@ def test_feeds_only_upload_skips_unchanged_files(tmp_path, monkeypatch):
     dash.OUT = tmp_path / 'out'; dash.OUT.mkdir()
     dash.LD = tmp_path / 'logs'; dash.LD.mkdir()
     (dash.LD / 'weather_rainfall_minute.json').write_text('{"a":1}')
+    dash.IMG = tmp_path / 'latest.jpg'; dash.IMG.write_bytes(b'jpg1')
+    sent_names = lambda: [n for n in dash.publish_feeds()['sent'] if n != 'status-live.json']
     sent = []
     class FTP:
         def storbinary(self, command, handle): sent.append(command)
@@ -1088,10 +1090,10 @@ def test_feeds_only_upload_skips_unchanged_files(tmp_path, monkeypatch):
         def quit(self): pass
         def close(self): pass
     monkeypatch.setattr(dash, 'ftp_client', lambda: FTP())
-    assert dash.publish_feeds()['sent'] == ['weather_rainfall_minute.json']
-    assert dash.publish_feeds()['sent'] == []
-    (dash.LD / 'weather_rainfall_minute.json').write_text('{"a":2}')
-    assert dash.publish_feeds()['sent'] == ['weather_rainfall_minute.json']
+    assert sent_names() == ['latest.jpg', 'weather_rainfall_minute.json']
+    assert sent_names() == []
+    (dash.LD / 'weather_rainfall_minute.json').write_text('{"a":2}'); dash.IMG.write_bytes(b'jpg2')
+    assert sent_names() == ['latest.jpg', 'weather_rainfall_minute.json']
 
 def test_daily_history_split_per_year_with_index(tmp_path):
     dash = _dash(tmp_path)

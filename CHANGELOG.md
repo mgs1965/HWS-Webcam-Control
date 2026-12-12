@@ -1,3 +1,6 @@
+#### V2026.12.12.09
+- Per-minute latest.jpg and camera status upload, upload retry, publish-stall alert
+
 #### V2026.12.12.08
 - Upload summary per publish run, site-wide stale-data banner
 

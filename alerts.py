@@ -356,6 +356,11 @@ def find_problems(now=None):
         problems['capture'] = 'No camera image found at %s' % IMAGE
     elif age > limit:
         problems['capture'] = 'Camera image is %.0f minutes old (limit %.0f)' % (age, limit)
+    summary = Path(os.getenv('DASHBOARD_OUT', str(ROOT / 'dashboard'))) / 'publish_summary.json'
+    limit = env_number('HWS_ALERT_PUBLISH_MINUTES', 45)
+    age = file_age_minutes(summary, now)
+    if age is not None and age > limit:
+        problems['publish'] = 'Website upload has not succeeded for %.0f minutes (limit %.0f)' % (age, limit)
     limit = env_number('HWS_ALERT_WEATHER_MINUTES', 30)
     if WEATHER.exists() or os.getenv('HWS_ALERT_REQUIRE_WEATHER') == '1':
         age = weather_age_minutes(now)

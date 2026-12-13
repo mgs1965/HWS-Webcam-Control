@@ -1,3 +1,6 @@
+#### V2026.12.13.02
+- Nightly back-fill covers last 30 days (outages); trickle job covers the wide history
+
 #### V2026.12.13.01
 - Low-impact trickle back-fill timer (opt-in HWS_BACKFILL_TRICKLE=1)
 

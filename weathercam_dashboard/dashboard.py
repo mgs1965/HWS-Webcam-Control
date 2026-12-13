@@ -5,7 +5,7 @@ from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.12.13.03'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.13.04'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -506,7 +506,7 @@ def static_pages():
  if raw.lower()=='all':return STATIC_PAGE_NAMES
  return frozenset(x.strip() for x in raw.split(',') if x.strip())&STATIC_PAGE_NAMES
 # Feeds the SQLite publisher refreshes every minute; the light feed job uploads them without a site build.
-HEALTH_HISTORY_KEYS=frozenset({'weather_series','data_quality','series','modes','weather_history','scene_history','forecast','insights','events','timeline_events','coverage','calendar','reports','mode_performance','completeness_history','gallery','timelapse_library'})
+HEALTH_HISTORY_KEYS=frozenset({'station_rolling','weather_series','data_quality','series','modes','weather_history','scene_history','forecast','insights','events','timeline_events','coverage','calendar','reports','mode_performance','completeness_history','gallery','timelapse_library'})
 LIGHT_FEEDS=('weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json')
 # Large feeds that only need sending now and then, in seconds.
 FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':900,'health-history.json':900,'dashboard-data.json':900}
@@ -728,7 +728,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.12.13.03','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.13.04','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),
@@ -748,7 +748,7 @@ def generate(upload=False):
  }
  template=(Path(__file__).resolve().parent/'templates/dashboard.html').read_text()
  payload['meteobridge_health']=meteobridge_health(now,weather,station,graphs.get('daily') or [],weather_archive(),weather_sensor_battery())
- payload.update({'publish':last_publish(),'station_quality':station_quality(),'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
+ payload.update({'station_rolling':station_rolling(),'publish':last_publish(),'station_quality':station_quality(),'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
  if template.count('__DATA__') != 1:raise RuntimeError('Dashboard template must contain exactly one data placeholder')
  template=site_document('dashboard.html',template)
  template=template.replace('__DATA__','' if 'health.html' in static_pages() else json.dumps(payload,separators=(',',':')).replace('</','<\\/'),1)
@@ -841,6 +841,13 @@ def station_quality():
   return alerts.station_summary()
  except Exception as exc:
   print('[STATION QUALITY] failed:',exc);return []
+def station_rolling():
+ try:
+  sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+  import alerts
+  return alerts.rolling_quality()
+ except Exception as exc:
+  print('[STATION ROLLING] failed:',exc);return []
 def last_publish():
  try:return json.loads((OUT/'publish_summary.json').read_text(encoding='utf-8'))
  except (OSError,ValueError):return None

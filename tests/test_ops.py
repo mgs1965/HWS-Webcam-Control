@@ -353,3 +353,23 @@ def test_flag_observations_is_reversible_and_only_flags_false_calms(tmp_path):
     assert flagged == [(t0,)]
     fo.main(args + ['--apply', '--clear'])
     assert sqlite3.connect(db).execute('SELECT SUM(quality_flags) FROM sensor_observation').fetchone()[0] == 0
+
+
+def test_rolling_quality_scores_days_and_trend(tmp_path):
+    import sqlite3
+    sys.path.insert(0, str(ROOT))
+    import alerts
+    db = tmp_path / 'w.db'
+    c = sqlite3.connect(db)
+    c.executescript('CREATE TABLE sensor(id INTEGER PRIMARY KEY, station_id INT, code TEXT, is_active INT);'
+                    'CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL, quality_flags INT DEFAULT 0);'
+                    "INSERT INTO sensor VALUES(1,0,'temp0',1);")
+    now = 100 * 86400 + 43200
+    for day in range(40, 100):
+        n = 1440 if day < 90 else 720
+        c.executemany('INSERT INTO sensor_observation VALUES(?,1,1.0,0)', [(day * 86400 + m * 60,) for m in range(n)])
+    c.commit()
+    out = alerts.rolling_quality(now=now, db=db, cache=tmp_path / 'r.json')
+    assert len(out) == 1 and len(out[0]['days']) == 30
+    assert out[0]['previous_avg'] == 100.0 and out[0]['avg'] < out[0]['previous_avg']
+    assert out[0]['days'][-1][1] is None or out[0]['days'][-1][1] < 5

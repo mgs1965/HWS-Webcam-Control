@@ -1,3 +1,6 @@
+#### V2026.12.13.04
+- Health: rolling 30-day data quality per station
+
 #### V2026.12.13.03
 - Back-fill only counts/fetches active channels (skip dormant 60d, Ecowitt lightning is event-sparse)
 

@@ -346,6 +346,87 @@ def station_summary(now=None, db=None):
     return [out[k] for k in sorted(out)]
 
 
+SUSPECT_FLAG = 16777216
+
+
+def rolling_quality(now=None, db=None, days=30, cache=None, max_age=1800):
+    """Per-station daily data completeness for the last `days` UTC days plus the `days` before, so trends are visible.
+
+    A day's score is the share of expected minutes (active minute channels x minutes elapsed since each channel's first row
+    in the window) that hold a row not flagged suspect. The result is cached because the scan takes a few seconds.
+    """
+    now = now if now is not None else time.time()
+    path = db or DB
+    cache = Path(cache) if cache else LOGS / 'station_rolling.json'
+    try:
+        stored = json.loads(cache.read_text(encoding='utf-8'))
+        if now - stored['built'] < max_age and stored.get('days') == days:
+            return stored['stations']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if not Path(path).exists():
+        return []
+    today = int(now // 86400)
+    first_day = today - 2 * days + 1
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            sensors = {}
+            for sid, station, code in con.execute('SELECT id, station_id, code FROM sensor WHERE is_active=1').fetchall():
+                if code.startswith('lgt') or (code.startswith('rain') and code.endswith('total')):
+                    continue
+                sensors[sid] = (station, code)
+            counts = {}
+            for sid, day, good in con.execute(
+                    'SELECT sensor_id, timestamp_utc/86400, SUM(CASE WHEN quality_flags&%d=0 THEN 1 ELSE 0 END) '
+                    'FROM sensor_observation WHERE timestamp_utc>=? GROUP BY 1, 2' % SUSPECT_FLAG, (first_day * 86400,)):
+                if sid in sensors:
+                    counts.setdefault(sid, {})[day] = good or 0
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    elapsed_today = max(1, min(1440, int(now - today * 86400) // 60))
+    stations = {}
+    for sid, by_day in counts.items():
+        if max(by_day) < today - 14:
+            continue
+        station, code = sensors[sid]
+        rec = stations.setdefault(station, {'good': {}, 'want': {}, 'sensor': {}})
+        start = min(by_day)
+        for day in range(max(start, first_day), today + 1):
+            want = elapsed_today if day == today else 1440
+            if day == start:
+                want = min(want, 1440)
+            rec['good'][day] = rec['good'].get(day, 0) + min(by_day.get(day, 0), want)
+            rec['want'][day] = rec['want'].get(day, 0) + want
+            if day > today - days:
+                acc = rec['sensor'].setdefault(code, [0, 0])
+                acc[0] += min(by_day.get(day, 0), want)
+                acc[1] += want
+    out = []
+    for station in sorted(stations):
+        rec = stations[station]
+        pct = lambda d: round(100.0 * rec['good'].get(d, 0) / rec['want'][d], 1) if rec['want'].get(d) else None
+        recent = [(datetime.fromtimestamp(d * 86400, timezone.utc).strftime('%Y-%m-%d'), pct(d)) for d in range(today - days + 1, today + 1)]
+
+        def avg(lo, hi):
+            good = sum(rec['good'].get(d, 0) for d in range(lo, hi + 1))
+            want = sum(rec['want'].get(d, 0) for d in range(lo, hi + 1))
+            return round(100.0 * good / want, 1) if want else None
+        worst = sorted(((round(100.0 * g / w, 1), c) for c, (g, w) in rec['sensor'].items() if w), key=lambda t: t[0])[:4]
+        out.append({'station': STATIONS.get(station, str(station)), 'days': recent,
+                    'avg': avg(today - days + 1, today), 'previous_avg': avg(today - 2 * days + 1, today - days),
+                    'worst': [[c, v] for v, c in worst if v < 99.5]})
+    try:
+        tmp = cache.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'built': now, 'days': days, 'stations': out}), encoding='utf-8')
+        os.replace(tmp, cache)
+    except OSError:
+        pass
+    return out
+
+
 WIND_CODES = {0: 'wind0avgwind', 1: 'wind1avgwind', 2: 'wind2!0avgwind'}
 
 

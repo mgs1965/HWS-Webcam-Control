@@ -46,6 +46,9 @@ EVENT_SPARSE_SENSORS = {"lgt1!0dist", "lgt1!0energy", "lgt1!0total",
 # Meteobridge's history disagrees with the live minute value for the Davis console (indoor) temperature
 # by several degrees on about one row in six, so back-filled rows would add spikes. Left to the live collector.
 UNRELIABLE_HISTORY_SENSORS = {"thb0temp"}
+# Meteobridge maps the Ecowitt indoor temperature (thb1!0temp) onto thb0temp as the master indoor sensor, so the two are
+# identical live. Missing thb0temp minutes are copied from the Ecowitt channel instead of fetched.
+MIRRORED_SENSORS = {("thb0temp", 0): ("thb1!0temp", 1)}
 # A channel with no row for this long is dormant (unplugged, retired, never wired): there is nothing to recover.
 ACTIVE_WITHIN_DAYS = 60
 RETRY_AFTER_SECONDS = 3 * 86400
@@ -353,9 +356,34 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
                  batch_id),
             )
             db.commit()
+    if commit:
+        mirrored = mirror_sensors(db, now, lookback_days)
+        totals["inserted"] += mirrored
+        log(f"Mirrored {mirrored} minutes onto mapped sensors")
     log("TOTAL " + " ".join(f"{k}={v}" for k, v in totals.items()))
     totals["days"] = sorted(affected_days)
     return totals
+
+
+def mirror_sensors(db, now, lookback_days):
+    """Copy minutes missing from a mapped sensor out of its source channel; return rows inserted."""
+    inserted = 0
+    start = now - lookback_days * 86400
+    end = now - SAFE_LAG_SECONDS
+    for (code, station), (src_code, src_station) in MIRRORED_SENSORS.items():
+        ids = [db.execute("SELECT id FROM sensor WHERE station_id=? AND code=?", k).fetchone()
+               for k in ((station, code), (src_station, src_code))]
+        if None in ids:
+            continue
+        cur = db.execute(
+            "INSERT OR IGNORE INTO sensor_observation(timestamp_utc, sensor_id, value, min_value, max_value, "
+            "source_resolution_minutes, quality_flags) "
+            "SELECT timestamp_utc, ?, value, min_value, max_value, 1, 0 FROM sensor_observation "
+            "WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<? AND value IS NOT NULL",
+            (ids[0][0], ids[1][0], start, end))
+        inserted += cur.rowcount
+    db.commit()
+    return inserted
 
 
 def probe(db, fetch, code, hour):

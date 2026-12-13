@@ -236,6 +236,15 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(quiet["hours_needed"], 0)
         self.assertGreater(explicit["hours_needed"], 0)
 
+    def test_mapped_indoor_sensor_is_mirrored_from_ecowitt_channel(self):
+        self.db.executescript("INSERT INTO sensor VALUES(20,0,'thb0temp');INSERT INTO sensor VALUES(21,1,'thb1!0temp');")
+        for m in range(3):
+            self.db.execute("INSERT INTO sensor_observation VALUES(?,21,18.5,18.5,18.5,NULL,NULL,1,NULL,0)", (HOUR + m * 60,))
+        self.db.execute("INSERT INTO sensor_observation VALUES(?,20,19.0,19,19,NULL,NULL,1,NULL,0)", (HOUR,))
+        self.assertEqual(bf.mirror_sensors(self.db, NOW, 30), 2)
+        rows = self.db.execute("SELECT value FROM sensor_observation WHERE sensor_id=20 ORDER BY timestamp_utc").fetchall()
+        self.assertEqual(rows, [(19.0,), (18.5,), (18.5,)])
+
     def test_out_of_range_values_rejected(self):
         t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")
         self.assertEqual(t["inserted"], 0)

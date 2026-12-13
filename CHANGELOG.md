@@ -1,3 +1,6 @@
+#### V2026.12.13.08
+- Backfill: mirror indoor temp (thb0temp) from Ecowitt master channel
+
 #### V2026.12.13.07
 - Backfill: skip Davis console temperature (unreliable Meteobridge history)
 

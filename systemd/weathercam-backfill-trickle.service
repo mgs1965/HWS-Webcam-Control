@@ -1,0 +1,18 @@
+[Unit]
+Description=Low-impact Meteobridge gap back-fill (small batch, runs through the day)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/weather
+EnvironmentFile=/etc/weathercam/dashboard.env
+# Shares the nightly run's lock, so the two never overlap; a locked run exits immediately.
+ExecStart=/usr/bin/python3 -u /mnt/weathercam/weather/backfill_sqlite_v3_missing.py --db /mnt/weathercam/data/harpenden_weather.db --commit --lookback-days 1500 --delay 20 --budget 6 --status-file /mnt/weathercam/logs/weather_backfill_trickle_status.json
+TimeoutStartSec=900
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+UMask=0077

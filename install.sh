@@ -67,6 +67,8 @@ sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.service" /etc/systemd/
 sudo install -m 0644 "$DEST/systemd/weathercam-weather-qc.timer" /etc/systemd/system/weathercam-weather-qc.timer
 sudo install -m 0644 "$DEST/systemd/weathercam-backfill.service" /etc/systemd/system/weathercam-backfill.service
 sudo install -m 0644 "$DEST/systemd/weathercam-backfill.timer" /etc/systemd/system/weathercam-backfill.timer
+sudo install -m 0644 "$DEST/systemd/weathercam-backfill-trickle.service" /etc/systemd/system/weathercam-backfill-trickle.service
+sudo install -m 0644 "$DEST/systemd/weathercam-backfill-trickle.timer" /etc/systemd/system/weathercam-backfill-trickle.timer
 for unit in meteobridge-direct-v3.service meteobridge-wittboy-rain.service meteobridge-wittboy-rain.timer hws-sensor-voltage.service hws-sensor-voltage.timer sqlite-weather-publisher.service sqlite-weather-publisher.timer; do
   sudo install -m 0644 "$DEST/systemd/pi-live/$unit" "/etc/systemd/system/$unit"
 done
@@ -131,6 +133,11 @@ else
 fi
 if sudo grep -Eq '^HWS_BACKFILL=1$' /etc/weathercam/dashboard.env; then
   sudo systemctl enable --now weathercam-backfill.timer
+  if sudo grep -Eq '^HWS_BACKFILL_TRICKLE=1$' /etc/weathercam/dashboard.env; then
+    sudo systemctl enable --now weathercam-backfill-trickle.timer
+  else
+    sudo systemctl disable --now weathercam-backfill-trickle.timer 2>/dev/null || true
+  fi
 else
   echo "Meteobridge gap back-fill not enabled: add HWS_BACKFILL=1 to /etc/weathercam/dashboard.env after a dry run, then run: sudo systemctl enable --now weathercam-backfill.timer"
 fi

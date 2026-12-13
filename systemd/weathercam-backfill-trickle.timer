@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the low-impact Meteobridge gap back-fill every 20 minutes
+
+[Timer]
+OnCalendar=*:05,25,45
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

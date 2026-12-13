@@ -1,3 +1,6 @@
+#### V2026.12.13.01
+- Low-impact trickle back-fill timer (opt-in HWS_BACKFILL_TRICKLE=1)
+
 #### V2026.12.12.13
 - Fix live rain today (Meteobridge rain0total-daysum; sum@D0 returned 0)
 

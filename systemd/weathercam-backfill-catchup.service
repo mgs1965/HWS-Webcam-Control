@@ -1,0 +1,18 @@
+[Unit]
+Description=Meteobridge catch-up: fill the last two days of gaps soon after they happen
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/weather
+EnvironmentFile=/etc/weathercam/dashboard.env
+# Newest gaps only, so the scan is cheap. Shares the nightly run's lock, so the two never overlap; a locked run exits immediately.
+ExecStart=/usr/bin/python3 -u /mnt/weathercam/weather/backfill_sqlite_v3_missing.py --db /mnt/weathercam/data/harpenden_weather.db --commit --lookback-days 2 --delay 8 --budget 3 --status-file /mnt/weathercam/logs/weather_backfill_catchup_status.json
+TimeoutStartSec=900
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+UMask=0077

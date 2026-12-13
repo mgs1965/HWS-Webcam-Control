@@ -373,3 +373,20 @@ def test_rolling_quality_scores_days_and_trend(tmp_path):
     assert len(out) == 1 and len(out[0]['days']) == 30
     assert out[0]['previous_avg'] == 100.0 and out[0]['avg'] < out[0]['previous_avg']
     assert out[0]['days'][-1][1] is None or out[0]['days'][-1][1] < 5
+
+
+def test_collector_retries_transient_http_errors():
+    import urllib.error
+    mod = load_source_module('collector_retry', ROOT / 'meteobridge/tools/weather_collector_v3_3.py')
+    calls = []
+
+    def flaky(rows, base, env, timeout):
+        calls.append(1)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError('u', 504, 'Gateway Timeout', {}, None)
+        return {'ok': '1'}
+    mod.fetch = flaky
+    assert mod.fetch_retry([], 'b', {}, 1, sleep=lambda s: None) == {'ok': '1'} and len(calls) == 3
+    mod.fetch = lambda *a: (_ for _ in ()).throw(urllib.error.HTTPError('u', 404, 'x', {}, None))
+    with pytest.raises(urllib.error.HTTPError):
+        mod.fetch_retry([], 'b', {}, 1, sleep=lambda s: None)

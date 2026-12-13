@@ -430,6 +430,15 @@ def finalize(db,source,code_by_sid,now,lag_minutes,retention_days):
    c.execute('DELETE FROM hws_direct_raw_sample WHERE finalized=1 AND source_epoch<?',(current-retention_days*86400,))
   return inserted,existing,conflicts,samples
  finally:c.close()
+RETRY_DELAYS=(2,5,10)
+def fetch_retry(rows,base,env,timeout,sleep=time.sleep,deadline=None):
+ """Meteobridge answers 504 under load; retry transient failures so one slow reply does not lose the minute."""
+ for attempt in range(len(RETRY_DELAYS)+1):
+  try:return fetch(rows,base,env,timeout)
+  except (urllib.error.URLError,TimeoutError,OSError) as exc:
+   transient=not isinstance(exc,urllib.error.HTTPError) or exc.code in (408,429) or 500<=exc.code<600
+   if not transient or attempt==len(RETRY_DELAYS) or (deadline is not None and time.monotonic()+RETRY_DELAYS[attempt]>=deadline):raise
+   print(f'  station fetch failed ({exc}); retry {attempt+1}/{len(RETRY_DELAYS)} in {RETRY_DELAYS[attempt]}s',flush=True);sleep(RETRY_DELAYS[attempt])
 def handle(_s,_f):
  global STOP;STOP=True
 def main():
@@ -461,7 +470,7 @@ def main():
   for station in sorted(set(r[0] for r in rows)):
    group=[r for r in rows if r[0]==station]
    try:
-    response=fetch(group,base,env,a.timeout);good,bad=parse(group,response,dt.datetime.now(UTC),a.max_age);accepted+=good;rejected+=bad
+    response=fetch_retry(group,base,env,a.timeout,deadline=started+(a.interval or 60)-5);good,bad=parse(group,response,dt.datetime.now(UTC),a.max_age);accepted+=good;rejected+=bad
     if station==0:
      health=parse_health(response)
      derived=parse_optional_fields(response,DERIVED_FIELDS,'d')

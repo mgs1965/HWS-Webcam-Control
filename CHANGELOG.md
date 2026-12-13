@@ -1,3 +1,6 @@
+#### V2026.12.13.05
+- Collector retries on 504; 2-day catch-up backfill every 20 min
+
 #### V2026.12.13.04
 - Health: rolling 30-day data quality per station
 

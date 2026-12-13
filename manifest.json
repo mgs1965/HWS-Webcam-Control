@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.13.02",
+  "release": "V2026.12.13.03",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.13.02.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.13.02",
+  "package": "HWS-Webcam-Control-2026.12.13.03.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.13.03",
   "built": "2026-12-13",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Back-fill only counts/fetches active channels (skip dormant 60d, Ecowitt lightning is event-sparse)",
     "Nightly back-fill covers last 30 days (outages); trickle job covers the wide history",
     "Low-impact trickle back-fill timer (opt-in HWS_BACKFILL_TRICKLE=1)",
     "Fix live rain today (Meteobridge rain0total-daysum; sum@D0 returned 0)",

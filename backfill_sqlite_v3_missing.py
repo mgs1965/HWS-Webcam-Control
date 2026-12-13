@@ -41,7 +41,10 @@ SAFE_LAG_SECONDS = 3 * 3600
 CORE_SENSORS = {"th0temp", "th1!0temp", "th2!0temp"}
 # Tempest lightning only logs a row when a strike occurs, so hours are never "complete".
 # Skipped unless named explicitly with --only.
-EVENT_SPARSE_SENSORS = {"lgt2!0dist", "lgt2!0energy", "lgt2!0total"}
+EVENT_SPARSE_SENSORS = {"lgt1!0dist", "lgt1!0energy", "lgt1!0total",
+                        "lgt2!0dist", "lgt2!0energy", "lgt2!0total"}
+# A channel with no row for this long is dormant (unplugged, retired, never wired): there is nothing to recover.
+ACTIVE_WITHIN_DAYS = 60
 RETRY_AFTER_SECONDS = 3 * 86400
 # Hours where Meteobridge supplied nothing new are almost certainly gaps in its own
 # record, so they are retried far less often than hours that partly filled.
@@ -243,6 +246,12 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
             "SELECT 1 FROM sensor_observation WHERE sensor_id=? LIMIT 1 OFFSET 1", (sid,)
         ).fetchone():
             inactive.append((station, code))  # never written: nothing to back-fill into
+            continue
+        if not only and not db.execute(
+            "SELECT 1 FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? LIMIT 1",
+            (sid, now - ACTIVE_WITHIN_DAYS * 86400),
+        ).fetchone():
+            inactive.append((station, code))  # dormant: no recent rows, so not a real channel today
             continue
         for hour, present in find_incomplete_hours(db, sid, start, end, now, RETRY_AFTER_SECONDS,
                                                    not_before=station_start.get(station)):

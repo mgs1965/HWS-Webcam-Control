@@ -1,3 +1,6 @@
+#### V2026.12.13.03
+- Back-fill only counts/fetches active channels (skip dormant 60d, Ecowitt lightning is event-sparse)
+
 #### V2026.12.13.02
 - Nightly back-fill covers last 30 days (outages); trickle job covers the wide history
 

@@ -1,3 +1,6 @@
+#### V2026.12.13.10
+- Log which cached build sections are rebuilt and how long they take
+
 #### V2026.12.13.09
 - Replace the 5-minute heavy build with a cheap per-minute build: slow camera analysis is cached, data feeds upload every run, gallery and pages every 5 minutes; separate light feed job retired
 

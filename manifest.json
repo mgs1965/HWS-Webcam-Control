@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.13.09",
+  "release": "V2026.12.13.10",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.13.09.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.13.09",
+  "package": "HWS-Webcam-Control-2026.12.13.10.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.13.10",
   "built": "2026-12-13",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Log which cached build sections are rebuilt and how long they take",
     "Replace the 5-minute heavy build with a cheap per-minute build: slow camera analysis is cached, data feeds upload every run, gallery and pages every 5 minutes; separate light feed job retired",
     "Backfill: mirror indoor temp (thb0temp) from Ecowitt master channel",
     "Backfill: skip Davis console temperature (unreliable Meteobridge history)",

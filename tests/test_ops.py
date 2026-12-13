@@ -390,3 +390,12 @@ def test_collector_retries_transient_http_errors():
     mod.fetch = lambda *a: (_ for _ in ()).throw(urllib.error.HTTPError('u', 404, 'x', {}, None))
     with pytest.raises(urllib.error.HTTPError):
         mod.fetch_retry([], 'b', {}, 1, sleep=lambda s: None)
+
+
+def test_cached_problems_reads_the_alerts_job_output(tmp_path, monkeypatch):
+    alerts = load_source_module('alerts_cache', ROOT / 'alerts.py')
+    monkeypatch.setattr(alerts, 'PROBLEMS_FILE', tmp_path / 'p.json')
+    assert alerts.cached_problems(now=1000) is None
+    alerts.PROBLEMS_FILE.write_text(json.dumps({'built': 900, 'problems': [{'key': 'a'}]}))
+    assert alerts.cached_problems(now=1000) == [{'key': 'a'}]
+    assert alerts.cached_problems(max_age=50, now=1000) is None

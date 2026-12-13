@@ -349,6 +349,21 @@ def station_summary(now=None, db=None):
 SUSPECT_FLAG = 16777216
 
 
+PROBLEMS_FILE = LOGS / 'open_problems.json'
+
+
+def cached_problems(max_age=900, now=None):
+    """Open problems as last found by the alerts job, or None when that is missing or stale."""
+    now = now if now is not None else time.time()
+    try:
+        stored = json.loads(PROBLEMS_FILE.read_text(encoding='utf-8'))
+        if 0 <= now - stored['built'] < max_age:
+            return stored['problems']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def rolling_quality(now=None, db=None, days=30, cache=None, max_age=1800):
     """Per-station daily data completeness for the last `days` UTC days plus the `days` before, so trends are visible.
 
@@ -573,7 +588,13 @@ def main(argv):
         state = json.loads(STATE.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         state = {}
-    messages, new_state = decide(find_problems(now), state, now, env_number('HWS_ALERT_REPEAT_HOURS', 6) * 3600)
+    problems = find_problems(now)
+    try:  # the dashboard build reads these instead of rescanning the database every minute
+        PROBLEMS_FILE.write_text(json.dumps({'built': now, 'problems': list(problems.values())}), encoding='utf-8')
+        rolling_quality(now, max_age=1700)
+    except Exception as exc:
+        print('cache refresh failed: %s' % exc, file=sys.stderr)
+    messages, new_state = decide(problems, state, now, env_number('HWS_ALERT_REPEAT_HOURS', 6) * 3600)
     if messages:
         try:
             send('\n'.join(messages))

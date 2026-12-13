@@ -1,3 +1,6 @@
+#### V2026.12.13.11
+- Move the slow data-quality scans into the 5-minute alerts job so the per-minute build only reads their cached results
+
 #### V2026.12.13.10
 - Log which cached build sections are rebuilt and how long they take
 

@@ -54,7 +54,7 @@ def test_dashboard_payload():
     assert 'Raspberry Pi status' in template
     assert 'id="piStats"' in template
     assert "'cpu_load_percent'" in dashboard
-    assert "'mode_performance':mode_effectiveness(telemetry_rows,now)" in dashboard
+    assert "mode_effectiveness(telemetry_rows,now)" in dashboard
     assert 'id="modePerformanceRows"' in template
     assert 'id="modeTransitions"' in template
     assert 'renderModePerformance();' in template
@@ -1094,6 +1094,42 @@ def test_feeds_only_upload_skips_unchanged_files(tmp_path, monkeypatch):
     assert sent_names() == []
     (dash.LD / 'weather_rainfall_minute.json').write_text('{"a":2}'); dash.IMG.write_bytes(b'jpg2')
     assert sent_names() == ['latest.jpg', 'weather_rainfall_minute.json']
+
+def test_memo_reuses_result_until_ttl(tmp_path):
+    dash = _dash(tmp_path)
+    dash.LD = tmp_path / 'logs'; dash.LD.mkdir()
+    calls = []
+    fn = lambda: calls.append(1) or {'n': len(calls)}
+    assert dash.memo('k', 60, fn) == {'n': 1} and dash.memo('k', 60, fn) == {'n': 2}
+    dash.MEMO['on'] = True
+    try:
+        assert dash.memo('k', 60, fn) == {'n': 3} and dash.memo('k', 60, fn) == {'n': 3}
+        assert dash.memo('k', 0, fn) == {'n': 4}
+    finally:
+        dash.MEMO['on'] = False
+
+def test_publish_cycle_sends_feeds_every_run_and_media_every_five_minutes(tmp_path, monkeypatch):
+    dash = _dash(tmp_path)
+    dash.OUT = tmp_path / 'out'; dash.OUT.mkdir()
+    dash.LD = tmp_path / 'logs'; dash.LD.mkdir()
+    dash.IMG = tmp_path / 'latest.jpg'; dash.IMG.write_bytes(b'jpg')
+    (dash.OUT / 'weather_graphs.json').write_text('{"a":1}')
+    sent = []
+    class FTP:
+        def storbinary(self, command, handle): sent.append(command)
+        def delete(self, name): pass
+        def rename(self, old, new): pass
+        def quit(self): pass
+        def close(self): pass
+    media = []
+    monkeypatch.setattr(dash, 'ftp_client', lambda: FTP())
+    monkeypatch.setattr(dash, 'publish', lambda: media.append(1) or {'state': 'published'})
+    assert dash.publish_cycle() == {'state': 'published'} and len(media) == 1
+    assert 'STOR weather_graphs.json.uploading' in sent
+    (dash.OUT / 'weather_graphs.json').write_text('{"a":2}')
+    dash.FEED_MIN_SECONDS['weather_graphs.json'] = 0
+    assert dash.publish_cycle()['state'] == 'feeds' and len(media) == 1
+    assert sent.count('STOR weather_graphs.json.uploading') == 2
 
 def test_daily_history_split_per_year_with_index(tmp_path):
     dash = _dash(tmp_path)

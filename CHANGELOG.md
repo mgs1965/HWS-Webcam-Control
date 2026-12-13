@@ -1,3 +1,6 @@
+#### V2026.12.13.09
+- Replace the 5-minute heavy build with a cheap per-minute build: slow camera analysis is cached, data feeds upload every run, gallery and pages every 5 minutes; separate light feed job retired
+
 #### V2026.12.13.08
 - Backfill: mirror indoor temp (thb0temp) from Ecowitt master channel
 

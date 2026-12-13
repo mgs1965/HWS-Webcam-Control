@@ -128,11 +128,8 @@ if sudo grep -Eq '^HWS_DIGEST=1$' /etc/weathercam/dashboard.env; then
 else
   echo "Weekly digest not enabled: add HWS_DIGEST=1 to /etc/weathercam/dashboard.env, then run: sudo systemctl enable --now weathercam-digest.timer"
 fi
-if sudo grep -Eq '^DASHBOARD_STATIC_PAGES=.+$' /etc/weathercam/dashboard.env; then
-  sudo systemctl enable --now weathercam-feeds.timer
-else
-  sudo systemctl disable --now weathercam-feeds.timer 2>/dev/null || true
-fi
+# The dashboard build now runs every minute (slow parts are cached) and sends the feeds itself, so the separate light job is retired.
+sudo systemctl disable --now weathercam-feeds.timer 2>/dev/null || true
 if sudo grep -Eq '^HWS_BACKFILL=1$' /etc/weathercam/dashboard.env; then
   sudo systemctl enable --now weathercam-backfill.timer weathercam-backfill-catchup.timer
   if sudo grep -Eq '^HWS_BACKFILL_TRICKLE=1$' /etc/weathercam/dashboard.env; then

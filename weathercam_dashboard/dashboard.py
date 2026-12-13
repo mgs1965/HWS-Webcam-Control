@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import argparse,csv,ftplib,gzip,hashlib,json,math,os,re,shutil,socket,sys,tempfile,time
+import argparse,csv,ftplib,gzip,hashlib,json,math,os,pickle,re,shutil,socket,sys,tempfile,time
 from datetime import datetime,timedelta,timezone
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-V='2026.12.13.08'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
+V='2026.12.13.09'; ROOT=Path(os.getenv('WEATHERCAM_ROOT','/mnt/weathercam')); OUT=Path(os.getenv('DASHBOARD_OUT',str(ROOT/'dashboard')))
 IMG=Path(os.getenv('WEATHERCAM_LATEST_IMAGE',str(ROOT/'frames/latest.jpg'))); HD=Path(os.getenv('WEATHERCAM_HEALTH_DIR',str(ROOT/'telemetry/health'))); TD=Path(os.getenv('WEATHERCAM_TELEMETRY_DIR',str(ROOT/'logs'))); LD=Path(os.getenv('WEATHERCAM_LOG_DIR',str(ROOT/'logs')))
 def envnum(name,default):
  try:
@@ -167,12 +167,31 @@ def incidents(limit=100):
   except OSError:pass
  return sorted(out,key=lambda r:r.get('timestamp',''),reverse=True)[:limit]
 def atomic(p,text):
+ try:
+  if p.is_file() and p.stat().st_size==len(text.encode('utf-8')) and p.read_text(encoding='utf-8')==text:return
+ except OSError:pass
  p.parent.mkdir(parents=True,exist_ok=True);fd,tmp=tempfile.mkstemp(prefix=p.name+'.',dir=p.parent)
  try:
   with os.fdopen(fd,'w',encoding='utf-8') as f:f.write(text);f.flush();os.fsync(f.fileno())
   os.replace(tmp,p)
  finally:
   if os.path.exists(tmp):os.unlink(tmp)
+MEMO={'on':False}
+def memo(key,ttl,fn):
+ """Reuse a slow-moving result for ttl seconds across runs, so the per-minute build only recomputes live weather."""
+ if not MEMO['on']:return fn()
+ path=LD/'.memo'/(key+'.pkl')
+ try:
+  with path.open('rb') as f:stamp,version,value=pickle.load(f)
+  if version==V and 0<=time.time()-stamp<ttl:return value
+ except Exception:pass
+ value=fn()
+ try:
+  path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_name(path.name+'.tmp')
+  with tmp.open('wb') as f:pickle.dump((time.time(),V,value),f)
+  os.replace(tmp,path)
+ except Exception:pass
+ return value
 def copy(src,dst):
  if not src.exists():return False
  dst.parent.mkdir(parents=True,exist_ok=True);tmp=dst.with_suffix(dst.suffix+'.tmp')
@@ -266,18 +285,20 @@ def live_status():
  """Cheap per-minute status: no analysis, just the camera clock the health page overlays on its slower snapshot."""
  now=datetime.now(timezone.utc);d=status();cap=d.get('capture_time') or d.get('last_capture_time');ct=dt(cap);up=dt(d.get('ftp_last_success_time'))
  return {'generated':now.isoformat(timespec='seconds'),'capture_time':cap,'capture_age_seconds':max(0,int((now-ct).total_seconds())) if ct else None,'upload_age_seconds':max(0,int((now-up).total_seconds())) if up else None}
-def publish_feeds():
- """Light job: upload only the small feeds the SQLite publisher refreshes every minute. No site build."""
- path=OUT/'.light_upload_state.json';state=load_upload_state(path);files=state.setdefault('files',{});sent=[]
+def publish_feeds(extended=False):
+ """Upload only changed data feeds, without a site build. extended also sends the graph, records, health and page data feeds."""
+ path=OUT/(UPLOAD_STATE_NAME if extended else '.light_upload_state.json');state=load_upload_state(path);files=state.setdefault('files',{});sent_at=state.setdefault('sent_at',{});sent=[]
+ names=('latest.jpg','status-live.json')+LIGHT_FEEDS+(DATA_FEEDS if extended else ())
  ftp=None
  try:
   try:atomic(OUT/'status-live.json',json.dumps(live_status(),separators=(',',':')))
   except OSError:pass
-  for name in ('latest.jpg','status-live.json')+LIGHT_FEEDS:
-   local=IMG if name=='latest.jpg' else OUT/name if name=='status-live.json' else LD/name
+  for name in names:
+   local=IMG if name=='latest.jpg' else LD/name if name in LIGHT_FEEDS else OUT/name
    if not local.is_file():continue
    digest=file_digest(local)
    if files.get(name)==digest:continue
+   if extended and time.time()-sent_at.get(name,0)<FEED_MIN_SECONDS.get(name,0):continue
    if ftp is None:
     ftp=ftp_client()
     if ftp is None:return 'disabled'
@@ -285,7 +306,7 @@ def publish_feeds():
    with local.open('rb') as handle:ftp.storbinary('STOR '+tmp,handle)
    try:ftp.delete(name)
    except ftplib.error_perm:pass
-   ftp.rename(tmp,name);files[name]=digest;sent.append(name)
+   ftp.rename(tmp,name);files[name]=digest;sent_at[name]=time.time();sent.append(name)
   if ftp is not None:ftp.quit()
   return {'result':'feeds','sent':sent}
  finally:
@@ -293,6 +314,23 @@ def publish_feeds():
   if ftp is not None:
    try:ftp.close()
    except Exception:pass
+def publish_cycle():
+ """Every run sends the changed data feeds; the gallery, keograms, pages and remote verification go out every few minutes."""
+ feeds=publish_feeds(extended=True)
+ if feeds=='disabled':return 'disabled'
+ stamp=OUT/'.last_media_publish'
+ try:age=time.time()-stamp.stat().st_mtime
+ except OSError:age=1e9
+ if age<MEDIA_PUBLISH_SECONDS-30:return {'state':'feeds','sent':feeds['sent']}
+ for attempt in range(3):
+  try:result=publish();break
+  except (OSError,ftplib.Error,RuntimeError) as exc:
+   print('[PUBLISH] attempt %d failed: %s'%(attempt+1,exc))
+   if attempt==2:raise
+   time.sleep(10*(attempt+1))
+ try:stamp.touch()
+ except OSError:pass
+ return result
 def publish():
  host=os.getenv('DASHBOARD_FTP_HOST');user=os.getenv('DASHBOARD_FTP_USER');pw=os.getenv('DASHBOARD_FTP_PASSWORD');remote=os.getenv('DASHBOARD_FTP_DIR','/')
  if not all((host,user,pw)):return 'disabled'
@@ -509,7 +547,9 @@ def static_pages():
 HEALTH_HISTORY_KEYS=frozenset({'station_rolling','weather_series','data_quality','series','modes','weather_history','scene_history','forecast','insights','events','timeline_events','coverage','calendar','reports','mode_performance','completeness_history','gallery','timelapse_library'})
 LIGHT_FEEDS=('weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json')
 # Large feeds that only need sending now and then, in seconds.
-FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':900,'health-history.json':900,'dashboard-data.json':900}
+FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':60,'weather_wind_rose.json':60,'weather_records.json':300,'health-history.json':600,'dashboard-data.json':900}
+DATA_FEEDS=('weather_graphs.json','weather_wind_rose.json','weather_records.json','health.json','health-history.json','dashboard-data.json')+tuple(p[:-5]+'.data.json' for p in DATA_PAGES)
+MEDIA_PUBLISH_SECONDS=300
 UPLOAD_STATE_NAME='.upload_state.json'
 UPLOAD_RESEND_SECONDS=86400
 SITE_ASSETS=('site.css','site.js','favicon.svg','favicon.png','logo.svg','logo.png','banner.jpg')
@@ -533,15 +573,15 @@ def month_start(now):
 def generate(upload=False):
  now=datetime.now(timezone.utc)
  status_data=status()
- health_rows=health()
- telemetry_rows=telemetry()
- report_rows=daily_health_reports()
+ health_rows=memo('health',300,health)
+ telemetry_rows=memo('telemetry',300,telemetry)
+ report_rows=memo('reports',600,daily_health_reports)
  incident_rows=incidents(50)
  log_events=events()
  latest=telemetry_rows[-1] if telemetry_rows else {}
  last_health=health_rows[-1] if health_rows else {}
  latest_report=report_rows[-1] if report_rows else {}
- latest_video=latest_timelapse()
+ latest_video=memo('latest_video',600,latest_timelapse)
  health_age=seconds_since(last_health.get('timestamp'),now) if last_health else None
  reported_health=str(last_health.get('overall_health') or 'UNKNOWN').upper()
  pi_flags=get(last_health,'system.pi_throttling')
@@ -640,23 +680,27 @@ def generate(upload=False):
   'gain':('telemetry','analogue_gain',1),
   'capture_completeness':('reports','capture_completeness_percent',1),
  }
- for period,hours in (('24h',24),('7d',168),('30d',720),('month',None)):
-  trend_cutoff=month_start(now) if hours is None else now-timedelta(hours=hours)
-  recent_telemetry=[row for row in telemetry_rows if row.get('_ts') and row['_ts']>=trend_cutoff]
-  recent_health=[row for row in health_rows if row.get('_ts') and row['_ts']>=trend_cutoff]
-  recent_reports=[row for row in report_series if row['_ts']>=trend_cutoff]
-  sources={'telemetry':recent_telemetry,'health':recent_health,'reports':recent_reports}
-  chart_series[period]={}
-  chart_coverage[period]={}
-  chart_modes[period]=mode_series(recent_telemetry)
-  for key,(source,path,scale) in series_sources.items():
-   rows=sources[source]
-   chart_series[period][key]=series(rows,path,scale=scale)
-   chart_coverage[period][key]=sample_coverage(rows,path)
+ def build_charts():
+  chart_series={};chart_coverage={};chart_modes={}
+  for period,hours in (('24h',24),('7d',168),('30d',720),('month',None)):
+   trend_cutoff=month_start(now) if hours is None else now-timedelta(hours=hours)
+   recent_telemetry=[row for row in telemetry_rows if row.get('_ts') and row['_ts']>=trend_cutoff]
+   recent_health=[row for row in health_rows if row.get('_ts') and row['_ts']>=trend_cutoff]
+   recent_reports=[row for row in report_series if row['_ts']>=trend_cutoff]
+   sources={'telemetry':recent_telemetry,'health':recent_health,'reports':recent_reports}
+   chart_series[period]={}
+   chart_coverage[period]={}
+   chart_modes[period]=mode_series(recent_telemetry)
+   for key,(source,path,scale) in series_sources.items():
+    rows=sources[source]
+    chart_series[period][key]=series(rows,path,scale=scale)
+    chart_coverage[period][key]=sample_coverage(rows,path)
+  return chart_series,chart_coverage,chart_modes
+ chart_series,chart_coverage,chart_modes=memo('charts',300,build_charts)
  copy(IMG,OUT/'latest.jpg')
  gallery_dir=OUT/'gallery'
  gallery_dir.mkdir(parents=True,exist_ok=True)
- gallery_images=recent_gallery_images()
+ gallery_images=memo('gallery',300,recent_gallery_images)
  desired_names={image.name for image in gallery_images}
  for old_file in gallery_dir.glob('frame_*.jpg'):
   if old_file.name not in desired_names:
@@ -680,11 +724,14 @@ def generate(upload=False):
   events_payload.append({'time':item.get('time'),'severity':item.get('level','INFO'),'message':item.get('message','Operational event')})
  wseries_all=weather_series(now)
  events_payload.extend(weather_events(wseries_all))
- scene_rows=scene_records(now,max(31,(now-month_start(now)).days+1))
- smart=smart_events(scene_rows,wseries_all,now)
+ def camera_analysis():
+  scene_rows=scene_records(now,max(31,(now-month_start(now)).days+1))
+  smart=smart_events(scene_rows,wseries_all,now)
+  daily_stats=update_daily_stats(LD/'dashboard_daily_stats.json',telemetry_rows,scene_rows,report_rows,now)
+  insights={'quality_forecast':quality_forecast(telemetry_rows,now),'quality_explanation':quality_explanation(scene_rows,telemetry_rows,now),'lens_maintenance':lens_maintenance(scene_rows,telemetry_rows,now),'correlations':correlations(scene_rows,telemetry_rows,now),'daily_summaries':daily_summaries(telemetry_rows,scene_rows,report_rows,incident_rows,now),'long_term':long_term_report(daily_stats),'smart_events':smart[-10:]}
+  return scene_rows,smart,daily_stats,insights
+ scene_rows,smart,daily_stats,insights=memo('camera_analysis',900,camera_analysis)
  events_payload.extend(smart)
- daily_stats=update_daily_stats(LD/'dashboard_daily_stats.json',telemetry_rows,scene_rows,report_rows,now)
- insights={'quality_forecast':quality_forecast(telemetry_rows,now),'quality_explanation':quality_explanation(scene_rows,telemetry_rows,now),'lens_maintenance':lens_maintenance(scene_rows,telemetry_rows,now),'correlations':correlations(scene_rows,telemetry_rows,now),'daily_summaries':daily_summaries(telemetry_rows,scene_rows,report_rows,incident_rows,now),'long_term':long_term_report(daily_stats),'smart_events':smart[-10:]}
  timeline_events=[{
   'time':item.get('timestamp'),
   'severity':str(item.get('severity','INFO')).upper(),
@@ -728,7 +775,7 @@ def generate(upload=False):
  winsight=weather_insight(weather,scene)+frost_notes(weather)+record_notes(weather,whistory)+([sc['note']] if sc and sc.get('note') and sc.get('verdict')!='AGREE' else [])
  schedule=mode_schedule(now)
  safe_config={
-  'release':'V2026.12.13.08','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
+  'release':'V2026.12.13.09','telemetry_schema':4,'dashboard_refresh_minutes':5,'console_poll_seconds':30,
   'capture_interval_seconds':10,'ftp_configured':bool(os.getenv('DASHBOARD_FTP_HOST')),
   'ftp_tls':os.getenv('DASHBOARD_FTP_TLS','0')!='0',
   'thresholds':TH,'stale_after_minutes':TH['dashboard_stale_minutes'],'month_start':month_start(now).isoformat(),
@@ -736,9 +783,9 @@ def generate(upload=False):
  payload={
   'version':V,'generated':now.isoformat(),'capture_time':capture_text,
   'state':state,'reasons':reasons[:2],'mode':mode,'metrics':metrics,
-  'series':chart_series,'coverage':chart_coverage,'modes':chart_modes,'sun':sun_events(now),'quality_summary':quality_summary(telemetry_rows,now),'timeline_events':timeline_events,
-  'mode_performance':mode_effectiveness(telemetry_rows,now),
-  'sun_moon':sun_moon(now),'mode_schedule':schedule,'next_mode':next_mode_change(now,schedule),'calendar':day_calendar(report_rows),'timelapse_library':timelapse_library(),'storage':storage_usage(now),'completeness_history':[[str(r.get('date'))[:10],num(r.get('capture_completeness_percent'))] for r in daily_health_reports(800) if num(r.get('capture_completeness_percent')) is not None],'keogram_archive':sync_keogram_archive(),'disk_forecast':disk_forecast(health_rows,now),
+  'series':chart_series,'coverage':chart_coverage,'modes':chart_modes,'sun':sun_events(now),'quality_summary':memo('quality_summary',900,lambda:quality_summary(telemetry_rows,now)),'timeline_events':timeline_events,
+  'mode_performance':memo('mode_performance',900,lambda:mode_effectiveness(telemetry_rows,now)),
+  'sun_moon':sun_moon(now),'mode_schedule':schedule,'next_mode':next_mode_change(now,schedule),'calendar':day_calendar(report_rows),'timelapse_library':memo('timelapse_library',600,timelapse_library),'storage':memo('storage',3600,lambda:storage_usage(now)),'completeness_history':[[str(r.get('date'))[:10],num(r.get('capture_completeness_percent'))] for r in daily_health_reports(800) if num(r.get('capture_completeness_percent')) is not None],'keogram_archive':memo('keogram_archive',600,sync_keogram_archive),'disk_forecast':memo('disk_forecast',900,lambda:disk_forecast(health_rows,now)),
   'timelapse':timelapse,'recommendations':actions,'scene':scene,'periodic':status_data.get('periodic_timelapses') if isinstance(status_data.get('periodic_timelapses'),dict) else {},'weather':weather,'weather_history':whistory,'weather_stations':weather_stations(),'weather_qc':weather_qc_status(),'data_quality':weather_data_quality(),'weather_backfill':weather_backfill_status(),'forecast':forecast,'weather_series':wseries,'weather_hour':whour,'wind_rose':wind_rose(wseries,whour),'weather_summary':weather_summary(wseries),'solar_check':solar_check(weather,scene,now),'scene_history':scene_history(now),'weather_insight':winsight,'keogram':sync_keogram(),
   'reports':{'latest':daily_history[-1] if daily_history else None,'history':daily_history},
   'gallery':gallery_items,
@@ -748,7 +795,7 @@ def generate(upload=False):
  }
  template=(Path(__file__).resolve().parent/'templates/dashboard.html').read_text()
  payload['meteobridge_health']=meteobridge_health(now,weather,station,graphs.get('daily') or [],weather_archive(),weather_sensor_battery())
- payload.update({'station_rolling':station_rolling(),'publish':last_publish(),'station_quality':station_quality(),'system':system_status(),'ops':ops_status(),'problems':open_problems(),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
+ payload.update({'station_rolling':station_rolling(),'publish':last_publish(),'station_quality':station_quality(),'system':system_status(),'ops':ops_status(),'problems':memo('problems',600,open_problems),'history':activity_history(telemetry_rows,health_rows,wseries_all,now),'sensors':sensor_checks(wseries_all)})
  if template.count('__DATA__') != 1:raise RuntimeError('Dashboard template must contain exactly one data placeholder')
  template=site_document('dashboard.html',template)
  template=template.replace('__DATA__','' if 'health.html' in static_pages() else json.dumps(payload,separators=(',',':')).replace('</','<\\/'),1)
@@ -827,12 +874,7 @@ def generate(upload=False):
  atomic(OUT/'health-history.json',json.dumps({k:v for k,v in payload.items() if k in HEALTH_HISTORY_KEYS},separators=(',',':')))
  result='generated'
  if upload:
-  for attempt in range(3):
-   try:result=publish();break
-   except (OSError,ftplib.Error,RuntimeError) as exc:
-    print('[PUBLISH] attempt %d failed: %s'%(attempt+1,exc))
-    if attempt==2:raise
-    time.sleep(10*(attempt+1))
+  result=publish_cycle()
  print(json.dumps({'result':result,'state':state,'mode':mode,'capture_age_seconds':capture_age,'health_records':len(health_rows),'telemetry_records':len(telemetry_rows)}))
 def station_quality():
  try:
@@ -930,6 +972,7 @@ def main():
   try:
    if time.time()-stamp.stat().st_mtime<gap-30:print(json.dumps({'result':'skipped','reason':'min interval'}));return
   except OSError:pass
+ MEMO['on']=bool(a.upload)
  generate(a.upload)
  if a.upload:
   try:stamp.parent.mkdir(parents=True,exist_ok=True);stamp.touch()

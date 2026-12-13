@@ -1,3 +1,6 @@
+#### V2026.12.13.07
+- Backfill: skip Davis console temperature (unreliable Meteobridge history)
+
 #### V2026.12.13.06
 - Health: colour the 30-day quality strips
 

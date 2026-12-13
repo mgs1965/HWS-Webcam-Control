@@ -43,6 +43,9 @@ CORE_SENSORS = {"th0temp", "th1!0temp", "th2!0temp"}
 # Skipped unless named explicitly with --only.
 EVENT_SPARSE_SENSORS = {"lgt1!0dist", "lgt1!0energy", "lgt1!0total",
                         "lgt2!0dist", "lgt2!0energy", "lgt2!0total"}
+# Meteobridge's history disagrees with the live minute value for the Davis console (indoor) temperature
+# by several degrees on about one row in six, so back-filled rows would add spikes. Left to the live collector.
+UNRELIABLE_HISTORY_SENSORS = {"thb0temp"}
 # A channel with no row for this long is dormant (unplugged, retired, never wired): there is nothing to recover.
 ACTIVE_WITHIN_DAYS = 60
 RETRY_AFTER_SECONDS = 3 * 86400
@@ -236,7 +239,7 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
     for source_sensor, station, code, scale, lo, hi, flags in CATALOGUE:
         if only and code not in only:
             continue
-        if code in EVENT_SPARSE_SENSORS and not only:
+        if (code in EVENT_SPARSE_SENSORS or code in UNRELIABLE_HISTORY_SENSORS) and not only:
             continue
         sid = sensor_ids.get((station, code))
         if sid is None:

@@ -71,6 +71,10 @@ sudo install -m 0644 "$DEST/systemd/weathercam-backfill-trickle.service" /etc/sy
 sudo install -m 0644 "$DEST/systemd/weathercam-backfill-trickle.timer" /etc/systemd/system/weathercam-backfill-trickle.timer
 sudo install -m 0644 "$DEST/systemd/weathercam-backfill-catchup.service" /etc/systemd/system/weathercam-backfill-catchup.service
 sudo install -m 0644 "$DEST/systemd/weathercam-backfill-catchup.timer" /etc/systemd/system/weathercam-backfill-catchup.timer
+# The collector runs continuously, so it only picks up new code or unit settings when restarted.
+COLLECTOR_CHANGED=0
+sudo cmp -s "$DEST/meteobridge/tools/weather_collector_v3_3.py" /mnt/weathercam/weather/weather_collector.py || COLLECTOR_CHANGED=1
+sudo cmp -s "$DEST/systemd/pi-live/meteobridge-direct-v3.service" /etc/systemd/system/meteobridge-direct-v3.service || COLLECTOR_CHANGED=1
 for unit in meteobridge-direct-v3.service meteobridge-wittboy-rain.service meteobridge-wittboy-rain.timer hws-sensor-voltage.service hws-sensor-voltage.timer sqlite-weather-publisher.service sqlite-weather-publisher.timer; do
   sudo install -m 0644 "$DEST/systemd/pi-live/$unit" "/etc/systemd/system/$unit"
 done
@@ -93,6 +97,10 @@ sudo install -m 0644 "$DEST/meteobridge/meteobridge-schema-v3.sql" /mnt/weatherc
 sudo rm -f "$BASE/current"
 sudo ln -s "$DEST" "$BASE/current"
 sudo systemctl daemon-reload
+if [ "$COLLECTOR_CHANGED" -eq 1 ] && systemctl is-active --quiet meteobridge-direct-v3.service; then
+  echo "Collector code changed: restarting meteobridge-direct-v3.service"
+  sudo systemctl restart meteobridge-direct-v3.service
+fi
 if [ "$INSTALL_CAMERA_UNIT" -eq 1 ]; then
   sudo systemctl enable weathercam.service
 fi

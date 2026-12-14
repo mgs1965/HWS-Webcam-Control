@@ -1,3 +1,6 @@
+#### V2026.12.14.05
+- install.sh restarts the collector only when its code or unit changed
+
 #### V2026.12.14.04
 - Carry single-minute gaps on slow Davis sensors (pressure, UV, solar): collector limit 120 s, backfill fills the same gaps
 

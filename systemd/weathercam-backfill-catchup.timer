@@ -2,7 +2,7 @@
 Description=Run the Meteobridge catch-up back-fill every 20 minutes
 
 [Timer]
-OnCalendar=*:15,35,55
+OnCalendar=*:15
 AccuracySec=1min
 Persistent=false
 

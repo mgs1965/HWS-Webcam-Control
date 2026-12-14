@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.14.01",
+  "release": "V2026.12.14.02",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.14.01.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.14.01",
+  "package": "HWS-Webcam-Control-2026.12.14.02.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.14.02",
   "built": "2026-12-14",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Catch-up backfill runs hourly now that it has caught up",
     "Database backup retries the NAS copy and raises an alert if it still fails",
     "Move the slow data-quality scans into the 5-minute alerts job so the per-minute build only reads their cached results",
     "Log which cached build sections are rebuilt and how long they take",

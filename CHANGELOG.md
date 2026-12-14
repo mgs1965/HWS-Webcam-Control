@@ -1,3 +1,6 @@
+#### V2026.12.14.02
+- Catch-up backfill runs hourly now that it has caught up
+
 #### V2026.12.14.01
 - Database backup retries the NAS copy and raises an alert if it still fails
 

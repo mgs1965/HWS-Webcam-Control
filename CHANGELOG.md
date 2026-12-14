@@ -1,3 +1,6 @@
+#### V2026.12.14.06
+- Carry single-minute gaps up to 160 s on slow sensors (UV, solar)
+
 #### V2026.12.14.05
 - install.sh restarts the collector only when its code or unit changed
 

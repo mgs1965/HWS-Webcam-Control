@@ -1,3 +1,6 @@
+#### V2026.12.14.01
+- Database backup retries the NAS copy and raises an alert if it still fails
+
 #### V2026.12.13.11
 - Move the slow data-quality scans into the 5-minute alerts job so the per-minute build only reads their cached results
 

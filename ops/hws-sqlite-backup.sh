@@ -19,7 +19,10 @@ flock -n 9 || { echo 'Backup already running' >&2; exit 1; }
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 base="${PREFIX}-${stamp}.db.gz"
 tmp=$(mktemp -d "$OUT/.backup-${stamp}.XXXXXXXX")
-trap 'rc=$?; rm -rf -- "$tmp"; if ((rc)); then echo "SQLite backup FAILED rc=$rc" >&2; fi' EXIT
+FAILED=${HWS_LOG_DIR:-/mnt/weathercam/logs}/sqlite_backup_failed
+REASON=''
+# A failure leaves logs/sqlite_backup_failed, which alerts.py reports; success clears it.
+trap 'rc=$?; rm -rf -- "$tmp"; if ((rc)); then echo "SQLite backup FAILED rc=$rc" >&2; printf "%s (exit %s)\n" "${REASON:-see journalctl -u hws-sqlite-backup}" "$rc" > "$FAILED" 2>/dev/null || true; fi' EXIT
 snapshot="$tmp/snapshot.db"
 archive="$tmp/$base"
 ionice -c2 -n7 nice -n 15 sqlite3 "$DB" ".timeout 60000" ".backup '$snapshot'"
@@ -32,37 +35,41 @@ mv -- "$archive" "$OUT/$base"
 mv -- "$tmp/$base.sha256" "$OUT/$base.sha256"
 # Optional remote copy: must be a mounted independent filesystem, not a directory on the source disk.
 # Remote replication is required before this can be called off-device protected.
-if [[ -n $REMOTE ]]; then
-  [[ -d $REMOTE && -w $REMOTE ]] || {
-    echo 'Remote destination unavailable' >&2
-    exit 1
-  }
+copy_to_nas() {
+  [[ -d $REMOTE && -w $REMOTE ]] || { REASON='NAS share is not mounted or not writable'; return 1; }
 
   # Require the intended mounted NAS, not merely another filesystem.
+  local mount_source mount_type
   mount_source=$(findmnt -rn -t cifs -o TARGET,SOURCE |
     awk -v target="$REMOTE" '$1 == target {print $2}')
   mount_type=$(findmnt -rn -t cifs -o TARGET,FSTYPE |
     awk -v target="$REMOTE" '$1 == target {print $2}')
-
-  if [[ "$mount_source" != "//192.168.0.105/hwsbackup" ||
-        "$mount_type" != "cifs" ]]; then
-    echo "Invalid NAS mount: $mount_source ($mount_type)" >&2
-    exit 1
+  if [[ "$mount_source" != "//192.168.0.105/hwsbackup" || "$mount_type" != "cifs" ]]; then
+    REASON="unexpected NAS mount: ${mount_source:-none} (${mount_type:-none})"
+    return 1
   fi
+  [[ $(stat -c %d "$REMOTE") != $(stat -c %d "$OUT") ]] || { REASON='NAS path is on the source filesystem'; return 1; }
 
-  [[ $(stat -c %d "$REMOTE") != $(stat -c %d "$OUT") ]] || {
-    echo 'Remote is on same filesystem' >&2
-    exit 1
-  }
-  cp -- "$OUT/$base" "$REMOTE/.$base.part"
-  cp -- "$OUT/$base.sha256" "$REMOTE/.$base.sha256.part"
-  (cd "$REMOTE" && sha256sum -c ".$base.sha256.part" >/dev/null) 2>/dev/null || {
-    # checksum sidecar references final basename; validate the part explicitly
-    cmp -s "$OUT/$base" "$REMOTE/.$base.part" || { echo 'Remote copy mismatch' >&2; exit 1; }
-  }
+  cp -- "$OUT/$base" "$REMOTE/.$base.part" || { REASON='copy to NAS failed'; return 1; }
+  cp -- "$OUT/$base.sha256" "$REMOTE/.$base.sha256.part" || { REASON='copy to NAS failed'; return 1; }
+  cmp -s "$OUT/$base" "$REMOTE/.$base.part" || { REASON='NAS copy does not match the backup'; return 1; }
   mv -- "$REMOTE/.$base.part" "$REMOTE/$base"
   mv -- "$REMOTE/.$base.sha256.part" "$REMOTE/$base.sha256"
-  (cd "$REMOTE" && sha256sum -c "$base.sha256")
+  (cd "$REMOTE" && sha256sum -c "$base.sha256" >/dev/null) || { REASON='NAS checksum verification failed'; return 1; }
+}
+
+# The NAS can be asleep or busy at 03:00, so retry before giving up.
+if [[ -n $REMOTE ]]; then
+  attempts=${HWS_SQLITE_NAS_ATTEMPTS:-6}
+  delay=${HWS_SQLITE_NAS_RETRY_SECONDS:-120}
+  for ((try=1; try<=attempts; try++)); do
+    copy_to_nas && break
+    rm -f -- "$REMOTE/.$base.part" "$REMOTE/.$base.sha256.part" 2>/dev/null || true
+    echo "NAS copy attempt $try/$attempts failed: $REASON" >&2
+    ((try<attempts)) || { echo 'NAS copy failed after all attempts' >&2; exit 1; }
+    sleep "$delay"
+    ls "$REMOTE" >/dev/null 2>&1 || true
+  done
 fi
 # NAS retention: keep the newest configured number of backups.
 # Only run after successful remote checksum verification.
@@ -147,4 +154,5 @@ backup_archive_once() {
 }
 backup_archive_once || echo 'WARNING: archive DB backup failed; will retry tomorrow' >&2
 
+rm -f -- "$FAILED"
 printf 'PASS: %s verified, %s bytes, remote=%s\n' "$OUT/$base" "$(stat -c %s "$OUT/$base")" "${REMOTE:-NOT CONFIGURED}"

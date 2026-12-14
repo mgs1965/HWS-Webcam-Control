@@ -15,7 +15,7 @@ Config-change watchdog: an active channel silent for HWS_ALERT_CHANNEL_MINUTES (
 (a restored Meteobridge config that lost mappings). Wind reading exactly 0 for HWS_ALERT_WIND_STUCK_HOURS (3) while another station
 averages HWS_ALERT_WIND_ACTIVE_MPH (0.5) or more is flagged. Cross-station checks cover temperature, humidity and sea-level pressure.
 Storage and board health: read-only filesystem, inode exhaustion, SD-card/kernel I/O errors, Pi under-voltage
-or throttling and CPU temperature. update.sh and backup.sh leave logs/update_failed and logs/backup_failed
+or throttling and CPU temperature. update.sh, backup.sh and hws-sqlite-backup.sh leave logs/update_failed, logs/backup_failed and logs/sqlite_backup_failed
 markers that are reported here until the next success. State is kept in HWS_ALERT_STATE so each problem is reported once, repeated
 after the repeat interval, and followed by a recovery message. Use --test to send a test message.
 """
@@ -518,7 +518,7 @@ def find_problems(now=None):
     temp = cpu_temp_c()
     if temp is not None and temp > env_number('HWS_ALERT_TEMP_C', 80):
         problems['temperature'] = 'CPU temperature is %.0f C' % temp
-    for key, label in (('update', 'Automatic update'), ('backup', 'Backup')):
+    for key, label in (('update', 'Automatic update'), ('backup', 'Backup'), ('sqlite_backup', 'Database backup to the NAS')):
         found = marker_problem(LOGS / (key + '_failed'), label)
         if found:
             problems[key] = found

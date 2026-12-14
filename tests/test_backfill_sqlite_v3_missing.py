@@ -245,6 +245,14 @@ class BackfillTests(unittest.TestCase):
         rows = self.db.execute("SELECT value FROM sensor_observation WHERE sensor_id=20 ORDER BY timestamp_utc").fetchall()
         self.assertEqual(rows, [(19.0,), (18.5,), (18.5,)])
 
+    def test_single_minute_gap_on_slow_sensor_is_carried_forward(self):
+        self.db.execute("INSERT INTO sensor VALUES(30,0,'thb0press')")
+        for m in (0, 2, 3, 6):
+            self.db.execute("INSERT INTO sensor_observation VALUES(?,30,1010.0,1010,1010,NULL,NULL,1,NULL,0)", (HOUR + m * 60,))
+        self.assertEqual(bf.carry_short_gaps(self.db, NOW, 30), 1)
+        got = [r[0] for r in self.db.execute("SELECT timestamp_utc FROM sensor_observation WHERE sensor_id=30 ORDER BY 1")]
+        self.assertEqual(got, [HOUR + m * 60 for m in (0, 1, 2, 3, 6)])
+
     def test_out_of_range_values_rejected(self):
         t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")
         self.assertEqual(t["inserted"], 0)

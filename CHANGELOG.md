@@ -1,3 +1,6 @@
+#### V2026.12.14.04
+- Carry single-minute gaps on slow Davis sensors (pressure, UV, solar): collector limit 120 s, backfill fills the same gaps
+
 #### V2026.12.14.03
 - Trickle backfill batch raised to 10 requests; docs and unit descriptions tidied
 

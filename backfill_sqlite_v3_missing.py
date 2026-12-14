@@ -49,6 +49,9 @@ UNRELIABLE_HISTORY_SENSORS = {"thb0temp"}
 # Meteobridge maps the Ecowitt indoor temperature (thb1!0temp) onto thb0temp as the master indoor sensor, so the two are
 # identical live. Missing thb0temp minutes are copied from the Ecowitt channel instead of fetched.
 MIRRORED_SENSORS = {("thb0temp", 0): ("thb1!0temp", 1)}
+# Slow-updating Davis channels skip the odd minute because their readings are stamped about 66 s apart; a single missing
+# minute between two present ones is filled with the earlier value, as the collector does live.
+CARRY_SENSORS = ("thb0press", "thb0seapress", "uv0index", "sol0rad")
 # A channel with no row for this long is dormant (unplugged, retired, never wired): there is nothing to recover.
 ACTIVE_WITHIN_DAYS = 60
 RETRY_AFTER_SECONDS = 3 * 86400
@@ -360,6 +363,9 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
         mirrored = mirror_sensors(db, now, lookback_days)
         totals["inserted"] += mirrored
         log(f"Mirrored {mirrored} minutes onto mapped sensors")
+        carried = carry_short_gaps(db, now, lookback_days)
+        totals["inserted"] += carried
+        log(f"Carried {carried} single-minute gaps on slow sensors")
     log("TOTAL " + " ".join(f"{k}={v}" for k, v in totals.items()))
     totals["days"] = sorted(affected_days)
     return totals
@@ -381,6 +387,28 @@ def mirror_sensors(db, now, lookback_days):
             "SELECT timestamp_utc, ?, value, min_value, max_value, 1, 0 FROM sensor_observation "
             "WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<? AND value IS NOT NULL",
             (ids[0][0], ids[1][0], start, end))
+        inserted += cur.rowcount
+    db.commit()
+    return inserted
+
+
+def carry_short_gaps(db, now, lookback_days):
+    """Fill single missing minutes on slow sensors from the minute before; return rows inserted."""
+    inserted = 0
+    start = now - lookback_days * 86400
+    end = now - SAFE_LAG_SECONDS
+    marks = ",".join("?" * len(CARRY_SENSORS))
+    for (sid,) in db.execute(f"SELECT id FROM sensor WHERE code IN ({marks})", CARRY_SENSORS).fetchall():
+        cur = db.execute(
+            "INSERT OR IGNORE INTO sensor_observation(timestamp_utc, sensor_id, value, min_value, max_value, "
+            "source_resolution_minutes, quality_flags) "
+            "SELECT a.timestamp_utc+60, a.sensor_id, a.value, a.value, a.value, 1, a.quality_flags "
+            "FROM sensor_observation a JOIN sensor_observation c "
+            "ON c.sensor_id=a.sensor_id AND c.timestamp_utc=a.timestamp_utc+120 "
+            "WHERE a.sensor_id=? AND a.timestamp_utc>=? AND a.timestamp_utc<? AND a.value IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM sensor_observation b WHERE b.sensor_id=a.sensor_id "
+            "AND b.timestamp_utc=a.timestamp_utc+60)",
+            (sid, start, end))
         inserted += cur.rowcount
     db.commit()
     return inserted

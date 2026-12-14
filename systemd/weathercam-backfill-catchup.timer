@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the Meteobridge catch-up back-fill every 20 minutes
+Description=Run the Meteobridge catch-up back-fill hourly
 
 [Timer]
 OnCalendar=*:15

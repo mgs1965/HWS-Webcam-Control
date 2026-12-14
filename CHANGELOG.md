@@ -1,3 +1,6 @@
+#### V2026.12.14.03
+- Trickle backfill batch raised to 10 requests; docs and unit descriptions tidied
+
 #### V2026.12.14.02
 - Catch-up backfill runs hourly now that it has caught up
 

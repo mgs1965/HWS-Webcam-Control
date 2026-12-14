@@ -103,4 +103,5 @@ Live site stays on the 5-minute build until all steps below are done and verifie
 - Every page except health/console/weather34 shows a banner when `weather-live.json` is 15+ minutes old.
 - Watchdogs in `alerts.py`: dropped channel, stuck-zero wind versus another station, humidity cross-check, publish stall.
 - Known-bad observations are hidden, not deleted: `tools/flag_observations.py` sets bit 16777216 (`SUSPECT_CONFIG_OUTAGE`) in `sensor_observation.quality_flags`; live series feeds skip flagged rows. Dry run by default; `--clear` reverses it. Precomputed daily summaries are not recalculated. Pre-flag backup: `/mnt/weathercam/data/pre-flag-20261212.db`.
-- Still open: retire `generate()` page generation, incremental health/insight producers, per-station quality panel, year-on-year overlays, offline states and browser caching.
+- Done since: the heavy 5-minute build is replaced by a per-minute cached build (`memo()` sections, `publish_cycle()`), the slow quality and problem scans run in the alerts job, per-station rolling 30-day quality, year-on-year overlays and offline caching are in place.
+- Still open: retire the remaining page generation in `generate()`, access control for `health.html` and `dashboard-data.json`, and a shared `stations.json`.

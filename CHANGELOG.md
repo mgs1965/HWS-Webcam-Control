@@ -1,3 +1,6 @@
+#### V2026.12.15.02
+- Alert when a Davis transmitter reports a low battery for hours
+
 #### V2026.12.15.01
 - Fill gaps up to 10 minutes on slow Davis channels (pressure, UV, solar), flagged, history and hourly catch-up
 

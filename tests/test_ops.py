@@ -329,6 +329,23 @@ def test_wind_stuck_flags_zero_wind_only_when_another_station_has_wind(tmp_path)
     assert alerts.wind_stuck_problems(10_000_000, build(0.1, 0.0)) == {}
 
 
+def test_battery_alert_needs_sustained_low_flag_on_a_davis_unit(tmp_path):
+    import sqlite3
+    spec = importlib.util.spec_from_file_location('hws_alerts_b', ROOT / 'alerts.py')
+    alerts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(alerts)
+    db = tmp_path / 'b.db'
+    con = sqlite3.connect(db)
+    con.execute('CREATE TABLE sensor_battery_health(timestamp_utc INT, unit TEXT, low_battery INT, signal_dbm REAL)')
+    now = 10_000_000
+    for t in range(now - 6 * 3600, now, 60):
+        con.execute('INSERT INTO sensor_battery_health VALUES(?,?,?,NULL)', (t, 'wind', 1))
+        con.execute('INSERT INTO sensor_battery_health VALUES(?,?,?,NULL)', (t, 'iss', 1 if t % 600 == 0 and t < now - 3 * 3600 else 0))
+        con.execute('INSERT INTO sensor_battery_health VALUES(?,?,?,NULL)', (t, 'tempest', 1))
+    con.commit(); con.close()
+    assert list(alerts.battery_problems(now, db)) == ['battery:wind']
+
+
 def test_flag_observations_is_reversible_and_only_flags_false_calms(tmp_path):
     import sqlite3, sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))

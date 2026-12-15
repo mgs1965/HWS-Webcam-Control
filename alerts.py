@@ -475,6 +475,35 @@ def wind_stuck_problems(now, db=None):
     return problems
 
 
+BATTERY_UNITS = {'iss': 'Davis main sensor', 'wind': 'Davis wind sensor', 'greenhouse': 'Davis greenhouse sensor',
+                 'ground': 'Davis ground sensor'}
+
+
+def battery_problems(now, db=None):
+    """Flag a Davis transmitter that has reported a low battery for most of the last few hours."""
+    hours = env_number('HWS_ALERT_BATTERY_HOURS', 6)
+    share = env_number('HWS_ALERT_BATTERY_SHARE', 0.5)
+    path = db or DB
+    if not Path(path).exists():
+        return {}
+    problems = {}
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=5)
+        try:
+            for unit, label in BATTERY_UNITS.items():
+                samples, low = con.execute(
+                    'SELECT COUNT(low_battery), SUM(low_battery) FROM sensor_battery_health WHERE unit=? AND timestamp_utc>=?',
+                    (unit, now - hours * 3600)).fetchone()
+                if samples >= hours * 10 and (low or 0) >= share * samples:
+                    problems['battery:' + unit] = '%s has reported a low battery for %.0f%% of the last %g hours: it may drop out ' \
+                        'and leave gaps in the data' % (label, 100.0 * low / samples, hours)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    return problems
+
+
 def find_problems(now=None):
     """Return {key: message} for everything currently wrong."""
     now = now if now is not None else time.time()
@@ -527,6 +556,7 @@ def find_problems(now=None):
     problems.update(cross_station_problems(now))
     problems.update(channel_problems(now))
     problems.update(wind_stuck_problems(now))
+    problems.update(battery_problems(now))
     for name in SERVICES:
         if not service_active(name):
             problems['service:' + name] = 'Service %s is not running' % name

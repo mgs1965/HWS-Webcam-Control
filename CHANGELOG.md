@@ -1,3 +1,6 @@
+#### V2026.12.15.05
+- Show indoor and outdoor humidity on Home and remove coordinates from About and Station.
+
 #### V2026.12.15.04
 - Allow bulk daily re-finalising to skip the whole-database check
 

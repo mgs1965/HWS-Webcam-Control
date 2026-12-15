@@ -99,6 +99,15 @@ def latest_values(c,ids,now,stale):
   else:out[field]=None
  return out,latest
 
+def indoor_humidity_feed(c,catalogue,now,stale):
+ sid=catalogue.get((0,'thb0hum'))
+ values,latest=latest_values(c,{'indoor_humidity_percent':sid} if sid is not None else {},now,stale)
+ value=values.get('indoor_humidity_percent')
+ if value is None or not 0<=value<=100:
+  value=None;latest=0
+ return {'indoor_humidity_percent':value,'updated':iso(latest) if latest else None,
+         'valid_until':iso(latest+stale) if latest else None,'source':'sqlite-v3'}
+
 def station_status(c,catalogue,now,stale):
  out=[]
  for st,name in STATION_NAMES.items():
@@ -1885,6 +1894,8 @@ def main():
   )
   # weather-live mirrors compatible current fields; browser receives only generated data.
   atomic_json(a.out_dir/'weather-live.json',compat)
+  # The legacy Meteobridge process can also upload weather-live.json.
+  atomic_json(a.out_dir/'weather_indoor_humidity.json',indoor_humidity_feed(c,catalogue,now,a.stale_seconds))
   atomic_json(a.out_dir/'weather_live.json',compat)
   atomic_json(a.out_dir/'weather_station.json',compat)
   atomic_json(a.out_dir/'weather-stations.json',stations)

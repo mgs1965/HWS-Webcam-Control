@@ -835,6 +835,26 @@ def test_seeded_db_flows_from_finaliser_through_publisher_to_dashboard(tmp_path)
     assert month['month'] == '2026-11' and month['completeness_pct'] == 90.0 and month['below_90'] == 0
 
 
+def test_indoor_humidity_feed_uses_master_alias_and_rejects_unusable_readings():
+    import sqlite3
+    pub = load_source_module('pub_humidity', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
+    now = 2_000_001_600
+    catalogue = {(0, 'th0hum'): 1, (0, 'thb0hum'): 2, (2, 'thb2!0hum'): 3}
+    with sqlite3.connect(':memory:') as db:
+        db.execute('CREATE TABLE sensor_observation(timestamp_utc INT, sensor_id INT, value REAL, quality_flags INT DEFAULT 0)')
+        db.executemany('INSERT INTO sensor_observation(timestamp_utc,sensor_id,value) VALUES(?,?,?)',
+                       [(now, 1, 84), (now, 3, 79), (now - 301, 2, 55)])
+        feed = lambda: pub.indoor_humidity_feed(db, catalogue, now, 300)
+        assert feed()['indoor_humidity_percent'] is None
+        db.execute('INSERT INTO sensor_observation(timestamp_utc,sensor_id,value) VALUES(?,?,?)', (now - 60, 2, 56))
+        assert feed() == {'indoor_humidity_percent': 56, 'updated': pub.iso(now - 60),
+                          'valid_until': pub.iso(now + 240), 'source': 'sqlite-v3'}
+        db.execute('INSERT INTO sensor_observation(timestamp_utc,sensor_id,value) VALUES(?,?,?)', (now, 2, 101))
+        assert feed()['indoor_humidity_percent'] is None and feed()['valid_until'] is None
+        catalogue.pop((0, 'thb0hum'))
+        assert feed()['indoor_humidity_percent'] is None
+
+
 def test_link_quality_pairs_signal_with_sensor_coverage():
     import sqlite3
     pub = load_source_module('pub_link', ROOT / 'meteobridge/tools/sqlite_weather_json_publisher_v1_2.py')
@@ -1114,6 +1134,7 @@ def test_publish_cycle_sends_feeds_every_run_and_media_every_five_minutes(tmp_pa
     dash.LD = tmp_path / 'logs'; dash.LD.mkdir()
     dash.IMG = tmp_path / 'latest.jpg'; dash.IMG.write_bytes(b'jpg')
     (dash.OUT / 'weather_graphs.json').write_text('{"a":1}')
+    (dash.LD / 'weather_indoor_humidity.json').write_text('{"indoor_humidity_percent":56}')
     sent = []
     class FTP:
         def storbinary(self, command, handle): sent.append(command)
@@ -1126,10 +1147,13 @@ def test_publish_cycle_sends_feeds_every_run_and_media_every_five_minutes(tmp_pa
     monkeypatch.setattr(dash, 'publish', lambda: media.append(1) or {'state': 'published'})
     assert dash.publish_cycle() == {'state': 'published'} and len(media) == 1
     assert 'STOR weather_graphs.json.uploading' in sent
+    assert 'STOR weather_indoor_humidity.json.uploading' in sent
     (dash.OUT / 'weather_graphs.json').write_text('{"a":2}')
+    (dash.LD / 'weather_indoor_humidity.json').write_text('{"indoor_humidity_percent":57}')
     dash.FEED_MIN_SECONDS['weather_graphs.json'] = 0
     assert dash.publish_cycle()['state'] == 'feeds' and len(media) == 1
     assert sent.count('STOR weather_graphs.json.uploading') == 2
+    assert sent.count('STOR weather_indoor_humidity.json.uploading') == 2
 
 def test_daily_history_split_per_year_with_index(tmp_path):
     dash = _dash(tmp_path)

@@ -21,9 +21,10 @@ const F=(v,d,u,delta)=>HWS.fmt(v,d,u,delta),day=s=>new Date(s+'T12:00:00'),hm=s=
 const tile=(box,k,v,sub)=>{const t=el('div','s-tile',undefined,box);el('div','k',k,t);el('div','v',v,t);if(sub)el('div','muted',sub,t).style.fontSize='12px'};
 const arrow=(d,min)=>has(d)?(d>min?' ↑':d<-min?' ↓':' →'):'';
 function hilo(){const v=(D.weather_series||[]).map(p=>p.temperature_c).filter(has);if(has(W.temperature_c))v.push(W.temperature_c);return v.length?'24h '+F(Math.min(...v),1,'°')+' to '+F(Math.max(...v),1,'°'):''}
-let W=D.weather||{},refreshError=false;const S=D.site||{};
+let W=D.weather||{},indoorHumidity=null,refreshError=false;const S=D.site||{};
+function indoorHumidityValue(){return Date.now()<=Date.parse(indoorHumidity?.valid_until)?indoorHumidity.indoor_humidity_percent:null}
 function icon(s){s=String(s||'').replace(/_(day|night|polartwilight)$/,'');return/thunder/.test(s)?'⛈️':/snow/.test(s)?'❄️':/sleet/.test(s)?'🌨️':/rain/.test(s)?'🌧️':/fog/.test(s)?'🌫️':s==='clearsky'?'☀️':s==='fair'?'🌤️':s==='partlycloudy'?'⛅':s==='cloudy'?'☁️':'·'}
-function render(){const t=$('tiles');t.textContent='';tile(t,'Temperature',F(W.temperature_c,1,'°C')+arrow(W.temp_change_1h_c,0.2),hilo());tile(t,'Indoor temperature',F(W.indoor_temperature_c,1,'°C'));tile(t,'Humidity',F(W.humidity_percent,0,'%'));tile(t,'Dew point',F(W.dew_point_c,1,'°C'));tile(t,'Wind',F(W.wind_speed_mph,0,' mph')+' '+HWS.compass(W.wind_direction_deg));tile(t,'Gust',F(W.wind_gust_mph,0,' mph'));tile(t,'Pressure',F(W.pressure_hpa,1,' mb')+arrow(W.pressure_change_1h_hpa,0.3),has(W.pressure_change_1h_hpa)?(W.pressure_change_1h_hpa>=0?'+':'')+F(W.pressure_change_1h_hpa,1,' mb in 1h'):'');tile(t,'Rain today',F(W.rain_today_mm,1,' mm'));tile(t,'UV / solar',F(W.uv_index,1)+' / '+F(W.solar_radiation_wm2,0));
+function render(){const t=$('tiles');t.textContent='';tile(t,'Temperature',F(W.temperature_c,1,'°C')+arrow(W.temp_change_1h_c,0.2),hilo());tile(t,'Indoor temperature',F(W.indoor_temperature_c,1,'°C'));tile(t,'Outdoor humidity',F(W.humidity_percent,0,'%'));tile(t,'Indoor humidity',F(indoorHumidityValue(),0,'%'));tile(t,'Dew point',F(W.dew_point_c,1,'°C'));tile(t,'Wind',F(W.wind_speed_mph,0,' mph')+' '+HWS.compass(W.wind_direction_deg));tile(t,'Gust',F(W.wind_gust_mph,0,' mph'));tile(t,'Pressure',F(W.pressure_hpa,1,' mb')+arrow(W.pressure_change_1h_hpa,0.3),has(W.pressure_change_1h_hpa)?(W.pressure_change_1h_hpa>=0?'+':'')+F(W.pressure_change_1h_hpa,1,' mb in 1h'):'');tile(t,'Rain today',F(W.rain_today_mm,1,' mm'));tile(t,'UV / solar',F(W.uv_index,1)+' / '+F(W.solar_radiation_wm2,0));
 const status=HWS.weatherStatus(W,refreshError);$('dot').className='s-dot'+(status.fresh&&!refreshError?'':' off');const AL=D.alert_limits||{},al=[];
 if(has(W.temperature_c)&&W.temperature_c<=AL.frost_c)al.push('Frost: '+F(W.temperature_c,1,'°C'));
 if(has(W.wind_gust_mph)&&W.wind_gust_mph>=AL.gust_mph)al.push('Strong gusts: '+F(W.wind_gust_mph,0,' mph'));
@@ -44,6 +45,16 @@ if(TD.wettest)tp.push('Wettest '+HWS.fmt(TD.wettest.value,1,' mm')+' ('+TD.wette
 if(tp.length){$('today').hidden=false;$('todaytxt').textContent=tp.join(' ')}
 if((D.news||[]).length){$('newsbox').hidden=false;for(const n of D.news){const d=el('div','',undefined,$('newslist'));el('b','',n.title||'Update',d);el('span','muted',' '+n.date,d);const t=String(n.text);el('div','muted',t.length>200?t.slice(0,200)+'…':t,d)}}
 if(location.protocol!=='file:'){for(const[id,f]of[['vrise','latest_sunrise.mp4'],['vset','latest_sunset.mp4']]){const v=$(id);v.addEventListener('loadedmetadata',()=>{$('sunclips').hidden=false});v.preload='metadata';v.src=(D.media_base||'')+f}}
-async function poll(){if(location.protocol==='file:'||document.hidden)return;try{W=await HWS.refreshWeather(W);refreshError=false}catch(e){console.warn(e);refreshError=true}render()}
+async function pollHumidity(){
+ const response=await fetch('weather_indoor_humidity.json?ts='+Date.now(),{cache:'no-store'});
+ if(!response.ok)throw new Error('Humidity refresh failed: HTTP '+response.status);
+ indoorHumidity=await response.json();
+}
+async function poll(){
+ if(location.protocol==='file:'||document.hidden)return;
+ pollHumidity().then(render).catch(e=>console.warn(e));
+ try{W=await HWS.refreshWeather(W);refreshError=false}catch(e){console.warn(e);refreshError=true}
+ render();
+}
 poll();setInterval(poll,30000);setInterval(render,30000);document.addEventListener('visibilitychange',poll);
 </script></div></body></html>

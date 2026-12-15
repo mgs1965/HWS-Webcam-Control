@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the site with no data and load every page in headless Chrome, failing on any JavaScript error.
 Skips when Chrome is not installed. Run with: python3 -m unittest test_site_smoke -v"""
-import os, re, shutil, subprocess, sys, tempfile, unittest
+import json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
@@ -31,6 +31,19 @@ class SiteSmoke(unittest.TestCase):
             if page.name in ('mobile.html', 'index.html') or 'weather34' in page.name:
                 continue
             self.assertIn('site.js', page.read_text(), page.name)
+
+    def test_about_pages_omit_coordinates(self):
+        for name in ('about', 'station'):
+            with self.subTest(page=name):
+                html = (self.out / (name + '.html')).read_text()
+                self.assertNotIn('Coordinates', html)
+                self.assertNotIn('openstreetmap.org', html)
+                embedded = re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S)
+                feed = json.loads((self.out / (name + '.data.json')).read_text())
+                for data in (json.loads(embedded.group(1)), feed):
+                    self.assertTrue(data['site']['station'])
+                    self.assertNotIn('latitude', data['site'])
+                    self.assertNotIn('longitude', data['site'])
 
     @unittest.skipUnless(CHROME, 'Chrome not installed')
     def test_stations_direction_wrap_and_difference_mode(self):
@@ -65,6 +78,39 @@ class SiteSmoke(unittest.TestCase):
                               '--virtual-time-budget=3000', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
                               '--dump-dom', probe.as_uri() + '#stations'], capture_output=True, text=True, timeout=60, check=True)
         self.assertIn('<pre id="station-check">MM,MM,ML;2,-2;true</pre>', res.stdout)
+
+    @unittest.skipUnless(CHROME, 'Chrome not installed')
+    def test_home_displays_distinct_indoor_and_outdoor_humidity(self):
+        fixture = '''<script>
+        const published=Date.now();
+        window.fetch=async url=>({ok:true,json:async()=>url.startsWith('weather_indoor_humidity.json?')
+          ?{indoor_humidity_percent:56,valid_until:new Date(published+60000).toISOString()}
+          :{updated:new Date(published).toISOString(),humidity_percent:84}});
+        </script>'''
+        probe_js = '''<script>
+        (async()=>{
+          W=await HWS.refreshWeather(W);
+          await pollHumidity();
+          render();
+          const readings=()=>[...document.querySelectorAll('#tiles .s-tile')]
+            .filter(t=>t.querySelector('.k').textContent.endsWith('humidity'))
+            .map(t=>t.textContent).join(';');
+          const fresh=readings();
+          Date.now=()=>published+61000;
+          render();
+          el('pre','',fresh+'|'+readings(),document.body).id='humidity-check';
+        })();
+        </script>'''
+        html = (self.out / 'indexnew.html').read_text()
+        probe = self.out / 'humidity-probe.html'
+        probe.write_text(html.replace('<head>', '<head>' + fixture, 1).replace('</body>', probe_js + '</body>', 1))
+        try:
+            res = subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--no-sandbox',
+                                  '--virtual-time-budget=3000', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+                                  '--dump-dom', probe.as_uri()], capture_output=True, text=True, timeout=60, check=True)
+            self.assertIn('<pre id="humidity-check">Outdoor humidity84%;Indoor humidity56%|Outdoor humidity84%;Indoor humidity–</pre>', res.stdout)
+        finally:
+            probe.unlink()
 
     @unittest.skipUnless(CHROME, 'Chrome not installed')
     def test_no_javascript_errors(self):

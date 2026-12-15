@@ -536,7 +536,7 @@ def health_navigation(name):
 SITE_EXTRAS=('share.png',)
 # Pages that also publish their data as <page>.data.json so a static copy of the page can load it.
 DATA_PAGES=('indexnew.html','almanac.html','forecast.html','radar.html','webcam.html','news.html','about.html','station.html')
-STATIC_FEEDS=('weather_wind_rose.json','weather_graphs.json','weather_daily_series.json','weather_records.json','dashboard_forecast.json')+tuple(p[:-5]+'.data.json' for p in DATA_PAGES)
+STATIC_FEEDS=('weather_wind_rose.json','weather_graphs.json','weather_daily_series.json','weather_records.json','dashboard_forecast.json','weather_indoor_humidity.json')+tuple(p[:-5]+'.data.json' for p in DATA_PAGES)
 # Pages that can be published as static HTML (data loaded from feeds). console.html and weather34.html are a
 # third-party deployment and are never part of this set; satellite, donate and index embed only a few bytes.
 STATIC_PAGE_NAMES=frozenset({'graphs.html','rainfall.html','wind.html','compare.html','records.html','reports.html','mobile.html','health.html','dashboard.html'})|frozenset(DATA_PAGES)
@@ -546,7 +546,7 @@ def static_pages():
  return frozenset(x.strip() for x in raw.split(',') if x.strip())&STATIC_PAGE_NAMES
 # Feeds the SQLite publisher refreshes every minute; the light feed job uploads them without a site build.
 HEALTH_HISTORY_KEYS=frozenset({'station_rolling','weather_series','data_quality','series','modes','weather_history','scene_history','forecast','insights','events','timeline_events','coverage','calendar','reports','mode_performance','completeness_history','gallery','timelapse_library'})
-LIGHT_FEEDS=('weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json')
+LIGHT_FEEDS=('weather_rainfall_minute.json','weather_rainfall_today.json','weather_rainfall_daily.json','weather_stations_compare.json','dashboard_forecast.json','weather_indoor_humidity.json')
 # Large feeds that only need sending now and then, in seconds.
 FEED_MIN_SECONDS={'weather_daily_series.json':3600,'weather_graphs.json':60,'weather_wind_rose.json':60,'weather_records.json':300,'health-history.json':600,'dashboard-data.json':900}
 DATA_FEEDS=('weather_graphs.json','weather_wind_rose.json','weather_records.json','health.json','health-history.json','dashboard-data.json')+tuple(p[:-5]+'.data.json' for p in DATA_PAGES)
@@ -826,7 +826,8 @@ def generate(upload=False):
  atomic(OUT/'weather_graphs.json',json.dumps(slim_feed,separators=(',',':')))
  page('forecast.html',{'forecast':forecast})
  page('mobile.html',{'weather':weather,'forecast':forecast})
- for kind in ('about','station'):page('info.html',{'kind':kind,'site':site,'weather':weather},kind+'.html')
+ about_site={k:v for k,v in site.items() if k not in ('latitude','longitude')}
+ for kind in ('about','station'):page('info.html',{'kind':kind,'site':about_site,'weather':weather},kind+'.html')
  today=today_in_harpenden(now,daily);rose=wind_rose_periods(now,wseries_all,scene_rows);news=news_items(site)
  limits=alert_limits();alerts=weather_alerts(weather,limits)
  try:send_alerts(alerts,now,LD/'dashboard_alerts_state.json')
@@ -860,7 +861,7 @@ def generate(upload=False):
  if os.environ.get('DASHBOARD_WRITE_REDIRECTS','').lower() in ('1','true','yes','on'):atomic(OUT/'redirects.htaccess',redirects_htaccess())
  # Publish the canonical SQLite live-weather feed alongside the dashboard.
  # Browser polling can then refresh weather without rebuilding the page.
- for feed_name in ('weather-live.json','weather_rainfall_minute.json','weather_rainfall_daily.json','weather_rainfall_today.json','weather_stations_compare.json','dashboard_forecast.json'):
+ for feed_name in ('weather-live.json',)+LIGHT_FEEDS:
   source=LD/feed_name
   target=OUT/feed_name
   if source.is_file():

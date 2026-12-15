@@ -1,3 +1,6 @@
+#### V2026.12.15.03
+- Rebuild missing sea-level pressure from station pressure across gaps of up to 6 hours
+
 #### V2026.12.15.02
 - Alert when a Davis transmitter reports a low battery for hours
 

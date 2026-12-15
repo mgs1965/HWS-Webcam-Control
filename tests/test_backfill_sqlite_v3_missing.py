@@ -263,6 +263,19 @@ class BackfillTests(unittest.TestCase):
         got = [r[0] for r in self.db.execute("SELECT value FROM sensor_observation WHERE sensor_id=31 ORDER BY timestamp_utc")]
         self.assertEqual(got, [400.0, 300.0, 200.0, 100.0, 0.0])
 
+    def test_sea_pressure_gap_is_rebuilt_from_station_pressure(self):
+        self.db.execute("INSERT INTO sensor VALUES(21,0,'thb0press')")
+        self.db.execute("INSERT INTO sensor VALUES(22,0,'thb0seapress')")
+        for m in range(5):
+            p = 1000.0 + m
+            self.db.execute("INSERT INTO sensor_observation VALUES(?,21,?,?,?,NULL,NULL,1,NULL,0)", (HOUR + m * 60, p, p, p))
+        for m, off in ((0, 15.0), (4, 15.4)):
+            v = 1000.0 + m + off
+            self.db.execute("INSERT INTO sensor_observation VALUES(?,22,?,?,?,NULL,NULL,1,NULL,0)", (HOUR + m * 60, v, v, v))
+        self.assertEqual(bf.derive_sea_pressure(self.db, NOW, 30), 3)
+        got = [round(r[0], 2) for r in self.db.execute("SELECT value FROM sensor_observation WHERE sensor_id=22 ORDER BY timestamp_utc")]
+        self.assertEqual(got, [1015.0, 1016.1, 1017.2, 1018.3, 1019.4])
+
     def test_out_of_range_values_rejected(self):
         t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")
         self.assertEqual(t["inserted"], 0)

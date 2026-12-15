@@ -372,6 +372,9 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
         carried = carry_short_gaps(db, now, lookback_days)
         totals["inserted"] += carried
         log(f"Carried {carried} minutes of short gaps on slow sensors")
+        derived = derive_sea_pressure(db, now, lookback_days)
+        totals["inserted"] += derived
+        log(f"Derived {derived} minutes of sea-level pressure")
     log("TOTAL " + " ".join(f"{k}={v}" for k, v in totals.items()))
     totals["days"] = sorted(affected_days)
     return totals
@@ -430,6 +433,46 @@ def carry_short_gaps(db, now, lookback_days, commit=True):
                 "source_resolution_minutes, quality_flags) VALUES(?,?,?,?,?,1,?)", batch[i:i + 20000])
             db.commit()
     return filled
+
+
+def derive_sea_pressure(db, now, lookback_days, commit=True, max_minutes=360):
+    """Rebuild missing sea-level pressure from station pressure plus the offset interpolated across the gap.
+
+    Sea-level pressure is station pressure scaled for altitude and temperature, so the offset
+    drifts slowly and a gap of a few hours can be bridged. Returns minutes filled (or that would be)."""
+    ids = dict(db.execute("SELECT code, id FROM sensor WHERE code IN ('thb0press','thb0seapress')").fetchall())
+    if len(ids) < 2:
+        return 0
+    press, sea = ids["thb0press"], ids["thb0seapress"]
+    start = now - lookback_days * 86400
+    end = now - SAFE_LAG_SECONDS
+    pairs = db.execute(
+        "SELECT timestamp_utc, value, nts, nvalue FROM ("
+        " SELECT timestamp_utc, value, quality_flags,"
+        "  LEAD(timestamp_utc) OVER w AS nts, LEAD(value) OVER w AS nvalue, LEAD(quality_flags) OVER w AS nflags"
+        " FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<?"
+        " WINDOW w AS (ORDER BY timestamp_utc)) "
+        "WHERE nts-timestamp_utc BETWEEN 120 AND ? AND value>0 AND nvalue>0 AND (quality_flags | nflags) & ?=0",
+        (sea, start, end, (max_minutes + 1) * 60, SUSPECT_FLAG)).fetchall()
+    batch = []
+    for t0, v0, t1, v1 in pairs:
+        have = dict(db.execute(
+            "SELECT timestamp_utc, value FROM sensor_observation WHERE sensor_id=? AND timestamp_utc BETWEEN ? AND ? "
+            "AND value>0 AND quality_flags & ?=0", (press, t0, t1, SUSPECT_FLAG)).fetchall())
+        if t0 not in have or t1 not in have:
+            continue
+        o0, o1 = v0 - have[t0], v1 - have[t1]
+        for t in range(t0 + 60, t1, 60):
+            if t in have:
+                batch.append((t, sea, have[t] + o0 + (o1 - o0) * (t - t0) / (t1 - t0), CARRIED_FLAG))
+    if commit:
+        for i in range(0, len(batch), 20000):
+            db.executemany(
+                "INSERT OR IGNORE INTO sensor_observation(timestamp_utc, sensor_id, value, min_value, max_value, "
+                "source_resolution_minutes, quality_flags) VALUES(?,?,?,?,?,1,?)",
+                [(t, sid, v, v, v, f) for t, sid, v, f in batch[i:i + 20000]])
+            db.commit()
+    return len(batch)
 
 
 def probe(db, fetch, code, hour):
@@ -557,6 +600,7 @@ def main():
         db.execute(ATTEMPT_DDL.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
     if a.fill_gaps_only:
         n = carry_short_gaps(db, int(time.time()), a.lookback_days, a.commit)
+        n += derive_sea_pressure(db, int(time.time()), a.lookback_days, a.commit)
         print(f"{'Filled' if a.commit else 'Would fill'} {n} minutes")
         return 0
     url, authorization = mb.credentials() if a.commit or a.probe else (None, None)

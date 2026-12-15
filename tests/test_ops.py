@@ -195,6 +195,28 @@ def test_health_alert_helpers(tmp_path):
     assert 'V9' in alerts.marker_problem(tmp_path / 'update_failed', 'Automatic update')
     assert alerts.marker_problem(tmp_path / 'missing', 'Backup') is None
 
+def test_staging_and_production_backup_alerts_clear_independently(tmp_path, monkeypatch):
+    import alerts
+    logs = tmp_path / 'logs'
+    staging = tmp_path / 'backups/sqlite/staging'
+    logs.mkdir()
+    staging.mkdir(parents=True)
+    monkeypatch.setattr(alerts, 'ROOT', tmp_path)
+    monkeypatch.setattr(alerts, 'LOGS', logs)
+    production_marker = logs / 'sqlite_backup_failed'
+    staging_marker = staging / 'sqlite_backup_failed'
+    assert alerts.operation_problems() == {}
+    production_marker.write_text('production checksum mismatch', encoding='utf-8')
+    staging_marker.write_text('NAS share unavailable', encoding='utf-8')
+    production_problem = 'Database backup to the NAS failed: production checksum mismatch'
+    assert alerts.operation_problems() == {
+        'sqlite_backup': production_problem,
+        'staging_backup': 'Staging database backup to the NAS failed: NAS share unavailable',
+    }
+    staging_marker.unlink()
+    assert alerts.operation_problems() == {'sqlite_backup': production_problem}
+
+
 def test_backup_script_archives_logs_and_prunes(tmp_path):
     import tarfile
     logs = tmp_path / 'logs'; logs.mkdir()

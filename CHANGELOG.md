@@ -1,3 +1,6 @@
+#### V2026.12.15.04
+- Allow bulk daily re-finalising to skip the whole-database check
+
 #### V2026.12.15.03
 - Rebuild missing sea-level pressure from station pressure across gaps of up to 6 hours
 

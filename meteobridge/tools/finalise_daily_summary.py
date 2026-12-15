@@ -18,6 +18,7 @@ import argparse
 import calendar
 import datetime as dt
 import math
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -1339,7 +1340,8 @@ def main():
                 != comparable_monthly(stored_monthly)
             )
 
-            quick_check = connection.execute(
+            # Bulk re-finalising can skip the slow whole-database check.
+            quick_check = "ok" if os.environ.get("HWS_SKIP_QUICK_CHECK") == "1" else connection.execute(
                 "PRAGMA quick_check"
             ).fetchone()[0]
 

@@ -1,13 +1,14 @@
 {
   "edition": "camera-and-image-intelligence",
-  "release": "V2026.12.14.06",
+  "release": "V2026.12.15.01",
   "baseline": "V51.0.2",
-  "package": "HWS-Webcam-Control-2026.12.14.06.zip",
-  "package_directory": "HWS-Webcam-Control-2026.12.14.06",
-  "built": "2026-12-14",
+  "package": "HWS-Webcam-Control-2026.12.15.01.zip",
+  "package_directory": "HWS-Webcam-Control-2026.12.15.01",
+  "built": "2026-12-15",
   "telemetry_schema": 4,
   "telemetry_fields": 58,
   "features": [
+    "Fill gaps up to 10 minutes on slow Davis channels (pressure, UV, solar), flagged, history and hourly catch-up",
     "Carry single-minute gaps up to 160 s on slow sensors (UV, solar)",
     "install.sh restarts the collector only when its code or unit changed",
     "Carry single-minute gaps on slow Davis sensors (pressure, UV, solar): collector limit 120 s, backfill fills the same gaps",

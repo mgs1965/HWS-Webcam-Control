@@ -1,3 +1,6 @@
+#### V2026.12.15.01
+- Fill gaps up to 10 minutes on slow Davis channels (pressure, UV, solar), flagged, history and hourly catch-up
+
 #### V2026.12.14.06
 - Carry single-minute gaps up to 160 s on slow sensors (UV, solar)
 

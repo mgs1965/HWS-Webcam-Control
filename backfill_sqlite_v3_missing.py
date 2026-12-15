@@ -49,9 +49,15 @@ UNRELIABLE_HISTORY_SENSORS = {"thb0temp"}
 # Meteobridge maps the Ecowitt indoor temperature (thb1!0temp) onto thb0temp as the master indoor sensor, so the two are
 # identical live. Missing thb0temp minutes are copied from the Ecowitt channel instead of fetched.
 MIRRORED_SENSORS = {("thb0temp", 0): ("thb1!0temp", 1)}
-# Slow-updating Davis channels skip the odd minute because their readings are stamped about 66 s apart; a single missing
-# minute between two present ones is filled with the earlier value, as the collector does live.
+# Slow-updating Davis channels skip minutes because their readings arrive about a minute apart or less often.
 CARRY_SENSORS = ("thb0press", "thb0seapress", "uv0index", "sol0rad")
+# Meteobridge repeats a slow sensor's last reading for its Tolerated Data Age (10 minutes), so a gap up to that long is
+# filled. Solar swings fast at dawn and dusk, so where the two ends differ a lot it is interpolated instead.
+CARRY_MAX_MINUTES = 10
+INTERPOLATE_SENSORS = {"sol0rad"}
+INTERPOLATE_JUMP = 100.0
+SUSPECT_FLAG = 16777216
+CARRIED_FLAG = 268435456  # row was filled by carry-forward or interpolation, not measured
 # A channel with no row for this long is dormant (unplugged, retired, never wired): there is nothing to recover.
 ACTIVE_WITHIN_DAYS = 60
 RETRY_AFTER_SECONDS = 3 * 86400
@@ -365,7 +371,7 @@ def run(db, fetch, sleep, now, budget, delay, commit, only=None, log=print, cloc
         log(f"Mirrored {mirrored} minutes onto mapped sensors")
         carried = carry_short_gaps(db, now, lookback_days)
         totals["inserted"] += carried
-        log(f"Carried {carried} single-minute gaps on slow sensors")
+        log(f"Carried {carried} minutes of short gaps on slow sensors")
     log("TOTAL " + " ".join(f"{k}={v}" for k, v in totals.items()))
     totals["days"] = sorted(affected_days)
     return totals
@@ -392,26 +398,38 @@ def mirror_sensors(db, now, lookback_days):
     return inserted
 
 
-def carry_short_gaps(db, now, lookback_days):
-    """Fill single missing minutes on slow sensors from the minute before; return rows inserted."""
-    inserted = 0
+def carry_short_gaps(db, now, lookback_days, commit=True):
+    """Fill gaps of up to CARRY_MAX_MINUTES on slow sensors; return the minutes filled (or that would be)."""
+    filled = 0
     start = now - lookback_days * 86400
     end = now - SAFE_LAG_SECONDS
     marks = ",".join("?" * len(CARRY_SENSORS))
-    for (sid,) in db.execute(f"SELECT id FROM sensor WHERE code IN ({marks})", CARRY_SENSORS).fetchall():
-        cur = db.execute(
-            "INSERT OR IGNORE INTO sensor_observation(timestamp_utc, sensor_id, value, min_value, max_value, "
-            "source_resolution_minutes, quality_flags) "
-            "SELECT a.timestamp_utc+60, a.sensor_id, a.value, a.value, a.value, 1, a.quality_flags "
-            "FROM sensor_observation a JOIN sensor_observation c "
-            "ON c.sensor_id=a.sensor_id AND c.timestamp_utc=a.timestamp_utc+120 "
-            "WHERE a.sensor_id=? AND a.timestamp_utc>=? AND a.timestamp_utc<? AND a.value IS NOT NULL "
-            "AND NOT EXISTS (SELECT 1 FROM sensor_observation b WHERE b.sensor_id=a.sensor_id "
-            "AND b.timestamp_utc=a.timestamp_utc+60)",
-            (sid, start, end))
-        inserted += cur.rowcount
-    db.commit()
-    return inserted
+    for sid, code in db.execute(f"SELECT id, code FROM sensor WHERE code IN ({marks})", CARRY_SENSORS).fetchall():
+        pairs = db.execute(
+            "SELECT timestamp_utc, value, nts, nvalue FROM ("
+            " SELECT timestamp_utc, value, quality_flags,"
+            "  LEAD(timestamp_utc) OVER w AS nts, LEAD(value) OVER w AS nvalue, LEAD(quality_flags) OVER w AS nflags"
+            " FROM sensor_observation WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<?"
+            " WINDOW w AS (ORDER BY timestamp_utc)) "
+            "WHERE nts-timestamp_utc BETWEEN 120 AND ? AND value IS NOT NULL AND nvalue IS NOT NULL "
+            "AND (quality_flags | nflags) & ?=0",
+            (sid, start, end, (CARRY_MAX_MINUTES + 1) * 60, SUSPECT_FLAG)).fetchall()
+        batch = []
+        for t0, v0, t1, v1 in pairs:
+            span = (t1 - t0) // 60
+            line = code in INTERPOLATE_SENSORS and abs(v1 - v0) > INTERPOLATE_JUMP
+            for k in range(1, span):
+                v = v0 + (v1 - v0) * k / span if line else v0
+                batch.append((t0 + 60 * k, sid, v, v, v, CARRIED_FLAG))
+        filled += len(batch)
+        if not commit:
+            continue
+        for i in range(0, len(batch), 20000):
+            db.executemany(
+                "INSERT OR IGNORE INTO sensor_observation(timestamp_utc, sensor_id, value, min_value, max_value, "
+                "source_resolution_minutes, quality_flags) VALUES(?,?,?,?,?,1,?)", batch[i:i + 20000])
+            db.commit()
+    return filled
 
 
 def probe(db, fetch, code, hour):
@@ -507,6 +525,8 @@ def main():
                    help=f"how many days back to look for gaps (1-{MAX_LOOKBACK_DAYS})")
     p.add_argument("--no-finalise", action="store_true",
                    help="do not re-finalise daily/monthly summaries for back-filled days")
+    p.add_argument("--fill-gaps-only", action="store_true",
+                   help="only fill short gaps on slow sensors from the database itself (no Meteobridge requests)")
     p.add_argument("--probe", nargs=2, metavar=("CODE", "HOUR"),
                    help="read-only: fetch one sensor-hour (HOUR like 2026-11-12T08:00 UTC) and report")
     p.add_argument("--status-file", default=str(DEFAULT_STATUS),
@@ -535,6 +555,10 @@ def main():
     elif not exists:
         # Dry run must not alter the database schema.
         db.execute(ATTEMPT_DDL.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
+    if a.fill_gaps_only:
+        n = carry_short_gaps(db, int(time.time()), a.lookback_days, a.commit)
+        print(f"{'Filled' if a.commit else 'Would fill'} {n} minutes")
+        return 0
     url, authorization = mb.credentials() if a.commit or a.probe else (None, None)
 
     def fetch(sensor, hour):

@@ -245,13 +245,23 @@ class BackfillTests(unittest.TestCase):
         rows = self.db.execute("SELECT value FROM sensor_observation WHERE sensor_id=20 ORDER BY timestamp_utc").fetchall()
         self.assertEqual(rows, [(19.0,), (18.5,), (18.5,)])
 
-    def test_single_minute_gap_on_slow_sensor_is_carried_forward(self):
+    def test_short_gaps_on_slow_sensor_are_carried_forward_and_flagged(self):
         self.db.execute("INSERT INTO sensor VALUES(30,0,'thb0press')")
-        for m in (0, 2, 3, 6):
+        for m in (0, 2, 3, 6, 30):
             self.db.execute("INSERT INTO sensor_observation VALUES(?,30,1010.0,1010,1010,NULL,NULL,1,NULL,0)", (HOUR + m * 60,))
-        self.assertEqual(bf.carry_short_gaps(self.db, NOW, 30), 1)
-        got = [r[0] for r in self.db.execute("SELECT timestamp_utc FROM sensor_observation WHERE sensor_id=30 ORDER BY 1")]
-        self.assertEqual(got, [HOUR + m * 60 for m in (0, 1, 2, 3, 6)])
+        self.assertEqual(bf.carry_short_gaps(self.db, NOW, 30, commit=False), 3)
+        self.assertEqual(bf.carry_short_gaps(self.db, NOW, 30), 3)
+        rows = self.db.execute("SELECT timestamp_utc, quality_flags FROM sensor_observation WHERE sensor_id=30 ORDER BY 1").fetchall()
+        self.assertEqual([r[0] for r in rows], [HOUR + m * 60 for m in (0, 1, 2, 3, 4, 5, 6, 30)])
+        self.assertEqual([r[1] for r in rows if r[1]], [bf.CARRIED_FLAG] * 3)
+
+    def test_solar_gap_with_large_jump_is_interpolated(self):
+        self.db.execute("INSERT INTO sensor VALUES(31,0,'sol0rad')")
+        for m, v in ((0, 400.0), (4, 0.0)):
+            self.db.execute("INSERT INTO sensor_observation VALUES(?,31,?,?,?,NULL,NULL,1,NULL,0)", (HOUR + m * 60, v, v, v))
+        bf.carry_short_gaps(self.db, NOW, 30)
+        got = [r[0] for r in self.db.execute("SELECT value FROM sensor_observation WHERE sensor_id=31 ORDER BY timestamp_utc")]
+        self.assertEqual(got, [400.0, 300.0, 200.0, 100.0, 0.0])
 
     def test_out_of_range_values_rejected(self):
         t = self.run_bf(lambda h: page("th0temp", h, range(3), raw=99_000_000) if h == HOUR else "")

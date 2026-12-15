@@ -158,6 +158,16 @@ def marker_problem(path, label):
     return '%s failed: %s' % (label, text or 'see the log')
 
 
+def operation_problems():
+    markers = (
+        ('update', LOGS / 'update_failed', 'Automatic update'),
+        ('backup', LOGS / 'backup_failed', 'Backup'),
+        ('sqlite_backup', LOGS / 'sqlite_backup_failed', 'Database backup to the NAS'),
+        ('staging_backup', ROOT / 'backups/sqlite/staging/sqlite_backup_failed', 'Staging database backup to the NAS'),
+    )
+    return {key: problem for key, path, label in markers if (problem := marker_problem(path, label))}
+
+
 def quality_problems(now, db=None):
     """Group sensors scoring below the warning level in the last 24 hours into one problem per station."""
     warn = env_number('HWS_ALERT_QUALITY_WARN_PERCENT', 80)
@@ -547,10 +557,7 @@ def find_problems(now=None):
     temp = cpu_temp_c()
     if temp is not None and temp > env_number('HWS_ALERT_TEMP_C', 80):
         problems['temperature'] = 'CPU temperature is %.0f C' % temp
-    for key, label in (('update', 'Automatic update'), ('backup', 'Backup'), ('sqlite_backup', 'Database backup to the NAS')):
-        found = marker_problem(LOGS / (key + '_failed'), label)
-        if found:
-            problems[key] = found
+    problems.update(operation_problems())
     problems.update(quality_problems(now))
     problems.update(collector_problems(now))
     problems.update(cross_station_problems(now))

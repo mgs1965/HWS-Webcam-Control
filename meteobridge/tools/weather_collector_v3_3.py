@@ -28,6 +28,7 @@ M=[]
 def add(st,code,physical,unit,lo,hi,flags=0):M.append((st,code,physical,unit,lo,hi,flags))
 for code,physical,unit,lo,hi in [
  ('th0temp','th0!0temp','c',-60,60),('th0hum','th0!0hum','percent',0,100),('thb0temp','thb0temp','c',-60,60),
+ ('thb0hum','thb0hum','percent',0,100),
  ('thb0press','thb0!0press','hpa',800,1150),('thb0seapress','thb0!0seapress','hpa',800,1150),
  ('rain0rate','rain0!0rate','mmh',0,500),('rain0total','rain0!0total','mm',0,500),
  ('wind0wind','wind0!0wind','mph',0,250),('wind0avgwind','wind0!0avgwind','mph',0,250),('wind0dir','wind0!0dir','degree',0,360),
@@ -45,7 +46,7 @@ for code,unit,lo,hi,flag in [
  ('wind2!0wind','mph',0,250,0),('wind2!0avgwind','mph',0,250,0),('wind2!0dir','degree',0,360,0),
  ('sol2!0rad','wm2',0,1800,0),('uv2!0index','index',0,20,0),('lgt2!0dist','km',0,100,FLAG_DISTANCE),
  ('lgt2!0energy','raw',0,1e12,FLAG_ENERGY),('lgt2!0total','count',0,100000,0)]:add(2,code,code,unit,lo,hi,flag)
-assert len(M)==50
+assert len(M)==51
 
 HEALTH_FIELDS = (
  ('cpu_load_percent','data10num-act'),('uptime_hours','data11num-act'),

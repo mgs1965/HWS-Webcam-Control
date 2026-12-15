@@ -245,6 +245,21 @@ class BackfillTests(unittest.TestCase):
         rows = self.db.execute("SELECT value FROM sensor_observation WHERE sensor_id=20 ORDER BY timestamp_utc").fetchall()
         self.assertEqual(rows, [(19.0,), (18.5,), (18.5,)])
 
+    def test_indoor_humidity_mirrors_only_missing_rows_with_source_metadata(self):
+        self.db.executescript(
+            "INSERT INTO sensor VALUES(20,0,'thb0hum'),(21,1,'thb1!0hum'),(22,1,'th1!0hum');"
+        )
+        metadata = (56.0, 55.0, 57.0, HOUR + 3, HOUR + 8, 1, 3, 16)
+        self.db.executemany(
+            "INSERT INTO sensor_observation VALUES(?,?,?,?,?,?,?,?,?,?)",
+            [(HOUR, 21, *metadata), (HOUR, 20, 59, 59, 59, None, None, 1, None, 0),
+             (HOUR + 60, 21, *metadata), (HOUR + 120, 22, 84, 84, 84, None, None, 1, None, 0)],
+        )
+        self.assertEqual(bf.mirror_sensors(self.db, NOW, 30), 1)
+        self.assertEqual(bf.mirror_sensors(self.db, NOW, 30), 0)
+        rows = self.db.execute("SELECT * FROM sensor_observation WHERE sensor_id=20 ORDER BY timestamp_utc").fetchall()
+        self.assertEqual(rows, [(HOUR, 20, 59, 59, 59, None, None, 1, None, 0), (HOUR + 60, 20, *metadata)])
+
     def test_short_gaps_on_slow_sensor_are_carried_forward_and_flagged(self):
         self.db.execute("INSERT INTO sensor VALUES(30,0,'thb0press')")
         for m in (0, 2, 3, 6, 30):
@@ -287,6 +302,8 @@ class BackfillTests(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         written = {(m[0], m[1]) for m in mod.M if m[1] not in mod.RAIN_TOTAL_CODES}
+        # Master indoor humidity is recovered only by mirroring its Ecowitt source.
+        written.remove((0, "thb0hum"))
         self.assertEqual({(c[1], c[2]) for c in bf.CATALOGUE}, written)
         for c in bf.CATALOGUE:
             m = next(m for m in mod.M if (m[0], m[1]) == (c[1], c[2]))

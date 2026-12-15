@@ -46,9 +46,11 @@ EVENT_SPARSE_SENSORS = {"lgt1!0dist", "lgt1!0energy", "lgt1!0total",
 # Meteobridge's history disagrees with the live minute value for the Davis console (indoor) temperature
 # by several degrees on about one row in six, so back-filled rows would add spikes. Left to the live collector.
 UNRELIABLE_HISTORY_SENSORS = {"thb0temp"}
-# Meteobridge maps the Ecowitt indoor temperature (thb1!0temp) onto thb0temp as the master indoor sensor, so the two are
-# identical live. Missing thb0temp minutes are copied from the Ecowitt channel instead of fetched.
-MIRRORED_SENSORS = {("thb0temp", 0): ("thb1!0temp", 1)}
+# Meteobridge maps these Ecowitt indoor channels onto its master indoor channels.
+MIRRORED_SENSORS = {
+    ("thb0temp", 0): ("thb1!0temp", 1),
+    ("thb0hum", 0): ("thb1!0hum", 1),
+}
 # Slow-updating Davis channels skip minutes because their readings arrive about a minute apart or less often.
 CARRY_SENSORS = ("thb0press", "thb0seapress", "uv0index", "sol0rad")
 # Meteobridge repeats a slow sensor's last reading for its Tolerated Data Age (10 minutes), so a gap up to that long is
@@ -391,10 +393,12 @@ def mirror_sensors(db, now, lookback_days):
         if None in ids:
             continue
         cur = db.execute(
-            "INSERT OR IGNORE INTO sensor_observation(timestamp_utc, sensor_id, value, min_value, max_value, "
-            "source_resolution_minutes, quality_flags) "
-            "SELECT timestamp_utc, ?, value, min_value, max_value, 1, 0 FROM sensor_observation "
-            "WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<? AND value IS NOT NULL",
+            "INSERT INTO sensor_observation(timestamp_utc, sensor_id, value, min_value, max_value, "
+            "min_timestamp_utc, max_timestamp_utc, source_resolution_minutes, import_batch_id, quality_flags) "
+            "SELECT timestamp_utc, ?, value, min_value, max_value, min_timestamp_utc, max_timestamp_utc, "
+            "source_resolution_minutes, import_batch_id, quality_flags FROM sensor_observation "
+            "WHERE sensor_id=? AND timestamp_utc>=? AND timestamp_utc<? AND value IS NOT NULL "
+            "ON CONFLICT(timestamp_utc, sensor_id) DO NOTHING",
             (ids[0][0], ids[1][0], start, end))
         inserted += cur.rowcount
     db.commit()

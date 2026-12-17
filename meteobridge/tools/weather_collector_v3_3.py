@@ -354,6 +354,10 @@ def stage(db,accepted,sensors,now):
     else:duplicate+=1
   return added,duplicate
  finally:c.close()
+def insert_live_minute(c,minute,sid,value,mn,mx,mnts,mxts,batch,flags):
+ return c.execute('''INSERT INTO sensor_observation(timestamp_utc,sensor_id,value,min_value,max_value,min_timestamp_utc,max_timestamp_utc,source_resolution_minutes,import_batch_id,quality_flags)
+   VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(timestamp_utc,sensor_id) DO NOTHING''',(minute,sid,value,mn,mx,mnts,mxts,1,batch,flags)).rowcount
+
 def finalize(db,source,code_by_sid,now,lag_minutes,retention_days):
  current=int(now.timestamp())//60*60;cutoff=current-lag_minutes*60
  c=sqlite3.connect(db,timeout=30)
@@ -371,9 +375,7 @@ def finalize(db,source,code_by_sid,now,lag_minutes,retention_days):
     rows=c.execute('SELECT source_epoch,value,quality_flags FROM hws_direct_raw_sample WHERE sensor_id=? AND finalized=0 AND source_epoch>=? AND source_epoch<? ORDER BY source_epoch',(sid,minute,minute+60)).fetchall()
     if not rows:continue
     code=code_by_sid[sid];value,mn,mx,mnts,mxts,flags=aggregate(code,rows);samples+=len(rows)
-    cur=c.execute('''INSERT INTO sensor_observation(timestamp_utc,sensor_id,value,min_value,max_value,min_timestamp_utc,max_timestamp_utc,source_resolution_minutes,import_batch_id,quality_flags)
-      VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(timestamp_utc,sensor_id) DO NOTHING''',(minute,sid,value,mn,mx,mnts,mxts,1,batch,flags))
-    if cur.rowcount:inserted+=1
+    if insert_live_minute(c,minute,sid,value,mn,mx,mnts,mxts,batch,flags):inserted+=1
     else:
      existing+=1;old=c.execute('SELECT value FROM sensor_observation WHERE timestamp_utc=? AND sensor_id=?',(minute,sid)).fetchone()[0]
      if old is None or abs(old-value)>0.000001:

@@ -1,0 +1,26 @@
+[Unit]
+Description=HWS consistent collector staging SQLite backup
+After=local-fs.target
+ConditionPathExists=/mnt/weathercam/data/hws_collector_staging.db
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+Environment=HWS_SQLITE_DB=/mnt/weathercam/data/hws_collector_staging.db
+Environment=HWS_SQLITE_BACKUP_PREFIX=hws_collector_staging
+Environment=HWS_SQLITE_BACKUP_DIR=/mnt/weathercam/backups/sqlite/staging
+Environment=HWS_SQLITE_BACKUP_LOCK=/mnt/weathercam/backups/sqlite/staging/.backup.lock
+Environment=HWS_SQLITE_BACKUP_KEEP=14
+Environment=HWS_SQLITE_BACKUP_REMOTE=/mnt/weathercam/nas-backups
+Environment=HWS_SQLITE_REMOTE_KEEP=30
+Environment=HWS_SQLITE_REMOTE_PRUNE=1
+Environment=HWS_ARCHIVE_DB=/dev/null
+Environment=HWS_LOG_DIR=/mnt/weathercam/backups/sqlite/staging
+ExecStart=/bin/bash /mnt/weathercam/weather/hws-sqlite-backup.sh
+Nice=15
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=20min
+NoNewPrivileges=true
+PrivateTmp=true

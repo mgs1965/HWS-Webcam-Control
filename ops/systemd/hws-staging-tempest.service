@@ -1,0 +1,24 @@
+[Unit]
+Description=HWS WeatherFlow Tempest staging collector
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/mnt/weathercam/staging-collectors /mnt/weathercam/data
+StartLimitIntervalSec=0
+
+[Service]
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/staging-collectors/current
+EnvironmentFile=/etc/weathercam/hws-staging-tempest.env
+ExecStart=/usr/bin/python3 -B -u -m hws_multi_source.tempest --db /mnt/weathercam/data/hws_collector_staging.db --hub ${HWS_STAGING_TEMPEST_HUB} --device ${HWS_STAGING_TEMPEST_DEVICE}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

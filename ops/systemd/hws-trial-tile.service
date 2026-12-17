@@ -1,0 +1,23 @@
+[Unit]
+Description=Publish public-safe HWS shadow-trial status
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/mnt/weathercam/data /mnt/weathercam/dashboard /mnt/weathercam/app
+
+[Service]
+Type=oneshot
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/HWS-Webcam-Control-multi-source
+EnvironmentFile=/etc/weathercam/dashboard.env
+EnvironmentFile=/etc/weathercam/hws-staging-tempest.env
+EnvironmentFile=/etc/weathercam/hws-trial-tile.env
+ExecStart=/usr/bin/python3 -B -m hws_multi_source.trial_status --staging /mnt/weathercam/data/hws_collector_staging.db --v3 /mnt/weathercam/data/harpenden_weather.db --reports ${HWS_TRIAL_REPORT_DIR} --output /mnt/weathercam/dashboard/collection-trial.json --tempest-hub ${HWS_STAGING_TEMPEST_HUB} --tempest-device ${HWS_STAGING_TEMPEST_DEVICE}
+ExecStart=/usr/bin/python3 -B /mnt/weathercam/HWS-Webcam-Control-multi-source/ops/publish_trial_tile.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+# SQLite read-only WAL connections can need to create shared-memory sidecars.
+ReadWritePaths=/mnt/weathercam/dashboard /mnt/weathercam/data
+TimeoutStartSec=4min

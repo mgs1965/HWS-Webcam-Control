@@ -1,0 +1,30 @@
+# Readiness profile for review only. No production service consumes this file.
+mode = "disabled"
+station_id = 1
+receiver_id = "gw3000"
+aggregation = "spread_poll_median"
+time_basis = "gateway_poll_reception"
+minimum_distinct_poll_seconds = 4
+maximum_poll_gap_seconds = 20
+minimum_reference_coverage = 0.95
+minimum_fraction_within_tolerance = 0.99
+require_confirmed_backfill_query = true
+require_explicit_exact_minute_history_absence = true
+preserve_existing_rows_including_nulls = true
+exclude_known_stale_polls = true
+retain_estimate_and_correction_provenance = true
+
+[fields."th1!0temp"]
+enabled = false
+unit = "degC"
+tolerance = 0.5
+
+[fields."th1!0hum"]
+enabled = false
+unit = "percent"
+tolerance = 3
+
+[fields."thb1!0press"]
+enabled = false
+unit = "hPa"
+tolerance = 1

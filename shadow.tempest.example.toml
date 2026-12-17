@@ -1,0 +1,20 @@
+# Read-only Meteobridge parity baseline. No live Tempest crosswalk is asserted.
+[[sensor]]
+code = "th2!0temp"
+physical_sensor = "unpaired:tempest-outdoor"
+
+[[sensor]]
+code = "th2!0hum"
+physical_sensor = "unpaired:tempest-outdoor"
+
+[[sensor]]
+code = "thb2!0press"
+physical_sensor = "unpaired:tempest-outdoor"
+
+[[sensor]]
+code = "sol2!0rad"
+physical_sensor = "unpaired:tempest-outdoor"
+
+[[sensor]]
+code = "uv2!0index"
+physical_sensor = "unpaired:tempest-outdoor"

@@ -1,0 +1,18 @@
+# Readiness profile for review only. No production service consumes this file.
+mode = "disabled"
+station_id = 0
+receiver_id = "davis-meteostick"
+transmitters = [1, 2, 3, 4]
+region = "EU"
+firmware = "3.4"
+time_basis = "receiver_reception"
+computed_output_mode = "o1"
+computed_requires_firmware_specific_crc_confirmation = true
+raw_output_mode = "o3"
+raw_requires_host_payload_crc_and_validated_metric_decoding = true
+
+[diagnostic_crosswalk]
+"t3temp" = ["davis:tx3", "temperature"]
+"th10temp" = ["davis:tx4:probe1", "soil_leaf_temperature"]
+"th10hum" = ["davis:tx4:probe1", "soil_moisture"]
+"th11temp" = ["davis:tx4:probe2", "soil_leaf_temperature"]

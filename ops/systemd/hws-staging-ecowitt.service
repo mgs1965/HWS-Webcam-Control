@@ -1,0 +1,24 @@
+[Unit]
+Description=HWS Ecowitt GW3000 staging collector
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/mnt/weathercam/staging-collectors /mnt/weathercam/data
+StartLimitIntervalSec=0
+
+[Service]
+User=mgs
+Group=mgs
+WorkingDirectory=/mnt/weathercam/staging-collectors/current
+EnvironmentFile=/etc/weathercam/hws-staging-ecowitt.env
+ExecStart=/usr/bin/python3 -B -u -m hws_multi_source.ecowitt --db /mnt/weathercam/data/hws_collector_staging.db --host ${HWS_STAGING_ECOWITT_HOST} --receiver gw3000 --interval 10
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

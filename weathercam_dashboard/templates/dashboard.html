@@ -23,10 +23,14 @@ body.night{--bg:#120000;--card:#1c0505;--line:#5a1a1a;--text:#ff9a8a;--muted:#c0
 #view-overview:checked~.page #overview,#view-webcam:checked~.page #webcam,#view-meteobridge:checked~.page #meteobridge,#view-pi:checked~.page #pi{display:block}
 #view-overview:focus-visible~.page label[for=view-overview],#view-webcam:focus-visible~.page label[for=view-webcam],#view-meteobridge:focus-visible~.page label[for=view-meteobridge],#view-pi:focus-visible~.page label[for=view-pi]{outline:2px solid #fff;outline-offset:2px}
 .health-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.health-summary .card{min-width:0}.health-summary a{color:var(--blue)}.health-summary ul{padding-left:20px}
+#view-trial:checked~.page #trial,#view-meteostick:checked~.page #meteostick{display:block}
+#view-trial:focus-visible~.page label[for=view-trial],#view-meteostick:focus-visible~.page label[for=view-meteostick]{outline:2px solid #fff;outline-offset:2px}
 </style>
 </head>
 <body>
 <input class="view-select" type="radio" name="dashboard-view" id="view-overview" value="overview" checked aria-label="Health overview">
+<input class="view-select" type="radio" name="dashboard-view" id="view-trial" value="trial" aria-label="Collection trial">
+<input class="view-select" type="radio" name="dashboard-view" id="view-meteostick" value="meteostick" aria-label="MeteoStick RF">
 <input class="view-select" type="radio" name="dashboard-view" id="view-webcam" value="webcam" aria-label="Webcam health">
 <input class="view-select" type="radio" name="dashboard-view" id="view-meteobridge" value="meteobridge" aria-label="Meteobridge health">
 <input class="view-select" type="radio" name="dashboard-view" id="view-pi" value="pi" aria-label="Raspberry Pi health">
@@ -58,6 +62,48 @@ __HEALTH_NAV__
     <section class="card"><h3>Publishing</h3><div id="publishingDetails"></div></section>
     <section class="card"><h3>System</h3><div id="systemDetails"></div></section>
   </main>
+</section>
+<section id="trial" class="view">
+    <section class="card" id="trialTile" aria-labelledby="trialTitle">
+      <h2 id="trialTitle">Collection trial · Davis, Tempest and Ecowitt</h2>
+      <p id="trialPhase" role="status">Loading trial status…</p>
+      <p id="trialCollectors"></p>
+      <p id="trialComparisons" class="muted"></p>
+      <p class="muted">Sensor status: green = agreement on track; amber = investigate or evidence pending; red = source stale or final threshold missed.</p>
+      <div class="table-wrap"><table class="report-table"><thead><tr>
+        <th scope="col">Source</th><th scope="col">Sensor</th><th scope="col">Status</th><th scope="col">Evidence</th>
+      </tr></thead><tbody id="trialSensors"></tbody></table></div>
+      <div class="table-wrap"><table class="report-table"><thead><tr>
+        <th scope="col">Ecowitt field</th><th scope="col">Coverage ≥95%</th><th scope="col">Within tolerance ≥99%</th><th scope="col">Potential gaps</th><th scope="col">Outlook</th>
+      </tr></thead><tbody id="trialFields"></tbody></table></div>
+      <ul id="trialIssues"></ul>
+      <p class="muted">Outlook uses observed rates, not a forecast guarantee. Potential gaps are not approved fills. Meteobridge remains authoritative.</p>
+    </section>
+    <section class="card" style="margin-top:12px" aria-labelledby="trialInventoryTitle">
+      <h2 id="trialInventoryTitle">Full staging channel inventory</h2>
+      <p class="muted">Received does not mean accuracy verified. Grey fields are tracked but not scored here; event silence is not a fault.</p>
+      <label for="trialSource">Station</label>
+      <select id="trialSource"><option value="">All stations</option><option>Davis</option><option>Ecowitt</option><option>Tempest</option></select>
+      <p id="trialChannelCount" role="status"></p>
+      <div class="table-wrap"><table class="report-table"><thead><tr>
+        <th scope="col">Station</th><th scope="col">Input</th><th scope="col">Channel</th><th scope="col">Unit</th>
+        <th scope="col">Last received</th><th scope="col">Status / evidence</th>
+      </tr></thead><tbody id="trialChannels"></tbody></table></div>
+    </section>
+</section>
+<section id="meteostick" class="view">
+  <div class="health-summary">
+    <section class="card"><h2>MeteoStick receiver</h2><p id="rfStatus" role="status">Loading receiver status…</p><ul id="rfDiagnostics"></ul></section>
+    <section class="card"><h2>RF analysis</h2><p id="rfAnalysis"></p><p class="muted">Less negative dBm is stronger. Gaps are between decoded staging records; neither gaps nor record counts measure packet loss.</p></section>
+  </div>
+  <section class="card" style="margin-top:12px">
+    <h2>Davis transmitters</h2>
+    <label for="rfWindow">Analysis window</label> <select id="rfWindow"><option value="3600">Last hour</option><option value="86400">Last 24 hours</option></select>
+    <div class="table-wrap"><table class="report-table"><thead><tr>
+      <th scope="col">Transmitter</th><th scope="col">Status (last hour)</th><th scope="col">Last heard</th><th scope="col">Latest dBm</th><th scope="col">Average dBm</th><th scope="col">Range dBm</th><th scope="col">Decoded records</th><th scope="col">Longest gap</th><th scope="col">Gaps ≥60 s</th>
+    </tr></thead><tbody id="rfTransmitters"></tbody></table></div>
+    <p class="muted">Warning: no record for 60 seconds or a gap of at least 60 seconds in the last hour. Bad: no record for 120 seconds. Computed-mode CRC is unverified; battery markers and any diagnostic percentage are not used to diagnose battery health or packet loss.</p>
+  </section>
 </section>
 <section id="webcam" class="view">
   <section class="card camera" style="margin-bottom:12px"><img src="latest.jpg" alt="Latest weather camera image"></section>
@@ -229,6 +275,135 @@ __HEALTH_NAV__
 <footer class="footer"><span>Harpenden Weather Station · V2026.12.15.05 · Telemetry v4</span><span id="host"></span></footer>
 </div>
 <script type="application/json" id="dashboard-data">__DATA__</script>
+<script>
+(() => {
+  const get = id => document.getElementById(id);
+  const percent = value => value == null ? '—' : `${(100 * value).toFixed(2)}%`;
+  const number = value => Number(value).toLocaleString('en-GB');
+  let channels = [], elapsed = 0, stale = false;
+  let receiver = null;
+  const rfNumber = value => value == null ? '—' : number(value);
+  const rfAge = value => value == null ? 'Not seen' : `${number(Math.floor(value + elapsed))} s ago`;
+  function renderReceiver() {
+    const data = receiver;
+    const status = !data ? 'Receiver status unavailable' : stale ? 'Receiver updates overdue' :
+      data.last_rf_age_seconds == null || data.last_rf_age_seconds >= 120 ? 'No recent Davis RF data' : 'Receiving Davis RF data';
+    get('rfStatus').textContent = data ? `${status} · Last RF record: ${rfAge(data.last_rf_age_seconds)} · Last local diagnostic: ${rfAge(data.last_local_age_seconds)}` : status;
+    const labels = {receiver_temperature:['Receiver temperature',' °C'],receiver_pressure:['Receiver pressure',' hPa'],
+      rf_diagnostic_percentage:['Firmware diagnostic (meaning unverified)','%'],rf_packets_ok:['Receiver-reported good RF records',''],
+      rf_packets_failed:['Receiver-reported failed RF records','']};
+    get('rfDiagnostics').replaceChildren(...Object.entries(data?.diagnostics || {}).map(([key, reading]) => {
+      const item = document.createElement('li');
+      item.textContent = `${labels[key][0]}: ${number(reading.value)}${labels[key][1]} (${rfAge(reading.age_seconds)})`;
+      return item;
+    }));
+    const period = get('rfWindow').value;
+    const transmitters = data?.transmitters || [];
+    const weakest = transmitters.filter(tx => tx.windows[period].records).sort((a,b) => a.windows[period].mean_dbm - b.windows[period].mean_dbm)[0];
+    get('rfAnalysis').textContent = !stale && weakest ? `Lowest average signal in this window: TX${weakest.tx} (${weakest.role}), ${number(weakest.windows[period].mean_dbm)} dBm.` : 'No current signal comparison available.';
+    get('rfTransmitters').replaceChildren(...transmitters.map(tx => {
+      const row = document.createElement('tr'), info = tx.windows[period], state = stale ? 'unknown' : tx.state;
+      const states = {good:'Good',warn:'Warning',bad:'Bad',unknown:'Unknown'};
+      for (const value of [`TX${tx.tx} · ${tx.role}`, states[state], rfAge(tx.age_seconds), rfNumber(tx.last_dbm),
+        rfNumber(info.mean_dbm), info.records ? `${number(info.min_dbm)} to ${number(info.max_dbm)}` : '—',
+        rfNumber(info.records), info.max_gap_seconds == null ? '—' : `${number(info.max_gap_seconds)} s`, rfNumber(info.gaps_at_least_minute)]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      const dot = document.createElement('i');
+      dot.className = `dot ${state}`;
+      dot.setAttribute('aria-hidden', 'true');
+      row.children[1].prepend(dot);
+      return row;
+    }));
+  }
+  get('rfWindow').addEventListener('change', renderReceiver);
+  function renderChannels() {
+    const source = get('trialSource').value;
+    const visible = channels.filter(channel => !source || channel.source === source);
+    get('trialChannelCount').textContent = `${number(visible.length)} channels`;
+    get('trialChannels').replaceChildren(...visible.map(channel => {
+      const row = document.createElement('tr');
+      const age = channel.age_seconds == null ? 'Not seen' : `${number(Math.floor((channel.age_seconds + elapsed) / 60))} min ago`;
+      for (const value of [channel.source, channel.input, channel.metric.replaceAll('_', ' '), channel.unit, age,
+        stale ? 'Status feed overdue' : channel.detail]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      const dot = document.createElement('i');
+      dot.className = `dot ${stale ? 'unknown' : channel.state}`;
+      dot.setAttribute('aria-hidden', 'true');
+      row.lastChild.prepend(dot);
+      return row;
+    }));
+  }
+  get('trialSource').addEventListener('change', renderChannels);
+  async function refreshTrial() {
+    try {
+      const response = await fetch('collection-trial.json', {cache: 'no-store'});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      elapsed = Math.max(0, Date.now() / 1000 - data.generated_utc);
+      stale = elapsed > 1200;
+      receiver = data.meteostick;
+      renderReceiver();
+      get('trialPhase').textContent = `${stale ? 'Updates overdue · ' : ''}${data.phase} · ${data.days}/${data.target_days} days scored · ${new Date(data.generated_utc * 1000).toISOString().slice(0,16).replace('T',' ')} UTC`;
+      get('trialCollectors').textContent = Object.entries(data.collectors).map(([name, age]) =>
+        `${name}: ${age == null ? 'not seen' : stale ? 'freshness unknown' : age > 120 ? 'stale at last check' : 'receiving'}`).join(' · ');
+      const t = data.tempest, d = data.davis;
+      get('trialComparisons').textContent = `${data.comparison_basis}: Tempest ${t ? `${number(t.within_tolerance)}/${number(t.matched_field_minutes)} field-minutes within tolerance` : 'not yet compared'} · Davis ${d ? `${number(d.probe_matches)} probe matches${d.main_matches ? `, ${number(d.main_matches)} ISS matches` : ''}` : 'not yet compared'}.`;
+      get('trialFields').replaceChildren(...data.fields.map(field => {
+        const row = document.createElement('tr');
+        for (const value of [field.metric.replaceAll('_', ' '), percent(field.coverage), percent(field.agreement),
+          number(field.potential_gap_minutes), stale ? 'Not current' : field.outlook]) {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.append(cell);
+        }
+        if (!stale && /At risk|not met/.test(field.outlook)) row.lastChild.className = 'WARNING';
+        return row;
+      }));
+      get('trialSensors').replaceChildren(...data.sensors.map(sensor => {
+        const row = document.createElement('tr');
+        const state = stale ? 'unknown' : sensor.state;
+        const labels = {good:'Good',warn:'Warning',bad:'Bad',unknown:'Unknown'};
+        for (const value of [sensor.source, sensor.sensor, labels[state], sensor.detail]) {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.append(cell);
+        }
+        const dot = document.createElement('i');
+        dot.className = `dot ${state}`;
+        dot.setAttribute('aria-hidden', 'true');
+        row.children[2].prepend(dot);
+        return row;
+      }));
+      get('trialIssues').replaceChildren(...data.issues.map(issue => {
+        const item = document.createElement('li');
+        item.textContent = issue;
+        return item;
+      }));
+      channels = data.channels;
+      renderChannels();
+    } catch (error) {
+      receiver = null;
+      renderReceiver();
+      get('trialPhase').textContent = 'Current trial status unavailable.';
+      get('trialCollectors').textContent = '';
+      get('trialComparisons').textContent = '';
+      get('trialFields').replaceChildren();
+      get('trialSensors').replaceChildren();
+      get('trialIssues').replaceChildren();
+      channels = [];
+      renderChannels();
+    }
+  }
+  refreshTrial();
+  setInterval(refreshTrial, 60000);
+})();
+</script>
 <script>
 const $=id=>document.getElementById(id);
 const dataText=$('dashboard-data').textContent.trim();
@@ -450,7 +625,7 @@ const cb=$('insCorr');cb.textContent='';for(const c of(I.correlations||{}).items
 const dl=$('insDaily');dl.textContent='';for(const d of I.daily_summaries||[]){const box=document.createElement('div');box.className='metric';insEl(box,'b',d.title);const pre=insEl(box,'pre',d.lines.map(x=>x.label+': '+x.value).join('\n'));dl.append(box)}if(!(I.daily_summaries||[]).length)insEl(dl,'p','No daily data yet.','muted');
 const lt=$('insLong'),T=I.long_term||{};lt.textContent='';insEl(lt,'p',(T.days_tracked||0)+' days tracked'+(T.first_day?' since '+T.first_day:'')+'.','muted');const names={best_day:'Best day',worst_day:'Worst day',foggiest_day:'Foggiest day',clearest_day:'Clearest day',highest_quality_day:'Highest quality day',most_reliable_day:'Most reliable day',warmest_day:'Warmest day',coldest_day:'Coldest day'};const block=(title,o)=>{insEl(lt,'h3',title);const g=document.createElement('div');g.className='pi-stats';for(const k in names)if(o[k])addMetric(g,names[k],o[k].date+' ('+o[k].value+')');if(o.average_quality!==undefined)addMetric(g,'Average quality',String(o.average_quality));if(o.foggy_days!==undefined)addMetric(g,'Foggy days',String(o.foggy_days));if(o.rainy_days!==undefined)addMetric(g,'Rainy days',String(o.rainy_days));lt.append(g)};if(T.year)block('Year '+T.year.year+' ('+T.year.days+' days)',T.year);for(const m of T.months||[])block(m.month+' ('+m.days+' days)',m)}
 window.setInterval(pollLive,60000);pollLive();if(location.protocol!=='file:')window.setTimeout(()=>{if(document.hidden)document.addEventListener('visibilitychange',()=>{if(!document.hidden)location.reload()},{once:true});else location.reload()},Math.max(2,Number(C.dashboard_refresh_minutes)||5)*60000);
-const primaryViews=['overview','webcam','meteobridge','pi','live','events','reports','weather','insights','quality'];
+const primaryViews=['overview','trial','meteostick','webcam','meteobridge','pi','live','events','reports','weather','insights','quality'];
 function selectView(view,updateLocation=true){if(!primaryViews.includes(view))return;const input=$(`view-${view}`);if(!input)return;input.checked=true;document.querySelectorAll('#viewNav label').forEach(label=>{if(label.htmlFor==='view-'+view)label.setAttribute('aria-current','page');else label.removeAttribute('aria-current')});if(view==='webcam')drawCharts();if(view==='reports')drawReportChart();if(updateLocation&&location.protocol!=='file:')history.replaceState(null,'',`#${view}`);}
 document.querySelectorAll('.view-select').forEach(input=>input.addEventListener('change',()=>{if(input.checked)selectView(input.value);}));
 const requested=location.hash.slice(1);selectView(primaryViews.includes(requested)?requested:'overview',false);window.addEventListener('hashchange',()=>selectView(location.hash.slice(1),false));window.addEventListener('resize',()=>{if($('view-webcam').checked)drawCharts();if($('view-reports').checked)drawReportChart();});window.setInterval(()=>{if(!document.hidden)window.location.reload();},Math.max(1,Number(C.dashboard_refresh_minutes)||5)*60000);
